@@ -768,7 +768,7 @@ export function Player({ launch }: { launch: Launch }) {
   const shown = ui || paused || controls >= 0
 
   return (
-    <div class={'player' + (shown ? ' player--ui' : '')} onMouseMove={poke}
+    <div class={'player' + (shown ? ' player--ui' : '') + (launching ? ' player--launching' : '')} onMouseMove={poke}
       onWheel={isTV ? undefined : (e) => {
         // the mouse wheel: volume (the computer view; on a TV the remote does it)
         e.preventDefault()
@@ -1024,7 +1024,9 @@ function Launcher({ item, release, where, phase, progress, stat, speeds, error, 
   return (
     <div class="launch">
       <button class="backbtn launch__back" title="Назад" onClick={onLeave}><IconArrowBack /></button>
-      {item.backdrop ? <img class="launch__bg" src={img(sized('backdrop', 'w1280'), item.backdrop)} alt="" /> : null}
+      {/* shown once loaded, faded in once (not dark while it loads, then a flash) */}
+      {item.backdrop ? <img class="launch__bg" src={img(sized('backdrop', 'w1280'), item.backdrop)} alt=""
+        onLoad={(e) => e.currentTarget.classList.add('launch__bg--on')} /> : null}
       <div class="launch__shade" />
       <div class="launch__body">
         {/* the logo twice — faint underneath, and bright in a box as wide as the progress */}
