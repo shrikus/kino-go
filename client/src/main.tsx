@@ -347,7 +347,8 @@ function Gate() {
   const who = state && state.authed && state.user ? state.user.name : ''
   useEffect(() => {
     if (!state || !state.authed || !state.user) return
-    sync(state.user).finally(() => setSynced(state.user!.name))
+    // the device's settings may have come with it (a box set up from elsewhere, a new browser): its look now
+    sync(state.user).finally(() => { applyLook(); setSynced(state.user!.name) })
   }, [who])
   useEffect(() => {
     if (state && state.authed && synced) openLink()

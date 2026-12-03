@@ -103,8 +103,9 @@ function fitPosters() {
 }
 window.addEventListener('resize', () => fitPosters())
 
-// bgDim: how much of the full shade the frame behind the rows gets, 0..1 (Settings → Затемнение фона): the frame's own
-// dimming (main.tsx dim) and the shade over it (style.css .ambient::after) both scaled by it
+// bgDim: how much of the full shade a frame behind gets, 0..1 (Settings → Затемнение фона): behind the rows the
+// frame's own dimming (main.tsx dim) and the shade over it (style.css .ambient::after); behind a card its backdrop's
+// (card.tsx dimTo), the light shade over it and the trailer's (style.css .card__shade::before, .card__trailer--on)
 export function bgDim() {
   const v = settings.get().bgDim
   return typeof v === 'number' && v >= 0 && v <= 100 ? v / 100 : 1
