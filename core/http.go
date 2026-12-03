@@ -1,0 +1,177 @@
+package core
+
+import (
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"runtime/debug"
+	"strings"
+	"time"
+)
+
+// Router collects a module's routes; they are mounted only if the module initialised successfully.
+type Router struct {
+	id     string
+	routes []route
+	raw    []route // prefix handlers that see the path as is (see HandleRawPrefix)
+}
+
+type route struct {
+	pattern string
+	h       http.Handler
+}
+
+// Handle registers pattern ("GET /status") under /m/<id>/.
+func (r *Router) Handle(pattern string, h http.Handler) {
+	method, path := splitPattern(pattern)
+	r.routes = append(r.routes, route{method + "/m/" + r.id + path, h})
+}
+
+func (r *Router) HandleFunc(pattern string, f http.HandlerFunc) { r.Handle(pattern, f) }
+
+// HandleRoot registers pattern at the server root — for compatibility APIs (CUB, /dl).
+func (r *Router) HandleRoot(pattern string, h http.Handler) {
+	method, path := splitPattern(pattern)
+	r.routes = append(r.routes, route{method + path, h})
+}
+
+func (r *Router) HandleRootFunc(pattern string, f http.HandlerFunc) { r.HandleRoot(pattern, f) }
+
+// HandleRawPrefix serves every path starting with prefix before ServeMux, which would "clean" paths with
+// "//" by redirecting — proxies whose path embeds a URL (/tmdb/https://api.themoviedb.org/...) need them intact.
+func (r *Router) HandleRawPrefix(prefix string, h http.Handler) {
+	r.raw = append(r.raw, route{prefix, h})
+}
+
+func splitPattern(p string) (method, path string) {
+	if i := strings.IndexByte(p, ' '); i > 0 {
+		method, path = p[:i+1], strings.TrimSpace(p[i+1:])
+	} else {
+		path = p
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return method, path
+}
+
+// mount adds the routes to mux; a conflicting pattern fails the module instead of crashing the server.
+func (r *Router) mount(mux *http.ServeMux, log *slog.Logger) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("routes: %v", p)
+		}
+	}()
+	for _, rt := range r.routes {
+		mux.Handle(rt.pattern, recoverer(rt.h, log))
+	}
+	return nil
+}
+
+// rawMux dispatches raw prefix handlers and falls back to the ServeMux.
+type rawMux struct {
+	routes []route
+	next   http.Handler
+}
+
+func (m *rawMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	for _, rt := range m.routes {
+		if strings.HasPrefix(r.URL.Path, rt.pattern) {
+			rt.h.ServeHTTP(w, r)
+			return
+		}
+	}
+	m.next.ServeHTTP(w, r)
+}
+
+func recoverer(h http.Handler, log *slog.Logger) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if p := recover(); p != nil {
+				if p == http.ErrAbortHandler {
+					panic(p)
+				}
+				log.Error("panic in handler", "path", r.URL.Path, "panic", p, "stack", string(debug.Stack()))
+				http.Error(w, "internal error", http.StatusInternalServerError)
+			}
+		}()
+		h.ServeHTTP(w, r)
+	})
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+	size   int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = 200
+	}
+	n, err := w.ResponseWriter.Write(b)
+	w.size += n
+	return n, err
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func accessLog(h http.Handler, log *slog.Logger) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w}
+		h.ServeHTTP(sw, r)
+		log.Debug("http", "method", r.Method, "path", r.URL.Path, "status", sw.status, "size", sw.size,
+			"ms", time.Since(start).Milliseconds(), "ip", ClientIP(r))
+	})
+}
+
+// ClientIP is the address of the client. Behind nginx it is X-Real-IP / X-Forwarded-For — taken only from a peer
+// on a home network (the proxy): a request straight from outside cannot claim to be from home.
+func ClientIP(r *http.Request) string {
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if !isPrivate(host) {
+		return host
+	}
+	if ip := r.Header.Get("X-Real-IP"); ip != "" {
+		return ip
+	}
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		return strings.TrimSpace(strings.Split(xff, ",")[0])
+	}
+	return host
+}
+
+// BaseURL is the external base URL for links: the configured public_url or scheme://host of the request.
+func BaseURL(public string, r *http.Request) string {
+	if public != "" {
+		return strings.TrimRight(public, "/")
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if p := r.Header.Get("X-Forwarded-Proto"); p != "" {
+		scheme = p
+	}
+	host := r.Host
+	if h := r.Header.Get("X-Forwarded-Host"); h != "" {
+		host = h
+	}
+	return scheme + "://" + host
+}
+
+func WriteJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.Encode(v)
+}

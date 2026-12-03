@@ -1,0 +1,190 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+# Each job gets only what it needs. The APK is built without the signing key (Gradle and its plugins never see it)
+# and signed in a job of its own that runs no npm, no Gradle and no third-party actions; the keystore lives there
+# for one step and is deleted after it. A tag with '-' (v0.5.0-rc1) is a prerelease: no "latest" anywhere.
+# TODO: pin the third-party actions (softprops/*, docker/*) by commit SHA — not looked up here (no network).
+permissions: {}
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - uses: actions/setup-node@v4
+        with: {node-version: 26, cache: npm, cache-dependency-path: client/package-lock.json}
+      # one static binary per CPU, the web client built in (build.sh: the client first, npm ci without install
+      # scripts — none of its dependencies needs one)
+      - name: binaries
+        run: |
+          VERSION=$GITHUB_REF_NAME-${GITHUB_SHA::7} bash build.sh linux/amd64 linux/arm64
+          cp bin/kino-linux-amd64 bin/kino-linux-arm64 .
+      # the Samsung TV app (Tizen), unsigned: Apps2Samsung signs it for each TV as it installs it (tizen/README.md)
+      - name: tizen
+        run: |
+          KINOGO_VERSION=${GITHUB_REF_NAME#v} bash tizen/build.sh
+          cp build/tizen/KinoGo.wgt kinogo-tizen.wgt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-server
+          path: |
+            kino-linux-amd64
+            kino-linux-arm64
+            kinogo-tizen.wgt
+          if-no-files-found: error
+
+  # the app, unsigned (release) and a debug build (what a fork without the key publishes)
+  android:
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - name: build
+        run: |
+          cd android && chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease assembleDebug -PappVersion="$GITHUB_REF_NAME"
+          mkdir -p ../apk
+          cp app/build/outputs/apk/release/app-release-unsigned.apk app/build/outputs/apk/debug/app-debug.apk ../apk/
+      - uses: actions/upload-artifact@v4
+        with: {name: android-unsigned, path: apk/*.apk, if-no-files-found: error, retention-days: 1}
+
+  sign:
+    needs: android
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: android-unsigned, path: in}
+      - name: sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          CANONICAL: ${{ github.repository == 'shrikus/kino-go' }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KS_PASS" ] || [ -z "$KEY_ALIAS" ]; then
+            if [ "$CANONICAL" = true ]; then
+              # the installed apps update only to kinogo.apk signed with their key: no release without it
+              echo "::error::the ANDROID_* signing secrets are missing"
+              exit 1
+            fi
+            echo "::warning::no signing key: the release carries a debug build"
+            cp in/app-debug.apk out/kinogo-debug.apk
+            exit 0
+          fi
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          ks="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$ks"' EXIT
+          (umask 077 && printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$ks")
+          kp=()
+          if [ -n "$KEY_PASS" ]; then kp=(--key-pass env:KEY_PASS); fi
+          "$bt/zipalign" -f -p 4 in/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          "$bt/apksigner" sign --ks "$ks" --ks-pass env:KS_PASS --ks-key-alias "$KEY_ALIAS" "${kp[@]}" \
+            --out out/kinogo.apk "$RUNNER_TEMP/aligned.apk"
+          rm -f "$ks"
+          "$bt/apksigner" verify out/kinogo.apk
+      # the canonical repository's apps are signed with KinoGo's key (its certificate's SHA-256, public): a release
+      # signed with another one could not update them
+      - name: certificate
+        if: github.repository == 'shrikus/kino-go'
+        env:
+          WANT: E2:37:DB:51:11:F7:EC:65:49:47:05:F5:E1:8D:90:01:A3:03:47:E2:CA:0D:71:8A:7F:B1:D5:CA:74:A5:89:FA
+        run: |
+          set -euo pipefail
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          want=$(echo "$WANT" | tr -d ':' | tr 'A-F' 'a-f')
+          # "Signer #1 certificate SHA-256 digest: …" or, newer apksigners, "Signer (minSdkVersion=…) certificate …"
+          out=$("$bt/apksigner" verify --print-certs out/kinogo.apk 2>&1 || true)
+          got=$(echo "$out" | grep 'certificate SHA-256 digest:' | sed 's/.*digest: *//' | tr -d ': ' | tr 'A-F' 'a-f' \
+            | sort -u | paste -sd' ' || true)
+          if [ "$got" != "$want" ]; then
+            echo "$out" | grep -v '^WARNING' || true
+            echo "::error::kinogo.apk is signed with another certificate: $got"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with: {name: release-android, path: out/*.apk, if-no-files-found: error}
+
+  publish:
+    needs: [server, sign]
+    runs-on: ubuntu-latest
+    permissions: {contents: write}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {pattern: release-*, path: dist, merge-multiple: true}
+      # the release's title: «KinoGo 0.5.36», as the release commit's subject (a tag's bare name was left on some)
+      - id: title
+        run: echo "name=KinoGo ${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ steps.title.outputs.name }}
+          files: dist/*
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+
+  # the image per CPU on its own machine (GitHub's arm64 runners: no emulation — under QEMU the arm64 apt step alone took
+  # minutes), pushed by digest; docker-merge joins them under the tags. A newer release cancels an older one's build.
+  docker:
+    needs: publish
+    strategy:
+      matrix:
+        include:
+          - {platform: linux/amd64, runner: ubuntu-latest}
+          - {platform: linux/arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    concurrency: {group: 'docker-${{ matrix.platform }}', cancel-in-progress: true}
+    permissions: {contents: read, packages: write}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - id: img
+        env: {OWNER: '${{ github.repository_owner }}'}
+        run: |
+          echo "name=ghcr.io/${OWNER,,}/kino-go" >> "$GITHUB_OUTPUT"
+          echo "version=${GITHUB_REF_NAME}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with: {registry: ghcr.io, username: '${{ github.actor }}', password: '${{ secrets.GITHUB_TOKEN }}'}
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          build-args: VERSION=${{ steps.img.outputs.version }}
+          outputs: type=image,name=${{ steps.img.outputs.name }},push-by-digest=true,name-canonical=true,push=true
+      - name: digest
+        env: {DIGEST: '${{ steps.build.outputs.digest }}'}
+        run: mkdir -p digests && touch "digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@v4
+        with: {name: 'digest-${{ strategy.job-index }}', path: digests/*, if-no-files-found: error, retention-days: 1}
+
+  docker-merge:
+    needs: docker
+    runs-on: ubuntu-latest
+    concurrency: {group: docker-merge, cancel-in-progress: true}
+    permissions: {packages: write}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {pattern: digest-*, path: digests, merge-multiple: true}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with: {registry: ghcr.io, username: '${{ github.actor }}', password: '${{ secrets.GITHUB_TOKEN }}'}
+      - name: tags
+        env: {OWNER: '${{ github.repository_owner }}', TAG: '${{ github.ref_name }}'}
+        run: |
+          img=ghcr.io/${OWNER,,}/kino-go
+          tags=(-t "$img:$TAG")
+          case "$TAG" in *-*) ;; *) tags+=(-t "$img:latest") ;; esac # :latest — releases only, not prereleases
+          docker buildx imagetools create "${tags[@]}" $(cd digests && printf "$img@sha256:%s " *)
+          docker buildx imagetools inspect "$img:$TAG"

@@ -1,0 +1,557 @@
+package trackers
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"kino-go/core"
+	"kino-go/core/cache"
+	"kino-go/core/source"
+)
+
+type TrackerConfig struct {
+	Enabled   *bool    `json:"enabled"`
+	Site      string   `json:"site"`
+	Username  string   `json:"username"`
+	Password  string   `json:"password"`
+	Cookie    string   `json:"cookie"`
+	UserAgent string   `json:"user_agent"`
+	Tags      []string `json:"tags"`
+	Index     *bool    `json:"index"`      // the index keeps this tracker's releases, default on
+	IndexCats []int    `json:"index_cats"` // overrides the module's index scope
+}
+
+// Tracker wraps a driver with its session, login, caching and health; it is a source.Source.
+type Tracker struct {
+	drv    Driver
+	info   Info
+	s      *Session
+	tags   []string
+	log    *slog.Logger
+	search *cache.Namespace
+	files  *cache.Namespace
+	pol    cache.Policy     // search results
+	dlPol  cache.Policy     // .torrent / magnet
+	cats   map[string][]int // tracker category -> Newznab categories
+
+	index     *Index
+	indexOn   bool                           // this tracker is indexed (the config)
+	useIndex  func(ctx context.Context) bool // whether the searching user takes the index's releases (their own switch)
+	indexCats []int
+
+	own     *acct    // the owner's side: the server's own account and session (s is its session)
+	users   sync.Map // user -> *acct: their own accounts of a private tracker (users.go)
+	enabled sync.Map // user -> bool: their own switch
+	allow   sync.Map // user -> bool: a private tracker opened to them by an admin
+	lend    *lends   // users the server's accounts are lent to (lend.go)
+
+	health health
+	on     atomic.Bool // the owner's switch: searched and indexed (the config, or switched on the device)
+
+	dlSecret []byte // signs a guest's links to this tracker's files (public trackers: dlSig)
+
+	// failover: the last time another address was looked for (sites.go), once in 10 minutes at most
+	failMu sync.Mutex
+	failAt time.Time
+}
+
+func (t *Tracker) ID() string          { return t.info.ID }
+func (t *Tracker) Name() string        { return t.info.Name }
+func (t *Tracker) Kind() source.Kind   { return source.Torrent }
+func (t *Tracker) Tags() []string      { return t.tags }
+func (t *Tracker) Adult() bool         { return hasTag(t.tags, "adult") }
+func (t *Tracker) On() bool            { return t.on.Load() }
+func (t *Tracker) Healthy() bool       { return t.health.healthy() }
+func (t *Tracker) Status() HealthState { return t.health.state(t) }
+
+// indexed: the tracker's catalog is kept in the index now (the index exists, the tracker is in it, the switch is on)
+func (t *Tracker) indexed() bool {
+	return t.index != nil && t.indexOn
+}
+
+func hasTag(tags []string, tag string) bool {
+	for _, x := range tags {
+		if x == tag {
+			return true
+		}
+	}
+	return false
+}
+
+// Search implements source.Source: for ctx's user, with their switch and account.
+func (t *Tracker) Search(ctx context.Context, q source.Query) ([]source.Item, error) {
+	if !t.onFor(ctx) {
+		return nil, nil
+	}
+	var rels []Release
+	indexed := false
+	if q.IndexFirst {
+		rels, indexed = t.fromIndex(ctx, q.Text, q.Categories)
+	}
+	if !indexed {
+		var err error
+		if rels, _, err = t.query(ctx, q.Text, q.Categories); err != nil {
+			return nil, err
+		}
+	}
+	set := expandCats(q.Categories)
+	flOnly := t.flOnlyFor(ctx)
+	items := make([]source.Item, 0, len(rels))
+	for _, r := range rels {
+		if flOnly && r.Extra["fl"] == "" {
+			continue // the user takes only what does not cost them ratio here
+		}
+		it := t.item(r)
+		if matchCats(it.Torrent.Categories, set) {
+			it.Torrent.Link += t.keylessQuery(ctx, r.Ref) // a guest's: the file's own signature (their key: the caller's)
+			items = append(items, it)
+		}
+	}
+	return items, nil
+}
+
+// siteCats maps requested Newznab categories to the tracker's own ones for filtering on the site.
+func (t *Tracker) siteCats(req []int) []string {
+	if !t.info.SiteCats || len(req) == 0 {
+		return nil
+	}
+	set := expandCats(req)
+	seen := map[string]bool{}
+	var out []string
+	for _, c := range t.info.Cats {
+		if (set[c.Newznab] || set[customBase+atoi(c.ID)]) && !seen[c.ID] {
+			seen[c.ID] = true
+			out = append(out, c.ID)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return atoi(out[i]) < atoi(out[j]) })
+	return out
+}
+
+// query returns the tracker's releases for text, cached per tracker so that one slow tracker
+// does not hold back or invalidate the others.
+//
+// The results are the same for everybody: the cache is shared and stands for the owner's side. An opened user's
+// own account may fill it — when it can search at all (usable); when it fails, the owner's side tries, so a user's
+// broken account is not remembered as the tracker's failure for everybody. A user whose shared search failed
+// without them (another's fetch, a remembered failure) searches on their own. A private tracker not opened to the
+// user is theirs alone: their cache only, their searches not taught to the index — but with an account of their own
+// there they see the index too (the master's crawl: no passkeys in it; a .torrent comes with their account).
+func (t *Tracker) query(ctx context.Context, text string, cats []int) ([]Release, cache.Meta, error) {
+	q := Query{Text: clean(text), Cats: t.siteCats(cats)}
+	key := strconv.Itoa(t.info.Rev) + "|" + strings.ToLower(q.Text) + "|" + strings.Join(q.Cats, ",")
+	a := t.side(ctx)
+	alone := a != t.own && !t.shared(ctx)
+	var (
+		live []Release
+		meta cache.Meta
+		err  error
+	)
+	if alone {
+		live, meta, err = t.cached(ctx, key+"|@"+a.user, q, a, nil, false, nil)
+	} else {
+		by, then := a, (*acct)(nil) // who fills the shared cache, and who tries when they fail
+		if a != t.own {
+			if a.usable() {
+				then = t.own
+			} else {
+				by = t.own
+			}
+		}
+		var ran atomic.Bool
+		live, meta, err = t.cached(ctx, key, q, by, then, true, &ran)
+		if err != nil && !ran.Load() && ctx.Err() == nil && a != t.own && a.usable() {
+			live, meta, err = t.cached(ctx, key+"|@"+a.user, q, a, nil, false, nil)
+		}
+	}
+	if (alone && !a.hasAccount()) || !t.indexed() || q.Text == "" || (t.useIndex != nil && !t.useIndex(ctx)) {
+		return live, meta, err // no index, no account of their own there, or this user searches live only
+	}
+	indexed, ierr := t.index.Search(ctx, t.info.ID, q.Text, 300)
+	if ierr != nil {
+		t.log.Warn("index search", "err", ierr)
+	}
+	if err != nil && len(indexed) > 0 {
+		// the tracker is down or slow: the index answers
+		return indexed, cache.Meta{Hit: true, Stale: true, Fallback: true}, nil
+	}
+	return mergeReleases(live, indexed), meta, err
+}
+
+// fromIndex: the index's releases for text (none too), when this user's search goes through it (false — it does
+// not: searched live); the live search runs behind, filling the cache and the index for the next time (one at a time
+// per text: the cache's own)
+func (t *Tracker) fromIndex(ctx context.Context, text string, cats []int) ([]Release, bool) {
+	text = clean(text)
+	if a := t.side(ctx); text == "" || !t.indexed() || (a != t.own && !t.shared(ctx) && !a.hasAccount()) || (t.useIndex != nil && !t.useIndex(ctx)) {
+		return nil, false
+	}
+	rels, err := t.index.Search(ctx, t.info.ID, text, 300)
+	if err != nil {
+		return nil, false
+	}
+	go func() {
+		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
+		defer cancel()
+		t.query(bg, text, cats)
+	}()
+	return rels, true
+}
+
+// cached: the releases for q under key, fetched by side a when not cached (then, when a fails, by side then);
+// shared: the results go into the index too. ran (when given) is set when this call's fetch ran, not another's.
+func (t *Tracker) cached(ctx context.Context, key string, q Query, a, then *acct, shared bool, ran *atomic.Bool) ([]Release, cache.Meta, error) {
+	return cache.JSON(ctx, t.search, key, t.pol, func(ctx context.Context) ([]Release, error) {
+		if ran != nil {
+			ran.Store(true)
+		}
+		rels, err := t.fetch(ctx, a, q, shared)
+		if err != nil && then != nil && then != a && then.usable() {
+			rels, err = t.fetch(ctx, then, q, shared)
+		}
+		return rels, err
+	})
+}
+
+// fetch searches the site as side a
+func (t *Tracker) fetch(ctx context.Context, a *acct, q Query, shared bool) ([]Release, error) {
+	start := time.Now()
+	rels, err := withLogin(ctx, t, a, func() ([]Release, error) { return t.drv.Search(ctx, a.s, q) })
+	if a == t.own {
+		t.health.record(err, time.Since(start), len(rels))
+		if err != nil && t.health.failing() >= 2 {
+			go t.failover(context.Background()) // the site may be down: another known address (sites.go)
+		}
+	}
+	if err != nil {
+		t.log.Warn("search failed", "query", q.Text, "user", a.user, "err", err)
+		return nil, err
+	}
+	a.s.saveCookies(ctx)
+	t.log.Debug("search", "query", q.Text, "cats", len(q.Cats), "results", len(rels), "ms", time.Since(start).Milliseconds())
+	if t.indexed() && shared {
+		// every live search teaches the index (titles users look for are covered before the walk gets there)
+		if err := t.index.Upsert(ctx, t.info.ID, t.indexable(rels)); err != nil {
+			t.log.Warn("index upsert", "err", err)
+		}
+	}
+	if rels == nil {
+		rels = []Release{}
+	}
+	return rels, nil
+}
+
+// download returns the .torrent or magnet for ref, with ctx's user's account (a private tracker's file carries the
+// passkey of whoever downloads it); .torrent files are cached on disk, per user.
+func (t *Tracker) download(ctx context.Context, ref string) (*Download, error) {
+	a := t.side(ctx)
+	key := ref
+	if a.user != "" {
+		key = ref + "@" + a.user
+	}
+	data, _, err := t.files.Get(ctx, key, t.dlPol, func(ctx context.Context) ([]byte, error) {
+		d, err := withLogin(ctx, t, a, func() (*Download, error) { return t.drv.Download(ctx, a.s, ref) })
+		if err != nil {
+			t.log.Warn("download failed", "ref", ref, "err", err)
+			return nil, err
+		}
+		if d.Magnet != "" {
+			return []byte(d.Magnet), nil
+		}
+		if !bytes.HasPrefix(d.Torrent, []byte("d")) {
+			return nil, fmt.Errorf("download %s: not a torrent file", ref)
+		}
+		return d.Torrent, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if bytes.HasPrefix(data, []byte("magnet:")) {
+		return &Download{Magnet: string(data)}, nil
+	}
+	return &Download{Torrent: data}, nil
+}
+
+// withLogin runs fn; when the driver reports a lost session it logs side a in once and retries.
+func withLogin[T any](ctx context.Context, t *Tracker, a *acct, fn func() (T, error)) (T, error) {
+	v, err := fn()
+	if !errors.Is(err, ErrLoggedOut) {
+		return v, err
+	}
+	if lerr := t.login(ctx, a); lerr != nil {
+		return v, lerr
+	}
+	return fn()
+}
+
+func (t *Tracker) login(ctx context.Context, a *acct) error {
+	a.loginMu.Lock()
+	defer a.loginMu.Unlock()
+	now := time.Now()
+	if now.Sub(a.loginAt) < 30*time.Second {
+		return nil // another request has just logged in
+	}
+	if now.Before(a.loginBlocked) {
+		return fmt.Errorf("login failed recently, next try after %s: %w", a.loginBlocked.Format("15:04"), a.loginErr)
+	}
+	l, ok := t.drv.(Loginer)
+	if !ok {
+		return errors.New("session rejected by the site (cookie expired?)")
+	}
+	if a.s.Account.Username == "" || a.s.Account.Password == "" {
+		return errors.New("login required, no credentials")
+	}
+	a.s.clearCookies(ctx)
+	log := t.log.With("user", a.user)
+	// a login has its own time (a browser's takes up to a minute and a half): a search waiting on it may give up, the
+	// login goes on and the next search has the session
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
+	if err := l.Login(lctx, a.s); err != nil {
+		// don't hammer the login form: a wrong password or a captcha won't fix itself
+		a.loginBlocked = now.Add(15 * time.Minute)
+		a.loginErr = err
+		if a == t.own {
+			t.health.loginFailed(err)
+		}
+		log.Error("login failed", "err", err)
+		return fmt.Errorf("login: %w", err)
+	}
+	a.loginAt = time.Now()
+	a.loginErr = nil
+	a.s.saveCookies(ctx)
+	// a browser's cookie kept from before would go out over the new session: the login is the session now
+	if acc := a.s.account(); acc.Cookie != "" {
+		acc.Cookie = ""
+		a.s.setAccount(acc)
+		t.saveAccount(ctx, a, acc)
+	}
+	if a == t.own {
+		t.health.loggedIn()
+	}
+	log.Info("logged in")
+	return nil
+}
+
+// setSession installs session cookies from outside (the owner's side) and lifts a login block.
+func (t *Tracker) setSession(ctx context.Context, cookies []*http.Cookie) {
+	a := t.own
+	a.loginMu.Lock()
+	defer a.loginMu.Unlock()
+	for _, c := range cookies {
+		c.Path = "/"
+	}
+	a.s.jar.SetCookies(a.s.Base, cookies)
+	a.s.saveCookies(ctx)
+	a.loginBlocked = time.Time{}
+	a.loginAt = time.Now()
+	t.health.loggedIn()
+	t.log.Info("session cookies set from outside", "cookies", len(cookies))
+}
+
+// ---- a guest's links ----
+//
+// TorrServer fetches a .torrent without a session, so a /dl link carries a key — the user's own. A guest has none
+// (and must not get anybody's): their link to a public tracker's file carries that one file's signature instead
+// (?apikey=pub-…). It opens nothing else — no search, no private tracker, nobody's account: a public tracker's
+// files come from its one shared session anyway.
+
+const sigPrefix = "pub-"
+
+// loadDLSecret: the signing key, made once and kept in the module's store
+func loadDLSecret(ctx context.Context, st *core.Store) ([]byte, error) {
+	b, ok, err := st.KV(ctx, "dl/secret")
+	if err != nil {
+		return nil, err
+	}
+	if k, derr := hex.DecodeString(string(b)); ok && derr == nil && len(k) >= 32 {
+		return k, nil
+	}
+	k := make([]byte, 32)
+	rand.Read(k)
+	return k, st.SetKV(ctx, "dl/secret", []byte(hex.EncodeToString(k)))
+}
+
+// dlSig: the signature of file ref of the tracker
+func (t *Tracker) dlSig(ref string) string {
+	mac := hmac.New(sha256.New, t.dlSecret)
+	mac.Write([]byte(t.info.ID + "/" + ref))
+	return sigPrefix + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)[:18])
+}
+
+// signed: sig is file ref's own signature (a public tracker's)
+func (t *Tracker) signed(sig, ref string) bool {
+	return len(t.dlSecret) > 0 && !t.private() && strings.HasPrefix(sig, sigPrefix) && hmac.Equal([]byte(sig), []byte(t.dlSig(ref)))
+}
+
+// keylessQuery: the query a /dl link to file ref carries for ctx's user when the request holds no key of theirs (a
+// guest; whoever the home network's pass let in: the core hands them none): the file's signature, a public tracker's
+// only; "" for anybody else (their key is the caller's to add). A TorrServer at home gets in by the pass anyway.
+func (t *Tracker) keylessQuery(ctx context.Context, ref string) string {
+	v, ok := core.ViewerOf(ctx)
+	if !ok || v.Key != "" || t.private() || len(t.dlSecret) == 0 {
+		return ""
+	}
+	return "?apikey=" + t.dlSig(ref)
+}
+
+// item converts a release into the common model; Link is relative (/dl/...), the API makes it absolute.
+func (t *Tracker) item(r Release) source.Item {
+	return source.Item{
+		Source: t.info.ID,
+		Title:  r.Title,
+		Torrent: &source.TorrentInfo{
+			Size:       r.Size,
+			Seeders:    r.Seeders,
+			Leechers:   r.Leechers,
+			Grabs:      r.Grabs,
+			Date:       r.Date,
+			Details:    r.Details,
+			Link:       "/dl/" + t.info.ID + "/" + url.PathEscape(r.Ref),
+			Magnet:     r.Magnet,
+			InfoHash:   r.InfoHash,
+			Categories: t.categories(r.Cat),
+			Category:   r.Cat,
+			Freeleech:  r.Extra["fl"],
+		},
+	}
+}
+
+// categories: Newznab categories of a tracker category plus the custom 100000+id, as Jackett reports them.
+// Unknown categories give an empty list (such results pass any category filter).
+func (t *Tracker) categories(cat string) []int {
+	nz, ok := t.cats[cat]
+	if !ok {
+		return nil
+	}
+	out := append([]int(nil), nz...)
+	if n, err := strconv.Atoi(cat); err == nil {
+		out = append(out, customBase+n)
+	}
+	return out
+}
+
+func matchCats(cats []int, set map[int]bool) bool {
+	if len(set) == 0 || len(cats) == 0 {
+		return true
+	}
+	for _, c := range cats {
+		if set[c] {
+			return true
+		}
+	}
+	return false
+}
+
+// ---- health ----
+
+type health struct {
+	mu        sync.Mutex
+	lastOK    time.Time
+	lastErrAt time.Time
+	lastErr   string
+	fails     int
+	lastMs    int64
+	lastCount int
+	searches  int64
+	errors    int64
+	login     string // "" | ok | failed: ...
+	dirty     bool   // changed since it was last saved (health_store.go)
+}
+
+type HealthState struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Site      string    `json:"site"`
+	Tags      []string  `json:"tags,omitempty"`
+	Healthy   bool      `json:"healthy"`
+	LastOK    time.Time `json:"last_ok,omitzero"`
+	LastError string    `json:"last_error,omitempty"`
+	LastErrAt time.Time `json:"last_error_at,omitzero"`
+	Fails     int       `json:"consecutive_fails"`
+	LastMs    int64     `json:"last_ms"`
+	LastCount int       `json:"last_results"`
+	Searches  int64     `json:"searches"`
+	Errors    int64     `json:"errors"`
+	Login     string    `json:"login,omitempty"`
+	Enabled   bool      `json:"enabled"`
+	Master    *int      `json:"master,omitempty"` // its releases in the master's index (not known yet: none)
+	Kept      int       `json:"kept"`             // of them kept here (taken as viewers searched)
+}
+
+func (h *health) record(err error, d time.Duration, n int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.searches++
+	h.dirty = true
+	h.lastMs = d.Milliseconds()
+	if err != nil {
+		h.errors++
+		h.fails++
+		h.lastErr = err.Error()
+		h.lastErrAt = time.Now()
+		return
+	}
+	h.fails = 0
+	h.lastOK = time.Now()
+	h.lastCount = n
+}
+
+func (h *health) loggedIn() {
+	h.mu.Lock()
+	h.login = "ok"
+	h.mu.Unlock()
+}
+
+func (h *health) loginFailed(err error) {
+	h.mu.Lock()
+	h.login = "failed: " + err.Error()
+	h.mu.Unlock()
+}
+
+// reset: a fresh start (another address of the site)
+func (h *health) reset() {
+	h.mu.Lock()
+	h.fails, h.lastErr, h.login = 0, "", ""
+	h.mu.Unlock()
+}
+
+// failing: failures in a row now
+func (h *health) failing() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.fails
+}
+
+// healthy: fewer than 3 failures in a row.
+func (h *health) healthy() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.fails < 3
+}
+
+func (h *health) state(t *Tracker) HealthState {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return HealthState{
+		ID: t.info.ID, Name: t.info.Name, Site: t.s.Base.String(), Tags: t.tags, Healthy: h.fails < 3,
+		LastOK: h.lastOK, LastError: h.lastErr, LastErrAt: h.lastErrAt, Fails: h.fails, LastMs: h.lastMs,
+		LastCount: h.lastCount, Searches: h.searches, Errors: h.errors, Login: h.login, Enabled: t.On(),
+	}
+}

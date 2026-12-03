@@ -1,0 +1,127 @@
+// Package tmdb: the catalog (TMDB's lists, cards, people, pictures) for the client, asked of kino-db (master.go)
+// and kept in the core cache: API answers for hours (stale-while-revalidate), pictures on disk for a long time.
+package tmdb
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"kino-go/core"
+	"kino-go/core/cache"
+)
+
+func init() { core.Register("tmdb", func() core.Module { return &Module{} }) }
+
+const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+type Config struct {
+	APIFresh   core.Duration `json:"api_fresh"`   // default 6h; then served and refreshed in the background for 2 days
+	ImageFresh core.Duration `json:"image_fresh"` // default 30 days; kept for a year
+	Timeout    core.Duration `json:"timeout"`     // an answer of kino-db, default 8s
+}
+
+type Module struct {
+	cfg    Config
+	log    *slog.Logger
+	api    *cache.Namespace
+	img    *cache.Namespace
+	hc     *http.Client
+	store  *core.Store
+	apiPol cache.Policy
+	imgPol cache.Policy
+}
+
+func (m *Module) Manifest() core.Manifest {
+	return core.Manifest{ID: "tmdb", Name: "Каталог", Version: "1"}
+}
+
+func (m *Module) Init(ctx context.Context, h *core.Host) error {
+	if err := h.Config(&m.cfg); err != nil {
+		return err
+	}
+	m.log = h.Log()
+	m.api = h.Cache("api")
+	m.img = h.Cache("img")
+	m.store = h.Store()
+	m.hc = &http.Client{Timeout: 2 * time.Minute}
+	m.apiPol = cache.Policy{Fresh: m.cfg.APIFresh.Or(6 * time.Hour), Stale: 48 * time.Hour, Keep: 30 * 24 * time.Hour,
+		Negative: 30 * time.Second, Timeout: 25 * time.Second}
+	m.imgPol = cache.Policy{Fresh: m.cfg.ImageFresh.Or(30 * 24 * time.Hour), Keep: 365 * 24 * time.Hour,
+		Negative: time.Hour, Timeout: 30 * time.Second, File: true}
+	r := h.HTTP()
+	r.HandleFunc("GET /home", m.handleHome)
+	r.HandleFunc("GET /card/{kind}/{id}", m.handleCard)
+	r.HandleFunc("GET /trailer", m.handleTrailer) // trailer.go: the one for a card's background
+	r.HandleFunc("GET /next", m.handleNext)
+	r.HandleFunc("GET /season/{id}/{n}", m.handleSeason)
+	r.HandleFunc("GET /discover/{kind}", m.handleDiscover)
+	r.HandleFunc("GET /persons", m.handlePersons)
+	r.HandleFunc("GET /person/{id}", m.handlePerson)
+	r.HandleFunc("GET /genres", m.handleGenres)
+	r.HandleRootFunc("GET /img/{size}/{file}", m.handleImage)
+	return nil
+}
+
+// fetch: a TMDB address through kino-db (its /tmdb/ proxy, this server's token): what was asked (JSON from the
+// API, a picture from the images — a cut-off body is not cached); its errors carry no keys (they are kept as the
+// cache's negative answers too)
+func (m *Module) fetch(ctx context.Context, upstream string) ([]byte, error) {
+	w := theMaster()
+	if w == nil {
+		return nil, errNoMaster
+	}
+	token := ""
+	if w.token != nil {
+		t, err := w.token(ctx)
+		if err != nil {
+			return nil, redactErr(err)
+		}
+		token = t
+	}
+	data, cut, err := m.get(ctx, w.url+"/tmdb/"+upstream, token)
+	if err == nil {
+		err = checkBody(upstream, data, cut)
+	}
+	return data, redactErr(err)
+}
+
+const maxBody = 20 << 20
+
+// get GETs one address (no curl/Go User-Agent going out); cut — the body was longer than maxBody (and is not whole).
+// Its errors carry no keys.
+func (m *Module) get(ctx context.Context, upstream, token string) (data []byte, cut bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, m.cfg.Timeout.Or(8*time.Second))
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, upstream, nil)
+	if err != nil {
+		return nil, false, redactErr(err)
+	}
+	req.Header.Set("User-Agent", ua)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := m.hc.Do(req)
+	if err != nil {
+		return nil, false, redactErr(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, false, upstreamError{resp.StatusCode}
+	}
+	data, err = io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if err != nil {
+		return nil, false, redactErr(err)
+	}
+	if len(data) > maxBody {
+		return nil, true, nil
+	}
+	return data, false, nil
+}
+
+type upstreamError struct{ status int }
+
+func (e upstreamError) Error() string { return fmt.Sprintf("TMDB: HTTP %d", e.status) }

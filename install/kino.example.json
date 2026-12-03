@@ -1,0 +1,22 @@
+{
+ "listen": ":9118",
+ "public_url": "",
+ "data_dir": "/var/lib/kino",
+ "log_level": "info",
+ "cache": {"memory_mb": 64, "disk_mb": 4096},
+ "modules": {
+  "trackers": {
+   "flaresolverr": "http://127.0.0.1:8191",
+   "trackers": {
+    "rutor": {}, "megapeer": {}, "bitru": {}, "noname-club": {},
+    "rutracker": {"username": "", "password": ""},
+    "kinozal": {"username": "", "password": ""}
+   }
+  },
+  "rank": {},
+  "watch": {},
+  "replica": {"url": "https://db.example.com", "anon_key": "", "login": "", "password": ""},
+  "torrserver": {"url": "http://192.168.1.10:8090"},
+  "web": {}
+ }
+}

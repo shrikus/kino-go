@@ -1,0 +1,420 @@
+package core
+
+// Users and their own data. The first user, an admin, is set on the first visit; admins add and remove users and
+// make them admins or not.
+//
+//	GET    /api/users                {"guest", "pin", "owner", "users": [{"name", "admin", "created", "me", "owner"}]}
+//	                                 (admin) owner: the oldest admin — the server's own tracker accounts, the owner's
+//	                                 TorrServer from the config and the home network's pass go with them, so removing
+//	                                 or demoting them hands those to the next oldest admin
+//	POST   /api/users/guest          {"on"}  the guest login (no password, public trackers only)  (admin)
+//	POST   /api/users/pin            {"pin"}  the parents' PIN, 4–8 digits: leaving a children's profile (admin)
+//	POST   /api/users                {"name", "password", "admin", "kids"}  add                  (admin)
+//	POST   /api/users/{name}         {"name"?, "password"?, "admin"?, "kids"?, "age"?, "avatar"?}  change (admin)
+//	                                 age: a children's profile's limit — 0, 6, 12 or 16
+//	DELETE /api/users/{name}         remove, with all their data                                 (admin)
+//
+// Each user's own data — settings, bookmarks, history, resume points — is kept here as JSON documents, the same on
+// every device they log in from; the client reads them on start and writes back what changes (a guest's are not
+// kept: they stay on the guest's device):
+//
+//	GET  /api/me/{kind}   the document (null when none yet)
+//	PUT  /api/me/{kind}   replaces it (kind: settings, bookmarks, history, timecodes, tv; up to 4 MB)
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+)
+
+var (
+	removedMu sync.Mutex
+	removed   []func(ctx context.Context, user string)
+	renamed   []func(ctx context.Context, from, to string)
+)
+
+// OnUserRenamed: fn is called when a user gets another name (a module moves what it keeps for them).
+func OnUserRenamed(fn func(ctx context.Context, from, to string)) {
+	removedMu.Lock()
+	renamed = append(renamed, fn)
+	removedMu.Unlock()
+}
+
+// rename gives a user another name: their record, sessions, own data and what modules keep move along.
+func (a *Auth) rename(ctx context.Context, from, to string) error {
+	if !validName(to) {
+		return fmt.Errorf("имя — буквы, цифры, «.», «-», «_», до 32 знаков")
+	}
+	if from == to {
+		return nil
+	}
+	if a.user(to) != nil {
+		return fmt.Errorf("пользователь %s уже есть", to)
+	}
+	a.mu.Lock()
+	u := a.users[from]
+	if u == nil {
+		a.mu.Unlock()
+		return fmt.Errorf("нет пользователя %s", from)
+	}
+	next := *u
+	next.Name = to
+	a.mu.Unlock()
+	if err := a.saveUser(ctx, &next); err != nil {
+		return err
+	}
+	a.store.DeleteKV(ctx, "user/"+from)
+	a.mu.Lock()
+	delete(a.users, from)
+	a.users[to] = &next
+	a.keys[next.Key] = to
+	for k, s := range a.sessions {
+		if s.user == from {
+			s.user = to
+			a.sessions[k] = s
+		}
+	}
+	a.mu.Unlock()
+	// sessions in the store: "exp|name|device"
+	if all, err := a.store.KVPrefix(ctx, "session/"); err == nil {
+		for k, v := range all {
+			exp, rest, _ := strings.Cut(string(v), "|")
+			name, dev, hasDev := strings.Cut(rest, "|")
+			if name == from {
+				nv := exp + "|" + to
+				if hasDev {
+					nv += "|" + dev
+				}
+				a.store.SetKV(ctx, k, []byte(nv))
+			}
+		}
+	}
+	a.deviceUserRenamed(ctx, from, to)
+	me := a.me()
+	if all, err := me.KVPrefix(ctx, from+"/"); err == nil {
+		for k, v := range all {
+			me.SetKV(ctx, to+"/"+strings.TrimPrefix(k, from+"/"), v)
+		}
+		me.DeletePrefix(ctx, from+"/")
+	}
+	removedMu.Lock()
+	hooks := append([]func(context.Context, string, string){}, renamed...)
+	removedMu.Unlock()
+	for _, fn := range hooks {
+		fn(ctx, from, to)
+	}
+	a.log.Info("auth: user renamed", "from", from, "to", to)
+	return nil
+}
+
+// OnUserRemoved: fn is called when a user is removed (a module drops what it keeps for them).
+func OnUserRemoved(fn func(ctx context.Context, user string)) {
+	removedMu.Lock()
+	removed = append(removed, fn)
+	removedMu.Unlock()
+}
+
+var meKinds = map[string]bool{"settings": true, "bookmarks": true, "history": true, "timecodes": true, "tv": true}
+
+func (a *Auth) me() *Store { return &Store{DB: a.store.DB, Dir: a.store.Dir, ns: "core.me"} }
+
+func adminOf(w http.ResponseWriter, r *http.Request) (Viewer, bool) {
+	v, ok := ViewerOf(r.Context())
+	if !ok || !v.Admin {
+		WriteJSON(w, http.StatusForbidden, map[string]string{"error": "только для администратора"})
+		return v, false
+	}
+	return v, true
+}
+
+func (a *Auth) adminsBesides(name string) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	n := 0
+	for _, u := range a.users {
+		if u.Admin && u.Name != name {
+			n++
+		}
+	}
+	return n
+}
+
+func (a *Auth) userRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/users", func(w http.ResponseWriter, r *http.Request) {
+		v, ok := adminOf(w, r)
+		if !ok {
+			return
+		}
+		type item struct {
+			Name    string `json:"name"`
+			Admin   bool   `json:"admin"`
+			Created int64  `json:"created"`
+			Me      bool   `json:"me"`
+			Avatar  string `json:"avatar,omitempty"`
+			Kids    bool   `json:"kids,omitempty"`
+			Age     int    `json:"age,omitempty"`
+			Owner   bool   `json:"owner,omitempty"`
+		}
+		owner := Owner()
+		list := []item{}
+		for _, u := range a.usersSorted() {
+			list = append(list, item{u.Name, u.Admin, u.Created, u.Name == v.Name, u.Avatar, u.Kids, viewer(&u).Age, u.Name == owner})
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		WriteJSON(w, 200, map[string]any{"guest": a.guestOn(r.Context()), "pin": a.pinSet(r.Context()), "owner": owner, "users": list})
+	})
+	mux.HandleFunc("POST /api/users/pin", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := adminOf(w, r); !ok {
+			return
+		}
+		var req struct{ Pin string }
+		if readJSON(r, &req) != nil || !validPIN(req.Pin) {
+			WriteJSON(w, 400, map[string]string{"error": "PIN — от 4 до 8 цифр"})
+			return
+		}
+		h, err := hashPassword(req.Pin)
+		if err != nil {
+			WriteJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		a.store.SetKV(r.Context(), "kids_pin", []byte(h))
+		a.log.Info("auth: the parents' PIN set")
+		WriteJSON(w, 200, map[string]any{})
+	})
+	mux.HandleFunc("POST /api/users/guest", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := adminOf(w, r); !ok {
+			return
+		}
+		var req struct{ On bool }
+		if readJSON(r, &req) != nil {
+			WriteJSON(w, 400, map[string]string{"error": "bad request"})
+			return
+		}
+		val := "0"
+		if req.On {
+			val = "1"
+		}
+		a.store.SetKV(r.Context(), "guest", []byte(val))
+		a.log.Info("auth: guest login", "on", req.On)
+		WriteJSON(w, 200, map[string]any{"guest": req.On})
+	})
+	mux.HandleFunc("POST /api/users", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := adminOf(w, r); !ok {
+			return
+		}
+		var req struct {
+			Name, Password string
+			Admin, Kids    bool
+		}
+		if readJSON(r, &req) != nil {
+			WriteJSON(w, 400, map[string]string{"error": "bad request"})
+			return
+		}
+		if req.Kids && !a.pinSet(r.Context()) {
+			WriteJSON(w, 400, map[string]string{"error": "сначала задайте родительский PIN"})
+			return
+		}
+		u, err := a.createUser(r.Context(), strings.TrimSpace(req.Name), req.Password, req.Admin, req.Kids)
+		if err != nil {
+			WriteJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		a.log.Info("auth: user added", "user", u.Name, "admin", u.Admin)
+		WriteJSON(w, 200, map[string]any{"name": u.Name})
+	})
+	mux.HandleFunc("POST /api/users/{name}", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := adminOf(w, r); !ok {
+			return
+		}
+		name := r.PathValue("name")
+		var req struct {
+			Name     *string
+			Password *string
+			Admin    *bool
+			Kids     *bool
+			Age      *int
+			Avatar   *string
+		}
+		if readJSON(r, &req) != nil || a.user(name) == nil {
+			WriteJSON(w, 400, map[string]string{"error": "bad request"})
+			return
+		}
+		if req.Name != nil && strings.TrimSpace(*req.Name) != name {
+			to := strings.TrimSpace(*req.Name)
+			if err := a.rename(r.Context(), name, to); err != nil {
+				WriteJSON(w, 400, map[string]string{"error": err.Error()})
+				return
+			}
+			name = to
+		}
+		if req.Avatar != nil {
+			if err := a.setAvatar(r.Context(), name, *req.Avatar); err != nil {
+				WriteJSON(w, 400, map[string]string{"error": err.Error()})
+				return
+			}
+		}
+		if req.Password != nil {
+			if len(*req.Password) < 6 {
+				WriteJSON(w, 400, map[string]string{"error": "пароль — хотя бы 6 символов"})
+				return
+			}
+			if err := a.setPassword(r.Context(), name, *req.Password); err != nil {
+				WriteJSON(w, 500, map[string]string{"error": err.Error()})
+				return
+			}
+		}
+		if req.Kids != nil {
+			if *req.Kids && !a.pinSet(r.Context()) {
+				WriteJSON(w, 400, map[string]string{"error": "сначала задайте родительский PIN"})
+				return
+			}
+			if *req.Kids && a.user(name).Admin && a.adminsBesides(name) == 0 {
+				WriteJSON(w, 400, map[string]string{"error": "должен остаться хотя бы один администратор"})
+				return
+			}
+			a.mu.Lock()
+			next := *a.users[name]
+			next.Kids = *req.Kids
+			if next.Kids {
+				next.Admin = false // a children's profile is never an admin
+			}
+			a.mu.Unlock()
+			if err := a.saveUser(r.Context(), &next); err != nil {
+				WriteJSON(w, 500, map[string]string{"error": err.Error()})
+				return
+			}
+			a.mu.Lock()
+			a.users[name] = &next
+			a.mu.Unlock()
+		}
+		if req.Age != nil {
+			age := *req.Age
+			if age != 0 && age != 6 && age != 12 && age != 16 {
+				WriteJSON(w, 400, map[string]string{"error": "возраст — 0, 6, 12 или 16"})
+				return
+			}
+			if age == 0 {
+				age = -1 // 0+, as opposed to "not chosen"
+			}
+			a.mu.Lock()
+			next := *a.users[name]
+			next.KidsAge = age
+			a.mu.Unlock()
+			if err := a.saveUser(r.Context(), &next); err != nil {
+				WriteJSON(w, 500, map[string]string{"error": err.Error()})
+				return
+			}
+			a.mu.Lock()
+			a.users[name] = &next
+			a.mu.Unlock()
+		}
+		if req.Admin != nil {
+			if !*req.Admin && a.adminsBesides(name) == 0 {
+				WriteJSON(w, 400, map[string]string{"error": "должен остаться хотя бы один администратор"})
+				return
+			}
+			a.mu.Lock()
+			next := *a.users[name]
+			next.Admin = *req.Admin
+			if next.Admin {
+				next.Kids = false
+			}
+			a.mu.Unlock()
+			if err := a.saveUser(r.Context(), &next); err != nil {
+				WriteJSON(w, 500, map[string]string{"error": err.Error()})
+				return
+			}
+			a.mu.Lock()
+			a.users[name] = &next
+			a.mu.Unlock()
+		}
+		WriteJSON(w, 200, map[string]any{})
+	})
+	mux.HandleFunc("DELETE /api/users/{name}", func(w http.ResponseWriter, r *http.Request) {
+		v, ok := adminOf(w, r)
+		if !ok {
+			return
+		}
+		name := r.PathValue("name")
+		u := a.user(name)
+		switch {
+		case u == nil:
+			WriteJSON(w, 404, map[string]string{"error": "нет такого пользователя"})
+			return
+		case name == v.Name:
+			WriteJSON(w, 400, map[string]string{"error": "себя удалить нельзя"})
+			return
+		case u.Admin && a.adminsBesides(name) == 0:
+			WriteJSON(w, 400, map[string]string{"error": "должен остаться хотя бы один администратор"})
+			return
+		}
+		ctx := r.Context()
+		if err := a.store.DeleteKV(ctx, "user/"+name); err != nil {
+			WriteJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		a.mu.Lock()
+		delete(a.keys, u.Key)
+		delete(a.users, name)
+		a.mu.Unlock()
+		// their sessions end with them: a user added later under the same name must not find them alive
+		a.dropSessions(ctx, func(user, _ string) bool { return user == name })
+		a.me().DeletePrefix(ctx, name+"/")
+		a.deviceUserRemoved(ctx, name)
+		removedMu.Lock()
+		hooks := append([]func(context.Context, string){}, removed...)
+		removedMu.Unlock()
+		for _, fn := range hooks {
+			fn(ctx, name)
+		}
+		a.log.Info("auth: user removed", "user", name)
+		WriteJSON(w, 200, map[string]any{})
+	})
+
+	mux.HandleFunc("GET /api/me/{kind}", func(w http.ResponseWriter, r *http.Request) {
+		v, ok := ViewerOf(r.Context())
+		kind := r.PathValue("kind")
+		if !ok || !meKinds[kind] {
+			http.NotFound(w, r)
+			return
+		}
+		b, found, err := a.me().KV(r.Context(), v.Name+"/"+kind)
+		if err != nil {
+			WriteJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		if !found {
+			w.Write([]byte("null"))
+			return
+		}
+		w.Write(b)
+	})
+	mux.HandleFunc("PUT /api/me/{kind}", func(w http.ResponseWriter, r *http.Request) {
+		v, ok := ViewerOf(r.Context())
+		kind := r.PathValue("kind")
+		if !ok || !meKinds[kind] {
+			http.NotFound(w, r)
+			return
+		}
+		if v.Guest {
+			WriteJSON(w, 200, map[string]any{}) // guests keep their things on their device
+			return
+		}
+		b, err := io.ReadAll(io.LimitReader(r.Body, 4<<20+1))
+		if err != nil || len(b) > 4<<20 || !json.Valid(b) {
+			WriteJSON(w, 400, map[string]string{"error": "a JSON document up to 4 MB"})
+			return
+		}
+		if err := a.me().SetKV(r.Context(), v.Name+"/"+kind, b); err != nil {
+			WriteJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		WriteJSON(w, 200, map[string]any{})
+	})
+}

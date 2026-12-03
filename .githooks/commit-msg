@@ -1,0 +1,9 @@
+#!/bin/sh
+# Commit messages carry no co-author trailers and no "generated with" lines (project rule, CLAUDE.md):
+# such lines are cut out, the rest of the message stays as written.
+msg="$1"
+tmp="$msg.tmp.$$"
+grep -viE '^[[:space:]]*co-authored-by:|generated with \[?claude' "$msg" > "$tmp" || true
+# drop the trailing empty lines the cut may leave
+awk 'NF{for(;n>0;n--)print "";print;next}{n++}' "$tmp" > "$msg"
+rm -f "$tmp"

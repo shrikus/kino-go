@@ -1,0 +1,22 @@
+[Unit]
+Description=KinoGo
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=kino
+Group=kino
+ExecStart=/opt/kino/kino serve -config /etc/kino/kino.json
+StateDirectory=kino
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+LimitNOFILE=65536
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/kino
+
+[Install]
+WantedBy=multi-user.target

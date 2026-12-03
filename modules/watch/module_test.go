@@ -1,0 +1,54 @@
+package watch
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"kino-go/core"
+	"kino-go/core/source"
+	"kino-go/modules/rank"
+)
+
+func TestLinkKey(t *testing.T) {
+	bg := context.Background()
+	if k := linkKey(core.WithViewer(bg, core.Viewer{Name: "anna", Key: "ka"})); k != "ka" {
+		t.Fatalf("a user's links: %q", k)
+	}
+	if k := linkKey(core.WithViewer(bg, core.Viewer{Name: core.GuestName, Guest: true})); k != "" {
+		t.Fatalf("a guest got a key: %q", k)
+	}
+	if k := linkKey(bg); k != "" {
+		t.Fatalf("nobody's links: %q", k)
+	}
+}
+
+// the de-duplication key is not the link's key: every link carries the viewer's
+func TestRankItemsLinks(t *testing.T) {
+	items := []source.Item{
+		{Source: "a", Title: "Film 2020 1080p", Torrent: &source.TorrentInfo{Link: "/dl/a/1", InfoHash: "abc", Seeders: 5}},
+		{Source: "b", Title: "Film 2020 1080p", Torrent: &source.TorrentInfo{Link: "/dl/b/2", InfoHash: "ABC", Seeders: 9}},
+		{Source: "c", Title: "Film 2020 720p", Torrent: &source.TorrentInfo{Link: "/dl/c/3", Seeders: 1}},
+		{Source: "d", Title: "Film 2020 720p", Torrent: &source.TorrentInfo{Link: "/dl/d/4?x=1", Seeders: 1}},
+	}
+	m := &Module{}
+	out := m.rankItems(items, rank.Card{Titles: []string{"Film"}, Year: 2020}, rank.Prefs{}, "https://kino", "ka")
+	if len(out) != 3 {
+		t.Fatalf("one release on two trackers: %d items", len(out))
+	}
+	links := map[string]bool{}
+	for _, it := range out {
+		links[it.Link] = true
+	}
+	for _, want := range []string{"https://kino/dl/b/2?apikey=ka", "https://kino/dl/c/3?apikey=ka", "https://kino/dl/d/4?x=1&apikey=ka"} {
+		if !links[want] {
+			t.Fatalf("no %s in %v", want, links)
+		}
+	}
+	// a guest: no key added — a public file's link comes signed from the tracker
+	guest := []source.Item{{Source: "d", Title: "Film 2020", Torrent: &source.TorrentInfo{Link: "/dl/d/4?apikey=pub-x"}}}
+	out = m.rankItems(guest, rank.Card{Titles: []string{"Film"}}, rank.Prefs{}, "https://kino", "")
+	if out[0].Link != "https://kino/dl/d/4?apikey=pub-x" || strings.Count(out[0].Link, "apikey") != 1 {
+		t.Fatalf("a guest's signed link: %s", out[0].Link)
+	}
+}

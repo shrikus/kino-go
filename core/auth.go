@@ -1,0 +1,1085 @@
+package core
+
+// Auth: the server's users. Each has a name, a password, a role (admin or not) and a key for .torrent links
+// (/dl — what TorrServer calls without a session), made by the server. The first user, an
+// admin, is set on the first visit, from the home network only (whoever reaches the site first from outside cannot
+// take it); admins add and remove the others. A device logs in once and keeps the session for good; it remembers
+// every user who logged in on it, and switching between them asks for no password. Requests
+// from the home network pass without a session while "lan" is on (the default): they act as the first admin — the
+// boxes at home need no login.
+//
+// Every request carries its user in the context (Viewer): modules keep per-user state with it.
+//
+// Open without a session: the client's page and assets, /img, /api/health, the auth API, and .torrent
+// links (/dl) when called with a key. Everything else — the
+// modules' API (/m/), /api/me, /api/users — needs a user. A user's key stands for
+// them only where tools call without a session (keyPath: /dl) — it
+// is handed to TorrServer and other servers, so it must not open the account itself.
+//
+// State changes (anything but GET, HEAD, OPTIONS) from another site's page are refused (Sec-Fetch-Site, Origin):
+// the cookies are SameSite=Lax (None in a frame: our Samsung TV app; sameSite) and the home network's pass needs none. Their bodies are JSON (Content-Type
+// application/json), and the home network's pass makes them only from a device it already knows (kg_device, not
+// unlinked) — a page that drops its cookies (fetch with credentials: "omit") is not let in as the owner.
+//
+//	GET  /api/auth           {"setup", "setup_allowed", "authed", "guest", "lan", "lan_trusted",
+//	                          "user": {"name", "admin", "key", "guest", "avatar"}, "accounts": [names logged in on
+//	                          this device; at home: every user], "avatars": {name: "style:seed"}}
+//	                          ("key" only with a session of the user's own: "" for the home network's pass)
+//	POST /api/auth/avatar    {"avatar"}  the user's own picture ("style:seed", drawn by the client)
+//	(from a children's profile, switch, logout, guest, pair and unlinking take {"pin"}: the parents' PIN; "pin" in
+//	the state: it is set)
+//	POST /api/auth/setup     {"name", "password", "guest"}  the first admin (and the guest login on or off), from the
+//	                          home network; logs in
+//	POST /api/auth/switch    {"name"}  to another user logged in on this device (no password); at home (the home
+//	                          network trusted) to any user
+//	POST /api/auth/login     {"name", "password"}  -> session cookie ("name" may be empty while there is only one user)
+//	POST /api/auth/guest     the guest login (when an admin switched it on): no password, public trackers only
+//	POST /api/auth/logout
+//	POST /api/auth/password  {"old", "new"}  the user's own
+//	POST /api/auth/lan       {"trusted"}     (admin) let the home network in without a password
+//	(users.go: /api/users for admins, /api/me for everybody's own data)
+
+import (
+	"context"
+	"crypto/pbkdf2"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	sessionCookie  = "kg_session"  // the device's current user
+	sessionsCookie = "kg_sessions" // every user logged in on this device: switching needs no password
+	sessionLife    = 10 * 365 * 24 * time.Hour
+	pbkdfRounds    = 300_000
+)
+
+// User is an account on the server.
+type User struct {
+	Name    string `json:"name"`
+	Hash    string `json:"hash"`
+	Admin   bool   `json:"admin"`
+	Key     string `json:"key"` // /dl links' key (made by the server)
+	Created int64  `json:"created"`
+	Avatar  string `json:"avatar,omitempty"`   // the picture: "style:seed", drawn by the client
+	Kids    bool   `json:"kids,omitempty"`     // a children's profile: kids' catalogue only, leaving it takes the parents' PIN
+	KidsAge int    `json:"kids_age,omitempty"` // a children's profile's age limit: 0, 6, 12 or 16 (none set: 12)
+}
+
+// validAvatar: "style:seed" — a few letters and a seed, nothing else
+func validAvatar(s string) bool {
+	style, seed, ok := strings.Cut(s, ":")
+	if !ok || style == "" || seed == "" || len(s) > 64 {
+		return false
+	}
+	for _, c := range style + seed {
+		if !(c == '-' || c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+			return false
+		}
+	}
+	return true
+}
+
+// setAvatar changes a user's picture
+func (a *Auth) setAvatar(ctx context.Context, name, avatar string) error {
+	if avatar != "" && !validAvatar(avatar) {
+		return fmt.Errorf("bad picture")
+	}
+	a.mu.Lock()
+	u := a.users[name]
+	if u == nil {
+		a.mu.Unlock()
+		return fmt.Errorf("нет пользователя %s", name)
+	}
+	next := *u
+	next.Avatar = avatar
+	a.mu.Unlock()
+	if err := a.saveUser(ctx, &next); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	a.users[name] = &next
+	a.mu.Unlock()
+	return nil
+}
+
+// avatars: the pictures of these users (name -> "style:seed"; none: left out)
+func (a *Auth) avatars(names []string) map[string]string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := map[string]string{}
+	for _, n := range names {
+		if u := a.users[n]; u != nil && u.Avatar != "" {
+			out[n] = u.Avatar
+		}
+	}
+	return out
+}
+
+// Viewer is the user a request acts for.
+type Viewer struct {
+	Name  string
+	Admin bool
+	Key   string
+	Guest bool // the guest login (no password, no account of its own: public trackers only, nothing saved)
+	Kids  bool // a children's profile: modules show children's things only
+	Age   int  // a children's profile's age limit (0, 6, 12, 16): films rated above it are not shown
+}
+
+// GuestName is the guest login's user name (no real user may take it).
+const GuestName = "guest"
+
+var ownerFn func() string
+
+// Owner: the server's owner — the oldest admin. Their tracker accounts are the server's own (the background index
+// uses them); background work without a user acts as them.
+func Owner() string {
+	if ownerFn == nil {
+		return ""
+	}
+	return ownerFn()
+}
+
+type viewerKey struct{}
+
+// ViewerOf: the user of the request (ok false: none — an open path without a session).
+func ViewerOf(ctx context.Context) (Viewer, bool) {
+	v, ok := ctx.Value(viewerKey{}).(Viewer)
+	return v, ok
+}
+
+// WithViewer: ctx acting for v (background work on a user's behalf, tests).
+func WithViewer(ctx context.Context, v Viewer) context.Context {
+	return context.WithValue(ctx, viewerKey{}, v)
+}
+
+type session struct {
+	exp  time.Time
+	user string
+}
+
+type Auth struct {
+	store  *Store
+	log    *slog.Logger
+	public string // the configured public_url: its host is ours too (crossSite)
+
+	mu       sync.Mutex
+	sessions map[string]session  // sha256(token) -> session, a cache of the store
+	users    map[string]*User    // by name, a cache of the store
+	keys     map[string]string   // key -> name
+	fails    map[string]*failure // per client address
+	dev      devices             // the devices users come from (devices.go)
+}
+
+type failure struct {
+	n     int
+	until time.Time
+}
+
+func newAuth(store *Store, log *slog.Logger) *Auth {
+	a := &Auth{store: store, log: log, sessions: map[string]session{}, fails: map[string]*failure{}}
+	a.loadUsers(context.Background())
+	a.loadDevices(context.Background())
+	ownerFn = func() string {
+		if u := a.firstAdmin(); u != nil {
+			return u.Name
+		}
+		return ""
+	}
+	return a
+}
+
+// loadUsers reads the users; an install from before users had one password: it becomes the user "admin".
+func (a *Auth) loadUsers(ctx context.Context) {
+	all, _ := a.store.KVPrefix(ctx, "user/")
+	users := map[string]*User{}
+	keys := map[string]string{}
+	for _, b := range all {
+		var u User
+		if json.Unmarshal(b, &u) == nil && u.Name != "" {
+			users[u.Name] = &u
+			keys[u.Key] = u.Name
+		}
+	}
+	if len(users) == 0 {
+		if old := a.kv(ctx, "password"); old != "" {
+			u := &User{Name: "admin", Hash: old, Admin: true, Key: newKey(), Created: time.Now().Unix()}
+			if a.saveUser(ctx, u) == nil {
+				users[u.Name] = u
+				keys[u.Key] = u.Name
+				a.store.DeleteKV(ctx, "password")
+				a.log.Info("auth: the old password is now the user admin")
+			}
+		}
+	}
+	a.mu.Lock()
+	a.users, a.keys = users, keys
+	a.mu.Unlock()
+}
+
+func (a *Auth) saveUser(ctx context.Context, u *User) error {
+	b, _ := json.Marshal(u)
+	return a.store.SetKV(ctx, "user/"+u.Name, b)
+}
+
+func newKey() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return strings.ToLower(base64.RawURLEncoding.EncodeToString(b))
+}
+
+func (a *Auth) user(name string) *User {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.users[name]
+}
+
+// firstAdmin: the oldest admin (the home network acts as them)
+func (a *Auth) firstAdmin() *User {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var best *User
+	for _, u := range a.users {
+		if u.Admin && (best == nil || u.Created < best.Created || (u.Created == best.Created && u.Name < best.Name)) {
+			best = u
+		}
+	}
+	return best
+}
+
+func (a *Auth) hasUsers() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.users) > 0
+}
+
+// UserByKey: the user whose key this is (/dl links, the TMDB proxy).
+func (a *Auth) UserByKey(key string) (Viewer, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if u := a.users[a.keys[key]]; u != nil && key != "" {
+		return viewer(u), true
+	}
+	return Viewer{}, false
+}
+
+func viewer(u *User) Viewer {
+	age := u.KidsAge
+	switch {
+	case age < 0:
+		age = 0 // 0+
+	case age == 0:
+		age = 12 // not chosen
+	}
+	return Viewer{Name: u.Name, Admin: u.Admin, Key: u.Key, Guest: u.Name == GuestName, Kids: u.Kids, Age: age}
+}
+
+// pinSet: the parents' PIN is set (an admin sets it; leaving a children's profile takes it)
+func (a *Auth) pinSet(ctx context.Context) bool { return a.kv(ctx, "kids_pin") != "" }
+
+// pinOK: the parents' PIN is right (a wrong guess costs like a wrong password)
+func (a *Auth) pinOK(r *http.Request, pin string) bool {
+	ip := ClientIP(r)
+	if a.throttled(ip) {
+		return false
+	}
+	if checkPassword(a.kv(r.Context(), "kids_pin"), pin) {
+		return true
+	}
+	a.failed(ip)
+	return false
+}
+
+// kidsLocked: the request comes from a children's profile — leaving it takes the PIN
+func kidsLocked(r *http.Request) bool {
+	v, ok := ViewerOf(r.Context())
+	return ok && v.Kids
+}
+
+// kidsLeave: a request that ends or replaces this device's session may go on — not from a children's profile, or
+// with the parents' PIN in its body ({"pin"}); false: refused (answered)
+func (a *Auth) kidsLeave(w http.ResponseWriter, r *http.Request) bool {
+	if !kidsLocked(r) {
+		return true
+	}
+	var req struct{ Pin string }
+	readJSON(r, &req)
+	if !a.pinOK(r, req.Pin) {
+		WriteJSON(w, 403, map[string]string{"error": "нужен родительский PIN"})
+		return false
+	}
+	return true
+}
+
+func validPIN(pin string) bool {
+	if len(pin) < 4 || len(pin) > 8 {
+		return false
+	}
+	for _, c := range pin {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// guestOn: the guest login is switched on (by an admin)
+func (a *Auth) guestOn(ctx context.Context) bool { return a.kv(ctx, "guest") == "1" }
+
+// protected: the requests that need a user (the rest is open, see the package comment). A .torrent link with a key
+// goes on (the module checks it); without one it needs a session too.
+// ticketPaths: modules' paths open without a login to a request with a ticket (?t=) — the module's handler checks it
+// (a stream for a box's player, which has no session: iptv's share.go)
+var ticketPaths sync.Map
+
+// TicketPath: a module's path (its prefix) let through with a ticket of its own instead of a login
+func TicketPath(prefix string) { ticketPaths.Store(prefix, true) }
+
+func ticketed(r *http.Request) bool {
+	if r.URL.Query().Get("t") == "" {
+		return false
+	}
+	found := false
+	ticketPaths.Range(func(k, _ any) bool {
+		found = strings.HasPrefix(r.URL.Path, k.(string))
+		return !found
+	})
+	return found
+}
+
+func protected(r *http.Request) bool {
+	path := r.URL.Path
+	if ticketed(r) {
+		return false
+	}
+	if strings.HasPrefix(path, "/dl/") {
+		return r.URL.Query().Get("apikey") == ""
+	}
+	for _, p := range []string{"/m/", "/api/cache", "/api/me", "/api/users", "/api/device", "/api/pair", "/api/migrations"} {
+		if strings.HasPrefix(path, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// keyPath: where a user's key stands for them — what calls without a session: .torrent links (TorrServer). Anywhere
+// else a key is no login: it travels in links handed to TorrServer.
+func keyPath(path string) bool {
+	return strings.HasPrefix(path, "/dl/")
+}
+
+// textBody: a state change whose body is not JSON — a tracker's session handed in as a Cookie header (an admin's
+// script, with their session)
+var textBody = regexp.MustCompile(`^/m/trackers/[^/]+/cookies$`)
+
+// safeMethod: a request that changes nothing (by HTTP's rules, which our handlers keep)
+func safeMethod(m string) bool {
+	return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
+}
+
+// crossSite: the request comes from another site's page (a form posted there, its fetch). Browsers say so in
+// Sec-Fetch-Site, and every cross-origin POST carries an Origin; scripts and TorrServer send neither.
+func (a *Auth) crossSite(r *http.Request) bool {
+	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		return true
+	}
+	o := r.Header.Get("Origin")
+	if o == "" {
+		return false
+	}
+	u, err := url.Parse(o)
+	if err != nil || u.Hostname() == "" {
+		return true // "null": a sandboxed frame, a file, a redirect from elsewhere
+	}
+	ours := []string{r.Host, r.Header.Get("X-Forwarded-Host")}
+	if p, err := url.Parse(a.public); err == nil && a.public != "" {
+		ours = append(ours, p.Host)
+	}
+	for _, h := range ours {
+		// ports aside: cookies do not tell them apart either
+		if host, _, err := net.SplitHostPort(h); err == nil {
+			h = host
+		}
+		if h != "" && strings.EqualFold(strings.Trim(h, "[]"), u.Hostname()) {
+			return false
+		}
+	}
+	return true
+}
+
+// jsonBody: the request's body is JSON, or there is none (a form or text/plain post needs no CORS preflight — JSON
+// does, so another site cannot send it)
+func jsonBody(r *http.Request) bool {
+	if r.ContentLength == 0 {
+		return true
+	}
+	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return mt == "application/json"
+}
+
+// wrap finds the request's user (a session, a key, the home network) and lets it through when its path is open or
+// it has one.
+func (a *Auth) wrap(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !safeMethod(r.Method) {
+			if a.crossSite(r) {
+				WriteJSON(w, http.StatusForbidden, map[string]string{"error": "cross-site request"})
+				return
+			}
+			p := r.URL.Path
+			api := strings.HasPrefix(p, "/m/") || strings.HasPrefix(p, "/api/")
+			if api && !textBody.MatchString(p) && !jsonBody(r) {
+				WriteJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "the body must be application/json"})
+				return
+			}
+		}
+		byKey := r.URL.Query().Get("apikey") != "" // TorrServer: not a device of anybody's
+		dev := deviceOf(r)                         // noted only when it came back: a browser or an app, not a script
+		if !byKey && dev == "" {
+			ensureDevice(w, r)
+		}
+		if id := deviceOf(r); id != "" {
+			r = r.WithContext(context.WithValue(r.Context(), deviceCtxKey{}, id))
+		}
+		if v, ok := a.who(r); ok {
+			r = r.WithContext(WithViewer(r.Context(), v))
+			if dev != "" && !v.Guest && strings.HasPrefix(r.URL.Path, "/api/") {
+				a.touch(r, dev, v.Name)
+			}
+		} else if protected(r) {
+			WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "login required"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// who: the request's user — its session's, its key's (keyPath only), or (home network, "lan" on) the first admin's
+func (a *Auth) who(r *http.Request) (Viewer, bool) {
+	if u := a.sessionUser(r); u != nil {
+		return viewer(u), true
+	}
+	if key := r.URL.Query().Get("apikey"); key != "" && keyPath(r.URL.Path) {
+		if v, ok := a.UserByKey(key); ok {
+			return v, true
+		}
+	}
+	if o := a.homeOwner(r); o != "" {
+		if u := a.user(o); u != nil {
+			// the home pass acts as the owner but never hands out the owner's key: modules put v.Key into links
+			// (.torrent), and a page at home without cookies must not read it from them; a
+			// TorrServer at home fetches /dl by the home pass anyway
+			v := viewer(u)
+			v.Key = ""
+			return v, true
+		}
+	}
+	return Viewer{}, false
+}
+
+// homePass: the home network lets this request in without a session — "lan" on, a home address, a device not
+// unlinked; a state change only from a device it already knows (one that came back with its cookie), so a page
+// that drops its cookies is not the owner. A new device gets its cookie on its first visit (a GET).
+func (a *Auth) homePass(r *http.Request) bool {
+	if !a.lanTrusted(r.Context()) || !isPrivate(ClientIP(r)) {
+		return false
+	}
+	var d *Device
+	if id := deviceOf(r); id != "" {
+		d = a.device(id)
+	}
+	if d != nil && d.NoHome {
+		return false
+	}
+	return d != nil || safeMethod(r.Method)
+}
+
+func (a *Auth) kv(ctx context.Context, key string) string {
+	v, _, _ := a.store.KV(ctx, key)
+	return string(v)
+}
+
+func (a *Auth) lanTrusted(ctx context.Context) bool { return a.kv(ctx, "lan") != "0" }
+
+// sessionUser: the user of the request's live session cookie, if any
+func (a *Auth) sessionUser(r *http.Request) *User {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil || c.Value == "" {
+		return nil
+	}
+	return a.tokenUser(r, c.Value)
+}
+
+// deviceSessions: the device's sessions that are still good, as token -> user
+func (a *Auth) deviceSessions(r *http.Request) (tokens []string, users []string) {
+	c, err := r.Cookie(sessionsCookie)
+	if err != nil {
+		return nil, nil
+	}
+	for _, tok := range strings.Split(c.Value, ".") {
+		if tok == "" {
+			continue
+		}
+		if u := a.tokenUser(r, tok); u != nil {
+			tokens = append(tokens, tok)
+			users = append(users, u.Name)
+		}
+	}
+	return tokens, users
+}
+
+func (a *Auth) setCookies(w http.ResponseWriter, r *http.Request, current string, all []string) {
+	exp := time.Now().Add(sessionLife)
+	if current == "" {
+		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: secure(r)})
+	} else {
+		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: current, Path: "/", Expires: exp, HttpOnly: true,
+			Secure: secure(r), SameSite: sameSite(r)})
+	}
+	if len(all) == 0 {
+		http.SetCookie(w, &http.Cookie{Name: sessionsCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: secure(r)})
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: sessionsCookie, Value: strings.Join(all, "."), Path: "/", Expires: exp,
+		HttpOnly: true, Secure: secure(r), SameSite: sameSite(r)})
+}
+
+// homeOwner: the user the home network lets in without a session ("" — not at home, or "lan" is off)
+func (a *Auth) homeOwner(r *http.Request) string {
+	if !a.homePass(r) {
+		return ""
+	}
+	if u := a.firstAdmin(); u != nil {
+		return u.Name
+	}
+	return ""
+}
+
+// tokenUser: the user of a live session token
+func (a *Auth) tokenUser(r *http.Request, token string) *User {
+	key := tokenKey(token)
+	a.mu.Lock()
+	s, ok := a.sessions[key]
+	a.mu.Unlock()
+	if !ok {
+		v := a.kv(r.Context(), "session/"+key)
+		if v == "" {
+			return nil
+		}
+		exp, rest, _ := strings.Cut(v, "|")
+		name, dev, hasDev := strings.Cut(rest, "|") // "exp|user|device"
+		if !hasDev && name != "" {
+			// a session from before devices: it belongs to the device it comes from (so unlinking it ends it)
+			if dev = deviceOf(r); dev != "" {
+				a.store.SetKV(r.Context(), "session/"+key, []byte(v+"|"+dev))
+			}
+		}
+		n, _ := strconv.ParseInt(exp, 10, 64)
+		s = session{exp: time.Unix(n, 0), user: name}
+		// a session from before users (no name) belonged to whoever knew the one password: it ends, its device
+		// logs in again as a user
+		a.mu.Lock()
+		a.sessions[key] = s
+		a.mu.Unlock()
+	}
+	if !time.Now().Before(s.exp) {
+		return nil
+	}
+	if s.user == GuestName {
+		if !a.guestOn(r.Context()) {
+			return nil // the guest login was switched off: its sessions end
+		}
+		return &User{Name: GuestName}
+	}
+	return a.user(s.user) // a removed user's sessions end with them
+}
+
+func tokenKey(token string) string {
+	h := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(h[:])
+}
+
+// login starts a session for user, makes it the device's current one and adds it to the device's list (an older
+// session of the same user on this device is replaced)
+func (a *Auth) login(w http.ResponseWriter, r *http.Request, user string) error {
+	b := make([]byte, 32)
+	rand.Read(b)
+	token := base64.RawURLEncoding.EncodeToString(b)
+	exp := time.Now().Add(sessionLife)
+	key := tokenKey(token)
+	dev := ensureDevice(w, r)
+	if err := a.store.SetKV(r.Context(), "session/"+key, []byte(strconv.FormatInt(exp.Unix(), 10)+"|"+user+"|"+dev)); err != nil {
+		return err
+	}
+	if user != GuestName {
+		// somebody logged in here: an unlinked device is a device again (not by a guest's button: that needs no
+		// password, and the home network's pass would come back with it)
+		a.changeDevice(r.Context(), dev, func(d *Device) { d.NoHome = false })
+		a.touch(r, dev, user)
+	}
+	a.mu.Lock()
+	a.sessions[key] = session{exp: exp, user: user}
+	a.mu.Unlock()
+	tokens, users := a.deviceSessions(r)
+	if c, err := r.Cookie(sessionCookie); err == nil && a.tokenUser(r, c.Value) != nil && !contains(tokens, c.Value) {
+		tokens, users = append(tokens, c.Value), append(users, a.tokenUser(r, c.Value).Name) // from before the list
+	}
+	all := []string{}
+	for i, tok := range tokens {
+		if users[i] != user {
+			all = append(all, tok)
+		}
+	}
+	a.setCookies(w, r, token, append(all, token))
+	return nil
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Auth) dropSession(ctx context.Context, token string) {
+	key := tokenKey(token)
+	a.store.DeleteKV(ctx, "session/"+key)
+	a.mu.Lock()
+	delete(a.sessions, key)
+	a.mu.Unlock()
+}
+
+// dropSessions ends the stored sessions match picks (by user and device: "" — a session from before devices);
+// the count ended
+func (a *Auth) dropSessions(ctx context.Context, match func(user, dev string) bool) int {
+	all, err := a.store.KVPrefix(ctx, "session/")
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for k, v := range all {
+		_, rest, _ := strings.Cut(string(v), "|")
+		name, dev, _ := strings.Cut(rest, "|") // "exp|user|device"
+		if name == "" || !match(name, dev) {
+			continue
+		}
+		a.store.DeleteKV(ctx, k)
+		a.mu.Lock()
+		delete(a.sessions, strings.TrimPrefix(k, "session/"))
+		a.mu.Unlock()
+		n++
+	}
+	return n
+}
+
+func secure(r *http.Request) bool {
+	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+}
+
+// sameSite: the cookies' SameSite — Lax, or None for a page in a frame (our Samsung TV app holds the client in one:
+// a Lax cookie never comes into a frame of another site's page). None only over https (it needs Secure); the state
+// changes stay guarded by crossSite (Sec-Fetch-Site, Origin), not by SameSite.
+func sameSite(r *http.Request) http.SameSite {
+	if secure(r) && (r.Header.Get("X-KinoGo-Frame") != "" || r.Header.Get("Sec-Fetch-Dest") == "iframe") {
+		return http.SameSiteNoneMode
+	}
+	return http.SameSiteLaxMode
+}
+
+func hashPassword(pw string) (string, error) {
+	salt := make([]byte, 16)
+	rand.Read(salt)
+	k, err := pbkdf2.Key(sha256.New, pw, salt, pbkdfRounds, 32)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("pbkdf2-sha256$%d$%s$%s", pbkdfRounds, hex.EncodeToString(salt), hex.EncodeToString(k)), nil
+}
+
+func checkPassword(stored, pw string) bool {
+	p := strings.Split(stored, "$")
+	if len(p) != 4 || p[0] != "pbkdf2-sha256" {
+		return false
+	}
+	rounds, _ := strconv.Atoi(p[1])
+	salt, err1 := hex.DecodeString(p[2])
+	want, err2 := hex.DecodeString(p[3])
+	if err1 != nil || err2 != nil || rounds <= 0 {
+		return false
+	}
+	k, err := pbkdf2.Key(sha256.New, pw, salt, rounds, len(want))
+	return err == nil && subtle.ConstantTimeCompare(k, want) == 1
+}
+
+// throttled: too many wrong passwords from this address lately (5 in a row: 15 minutes of rest)
+func (a *Auth) throttled(ip string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	f := a.fails[ip]
+	return f != nil && time.Now().Before(f.until)
+}
+
+func (a *Auth) failed(ip string) {
+	a.mu.Lock()
+	f := a.fails[ip]
+	if f == nil {
+		f = &failure{}
+		a.fails[ip] = f
+	}
+	f.n++
+	if f.n >= 5 {
+		f.n, f.until = 0, time.Now().Add(15*time.Minute)
+		a.log.Warn("auth: too many wrong passwords, resting", "ip", ip)
+	}
+	a.mu.Unlock()
+	time.Sleep(time.Second) // a guess costs a second
+}
+
+// readJSON reads a small JSON body (application/json only: see jsonBody)
+func readJSON(r *http.Request, v any) error {
+	if !jsonBody(r) {
+		return fmt.Errorf("the body must be application/json")
+	}
+	return json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(v)
+}
+
+// validName: a user name — letters, digits, ".", "-", "_", up to 32
+func validName(n string) bool {
+	if n == "" || len(n) > 32 || strings.EqualFold(n, GuestName) {
+		return false
+	}
+	for _, c := range n {
+		if !(c == '.' || c == '-' || c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' ||
+			c >= 'а' && c <= 'я' || c >= 'А' && c <= 'Я' || c == 'ё' || c == 'Ё') {
+			return false
+		}
+	}
+	return true
+}
+
+// createUser adds a user (the name taken: an error).
+func (a *Auth) createUser(ctx context.Context, name, password string, admin bool, kids ...bool) (*User, error) {
+	if !validName(name) {
+		return nil, fmt.Errorf("имя — буквы, цифры, «.», «-», «_», до 32 знаков")
+	}
+	if len(password) < 6 {
+		return nil, fmt.Errorf("пароль — хотя бы 6 символов")
+	}
+	if a.user(name) != nil {
+		return nil, fmt.Errorf("пользователь %s уже есть", name)
+	}
+	h, err := hashPassword(password)
+	if err != nil {
+		return nil, err
+	}
+	u := &User{Name: name, Hash: h, Admin: admin, Key: newKey(), Created: time.Now().Unix(), Kids: len(kids) > 0 && kids[0] && !admin}
+	if err := a.saveUser(ctx, u); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	a.users[u.Name] = u
+	a.keys[u.Key] = u.Name
+	a.mu.Unlock()
+	return u, nil
+}
+
+func (a *Auth) routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/auth", func(w http.ResponseWriter, r *http.Request) {
+		lan := isPrivate(ClientIP(r))
+		has := a.hasUsers()
+		out := map[string]any{"setup": !has, "setup_allowed": !has && lan, "ip": ClientIP(r), "guest": a.guestOn(r.Context()),
+			"session": a.sessionUser(r) != nil, "lan": lan, "lan_trusted": a.lanTrusted(r.Context())}
+		_, accounts := a.deviceSessions(r)
+		if accounts == nil {
+			accounts = []string{}
+		}
+		// at home (the home network trusted) any user is a choice away, no password
+		if a.homeOwner(r) != "" {
+			accounts = []string{}
+			for _, u := range a.usersSorted() {
+				accounts = append(accounts, u.Name)
+			}
+			if a.guestOn(r.Context()) {
+				accounts = append(accounts, GuestName)
+			}
+		}
+		out["accounts"] = accounts
+		v, ok := ViewerOf(r.Context())
+		out["authed"] = ok
+		if ok {
+			avatar := ""
+			if u := a.user(v.Name); u != nil {
+				avatar = u.Avatar
+			}
+			// the key is the user's to hand out: not to whoever the home network lets in as the owner
+			key := ""
+			if u := a.sessionUser(r); u != nil && u.Name == v.Name {
+				key = v.Key
+			}
+			out["user"] = map[string]any{"name": v.Name, "admin": v.Admin, "key": key, "guest": v.Guest, "avatar": avatar, "kids": v.Kids, "age": v.Age}
+			out["pin"] = a.pinSet(r.Context())
+			out["avatars"] = a.avatars(append(accounts, v.Name))
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		WriteJSON(w, 200, out)
+	})
+	mux.HandleFunc("POST /api/auth/setup", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Name, Password string
+			Guest          bool
+		}
+		if readJSON(r, &req) != nil {
+			WriteJSON(w, 400, map[string]string{"error": "bad request"})
+			return
+		}
+		if a.hasUsers() || !isPrivate(ClientIP(r)) {
+			WriteJSON(w, 403, map[string]string{"error": "первый пользователь задаётся один раз и только из домашней сети"})
+			return
+		}
+		if req.Name == "" {
+			req.Name = "admin"
+		}
+		u, err := a.createUser(r.Context(), strings.TrimSpace(req.Name), req.Password, true)
+		if err != nil {
+			WriteJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		if req.Guest {
+			a.store.SetKV(r.Context(), "guest", []byte("1"))
+		}
+		a.log.Info("auth: the first user", "user", u.Name, "guest", req.Guest, "ip", ClientIP(r))
+		a.login(w, r, u.Name)
+		WriteJSON(w, 200, map[string]any{})
+	})
+	mux.HandleFunc("POST /api/auth/login", func(w http.ResponseWriter, r *http.Request) {
+		ip := ClientIP(r)
+		if a.throttled(ip) {
+			WriteJSON(w, 429, map[string]string{"error": "слишком много попыток, подождите 15 минут"})
+			return
+		}
+		var req struct{ Name, Password string }
+		readJSON(r, &req)
+		u := a.user(strings.TrimSpace(req.Name))
+		if strings.TrimSpace(req.Name) == "" {
+			if all := a.usersSorted(); len(all) == 1 {
+				u = a.user(all[0].Name) // the only user: the password is enough
+			}
+		}
+		if u == nil || !checkPassword(u.Hash, req.Password) {
+			a.failed(ip)
+			WriteJSON(w, 403, map[string]string{"error": "неверное имя или пароль"})
+			return
+		}
+		a.mu.Lock()
+		delete(a.fails, ip)
+		a.mu.Unlock()
+		if err := a.login(w, r, u.Name); err != nil {
+			WriteJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		a.log.Info("auth: login", "user", u.Name, "ip", ip)
+		WriteJSON(w, 200, map[string]any{})
+	})
+	mux.HandleFunc("POST /api/auth/guest", func(w http.ResponseWriter, r *http.Request) {
+		if !a.guestOn(r.Context()) {
+			WriteJSON(w, 403, map[string]string{"error": "гостевой вход выключен"})
+			return
+		}
+		if !a.kidsLeave(w, r) {
+			return // a guest sees more than a children's profile
+		}
+		if err := a.login(w, r, GuestName); err != nil {
+			WriteJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		a.log.Info("auth: guest login", "ip", ClientIP(r))
+		WriteJSON(w, 200, map[string]any{})
+	})
+	mux.HandleFunc("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) {
+		// the current user leaves this device; another one logged in on it (if any) becomes current
+		if !a.kidsLeave(w, r) {
+			return
+		}
+		tokens, _ := a.deviceSessions(r)
+		cur := ""
+		if c, err := r.Cookie(sessionCookie); err == nil {
+			cur = c.Value
+			a.dropSession(r.Context(), c.Value)
+		}
+		rest := []string{}
+		for _, tok := range tokens {
+			if tok != cur {
+				rest = append(rest, tok)
+			}
+		}
+		next := ""
+		if len(rest) > 0 {
+			next = rest[0]
+		}
+		a.setCookies(w, r, next, rest)
+		WriteJSON(w, 200, map[string]any{})
+	})
+	mux.HandleFunc("POST /api/auth/switch", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Name, Pin string }
+		if readJSON(r, &req) != nil {
+			WriteJSON(w, 400, map[string]string{"error": "bad request"})
+			return
+		}
+		if kidsLocked(r) {
+			// out of a children's profile: the parents' PIN (to another children's profile too: the PIN keeps it simple)
+			if !a.pinOK(r, req.Pin) {
+				WriteJSON(w, 403, map[string]string{"error": "нужен родительский PIN"})
+				return
+			}
+		}
+		tokens, users := a.deviceSessions(r)
+		for i, name := range users {
+			if name == req.Name {
+				a.setCookies(w, r, tokens[i], tokens)
+				WriteJSON(w, 200, map[string]any{})
+				return
+			}
+		}
+		if o := a.homeOwner(r); o != "" {
+			switch {
+			case req.Name == o:
+				a.login(w, r, o) // a session of the owner's own (not just the home network's pass)
+			case a.user(req.Name) != nil || (req.Name == GuestName && a.guestOn(r.Context())):
+				a.login(w, r, req.Name) // the home network is trusted: any user without a password
+			default:
+				WriteJSON(w, 404, map[string]string{"error": "нет такого пользователя"})
+				return
+			}
+			WriteJSON(w, 200, map[string]any{})
+			return
+		}
+		WriteJSON(w, 403, map[string]string{"error": "этот пользователь не входил на этом устройстве"})
+	})
+	mux.HandleFunc("POST /api/auth/password", func(w http.ResponseWriter, r *http.Request) {
+		ip := ClientIP(r)
+		v, ok := ViewerOf(r.Context())
+		if !ok || a.throttled(ip) {
+			WriteJSON(w, 401, map[string]string{"error": "login required"})
+			return
+		}
+		var req struct{ Old, New string }
+		if readJSON(r, &req) != nil || len(req.New) < 6 {
+			WriteJSON(w, 400, map[string]string{"error": "новый пароль — хотя бы 6 символов"})
+			return
+		}
+		u := a.user(v.Name)
+		if v.Guest {
+			WriteJSON(w, 403, map[string]string{"error": "у гостя нет пароля"})
+			return
+		}
+		if u == nil || !checkPassword(u.Hash, req.Old) {
+			a.failed(ip)
+			WriteJSON(w, 403, map[string]string{"error": "неверный текущий пароль"})
+			return
+		}
+		if err := a.setPassword(r.Context(), u.Name, req.New); err != nil {
+			WriteJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		a.log.Info("auth: password changed", "user", u.Name, "ip", ip)
+		WriteJSON(w, 200, map[string]any{})
+	})
+	mux.HandleFunc("POST /api/auth/avatar", func(w http.ResponseWriter, r *http.Request) {
+		v, ok := ViewerOf(r.Context())
+		var req struct{ Avatar string }
+		if !ok || v.Guest || readJSON(r, &req) != nil {
+			WriteJSON(w, 400, map[string]string{"error": "bad request"})
+			return
+		}
+		if err := a.setAvatar(r.Context(), v.Name, req.Avatar); err != nil {
+			WriteJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		WriteJSON(w, 200, map[string]any{})
+	})
+	mux.HandleFunc("POST /api/auth/lan", func(w http.ResponseWriter, r *http.Request) {
+		// changing who gets in without a password needs an admin's real session, not the home network's pass
+		u := a.sessionUser(r)
+		if u == nil || !u.Admin {
+			WriteJSON(w, 401, map[string]string{"error": "войдите паролем администратора"})
+			return
+		}
+		var req struct{ Trusted bool }
+		if readJSON(r, &req) != nil {
+			WriteJSON(w, 400, map[string]string{"error": "bad request"})
+			return
+		}
+		v := "1"
+		if !req.Trusted {
+			v = "0"
+		}
+		a.store.SetKV(r.Context(), "lan", []byte(v))
+		WriteJSON(w, 200, map[string]any{"lan_trusted": req.Trusted})
+	})
+	a.userRoutes(mux)
+	a.deviceRoutes(mux)
+	a.pairRoutes(mux)
+}
+
+func (a *Auth) setPassword(ctx context.Context, name, pw string) error {
+	h, err := hashPassword(pw)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	u := a.users[name]
+	if u == nil {
+		a.mu.Unlock()
+		return fmt.Errorf("нет пользователя %s", name)
+	}
+	next := *u
+	next.Hash = h
+	a.mu.Unlock()
+	if err := a.saveUser(ctx, &next); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	a.users[name] = &next
+	a.mu.Unlock()
+	return nil
+}
+
+// usersSorted: the users by name
+func (a *Auth) usersSorted() []User {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make([]User, 0, len(a.users))
+	for _, u := range a.users {
+		out = append(out, *u)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// IsPrivate: an address of a home or loopback network (a client at home, see ClientIP)
+func IsPrivate(ip string) bool { return isPrivate(ip) }
+
+// isPrivate: an address of a home or loopback network
+func isPrivate(ip string) bool {
+	p := net.ParseIP(ip)
+	return p != nil && (p.IsPrivate() || p.IsLoopback())
+}

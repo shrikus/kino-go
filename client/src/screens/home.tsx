@@ -1,0 +1,196 @@
+import { useAmbient } from '../ui/ambient'
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { api, type Item, type Row as RowT } from '../api'
+import { bookmarks, history, settings, timecodes } from '../store'
+import { arrangeBy, homeRows } from '../menu'
+import { Button, Modal, Row, Spinner } from '../ui/parts'
+import { ErrorView } from '../ui/errors'
+import { resumeOf } from './card'
+
+// Home is the home screen, or a catalog section (cat): rows of posters over the background gradient
+
+// firstPages: a screen's first page of rows as it last came (by section and genre), for this run of the app — a
+// section opened again (each opening is a new screen) draws it at once instead of a spinner that flashed for the
+// moment the server took, the rows jumping under it; older than half an hour, it is asked again
+const firstPages = new Map<string, { rows: RowT[]; more: boolean; at: number }>()
+const firstPageFresh = 30 * 60 * 1000
+
+export function Home({ active, cat, genre, title }: { active: boolean; cat?: string; genre?: string; title?: string }) {
+  const pageKey = (cat || '') + '|' + (genre || '')
+  const kept = firstPages.get(pageKey)
+  const warm = kept && Date.now() - kept.at < firstPageFresh ? kept : undefined
+  const [rows, setRows] = useState<RowT[] | null>(warm ? warm.rows : null)
+  const [error, setError] = useState<unknown>(null)
+  // rows come a page (6) at a time, the next one as the viewer nears the end (within two screens)
+  const next = useRef(warm ? { page: 1, more: warm.more, busy: false, shown: true } : { page: 0, more: true, busy: false, shown: false })
+  // the spinner only for a wait one notices (a quick answer drew it for a blink)
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const t = window.setTimeout(() => setSlow(true), 400)
+    return () => window.clearTimeout(t)
+  }, [])
+  const end = useRef<HTMLDivElement>(null)
+  const [, refresh] = useState(0)
+  // the focused title's frame behind the rows (ui/ambient.ts)
+  const glow = useAmbient(active)
+
+  // the home screen in the user's order: «Подборки» hidden — no more pages once the fixed rows are in
+  const s = settings.get()
+  const layout = cat ? null : arrangeBy(homeRows, s.homeOrder, s.homeHidden).map((x) => x.id)
+  const fixedIds = new Set(homeRows.map((x) => x.id))
+  const loadMore = () => {
+    const n = next.current
+    if (!n.more || n.busy) return
+    const s = settings.get()
+    if (!cat && (s.homeHidden || []).includes('mix') && n.page >= 2) return
+    n.busy = true
+    api.home(cat, n.page, genre).then((r) => {
+      if (n.page === 0) firstPages.set(pageKey, { rows: r.rows, more: r.more, at: Date.now() })
+      n.page++
+      n.more = r.more
+      // a page's rows one at a time (the first page at once): six rows of posters drawn in one go held a TV box
+      // still for half a second, right as the viewer neared the end
+      const first = !n.shown
+      n.shown = true
+      if (first) {
+        n.busy = false
+        setRows((prev) => [...(prev || []), ...r.rows])
+        return
+      }
+      const add = (i: number) => {
+        if (i >= r.rows.length) {
+          n.busy = false
+          return
+        }
+        setRows((prev) => [...(prev || []), r.rows[i]])
+        window.setTimeout(() => add(i + 1), 80)
+      }
+      add(0)
+    }, (e) => {
+      n.busy = false
+      if (!n.page) setError(e)
+    })
+  }
+  useEffect(() => {
+    if (!warm) loadMore() // a kept first page: the next ones as the viewer nears the end, as always
+  }, [])
+  // the end of the rows near the screen: the next page (and again if a page came back short)
+  useEffect(() => {
+    const el = end.current
+    const screen = el && el.closest('.screen')
+    if (!el || !screen) return
+    const io = new IntersectionObserver((e) => { if (e[0].isIntersecting) loadMore() }, { root: screen, rootMargin: '0px 0px 200% 0px' })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [rows])
+  // local rows change while the viewer is elsewhere
+  useEffect(() => {
+    if (active) refresh((n) => n + 1)
+  }, [active])
+  // the rows rearranged in Settings: redraw
+  useEffect(() => {
+    const again = () => refresh((n) => n + 1)
+    window.addEventListener('kg-settings', again)
+    return () => window.removeEventListener('kg-settings', again)
+  }, [])
+
+  // the series finished up to an episode: their next episodes (when they air), to tell the ones caught up with
+  const [upcoming, setUpcoming] = useState<Record<string, { date?: string; s?: number; e?: number; ended?: boolean }>>({})
+  const doneTv = cat ? '' : history.list().filter((w) => w.done && w.item.type === 'tv' && !w.hidden).map((w) => w.item.id).slice(0, 20).join(',')
+  useEffect(() => {
+    if (!active || !doneTv) return
+    api.nextEpisodes(doneTv.split(',').map((x) => (/^\d+$/.test(x) ? Number(x) : x))).then(setUpcoming, () => {})
+  }, [active, doneTv])
+  // the viewer's own rows only on the home screen; "continue" says where each was left. Not in it: what the viewer
+  // took out or marked watched (a long OK on the poster), a film watched to the end, a series caught up with (its
+  // finished episode is the last out: the next one airs later), a start that went nowhere — under 3 minutes in the
+  // built-in player (the box's player and an app say nothing of where they stopped: those stay) — and what was not
+  // touched for two months (all of it stays in the history)
+  const old = Date.now() - 60 * 24 * 3600 * 1000
+  const watched = cat ? [] : history.list().filter((w) => {
+    if (w.hidden || w.at < old) return false
+    if (w.done && w.item.type === 'tv' && caughtUp(w, upcoming[w.item.id])) return false
+    if (w.done && w.item.type !== 'tv') return false
+    const tc = w.hash && w.file !== undefined ? timecodes.get(w.hash, w.file) : undefined
+    if (tc && tc.d && tc.t / tc.d > 0.92 && w.item.type !== 'tv') return false
+    if (tc) return tc.t >= 180 || w.item.type === 'tv' && !!w.done
+    // the box's player or an app: it says nothing of how far — kept; the built-in one: under 10 s; an entry from
+    // before the player was noted: kept as it was
+    return w.outside !== false
+  }).slice(0, 20)
+  const [menuOf, setMenuOf] = useState<Item | null>(null)
+  const cont = watched.map((w) => w.item)
+  const contNotes: Record<string, { text: string }> = {}
+  for (const w of watched) {
+    const at = resumeOf(w)
+    const ep = w.episode ? (w.season ? 'S' + w.season + 'E' + w.episode : 'серия ' + w.episode) : ''
+    const text = [ep, at ? Math.floor(at / 60) + ' мин' : ''].filter(Boolean).join(' · ')
+    if (text) contNotes[w.item.type + ':' + w.item.id] = { text }
+  }
+  const marks = cat ? [] : bookmarks.list().slice(0, 20)
+  // once a day on this device: the markers (the intro's, the credits') of the series being watched asked ahead — the
+  // season it is at and the next one — so «Пропустить заставку» is there at once
+  useEffect(() => {
+    if (cat || !active) return
+    const day = new Date().toISOString().slice(0, 10)
+    if (localStorage.getItem('kg_marks_warm') === day) return
+    localStorage.setItem('kg_marks_warm', day)
+    const items: string[] = []
+    for (const w of history.list()) {
+      if (w.item.type !== 'tv' || w.hidden || w.at < Date.now() - 60 * 24 * 3600 * 1000 || !w.season) continue
+      items.push(String(w.item.id) + ':' + w.season, String(w.item.id) + ':' + (w.season + 1))
+    }
+    api.warmMarkers(items)
+  }, [active])
+  // «Скоро выйдет»: the release calendar (KinoDB), the day over each poster
+  const [soon, setSoon] = useState<(Item & { date: string })[]>([])
+  useEffect(() => {
+    if (cat || !active || soon.length) return
+    api.calendar(45).then((l) => setSoon(l.slice(0, 40)), () => {})
+  }, [active])
+  const soonNotes: Record<string, { text: string }> = {}
+  for (const i of soon) {
+    soonNotes[i.type + ':' + i.id] = { text: new Date(i.date + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '') }
+  }
+
+  return (
+    <div class="home home--section">
+      {/* the screen's name over the rows (on a TV the top bar says it), the glow of the focused poster behind */}
+      <h1 class="home__section">{title || 'Главная'}</h1>
+      <div class="rows">
+        {(layout || ['continue', 'bookmarks', 'mix']).map((id) => {
+          const server = (r: RowT) => <Row key={r.id} title={r.title} items={r.items} onFocus={glow} icon={r.icon} photo={r.photo} wide={r.wide} />
+          if (id === 'continue') return <Row key={id} title="Продолжить просмотр" items={cont} onFocus={glow} notes={contNotes} onMenu={setMenuOf} />
+          if (id === 'bookmarks') return <Row key={id} title="Закладки" items={marks} onFocus={glow} />
+          if (id === 'calendar') return <Row key={id} title="Скоро выйдет" items={soon} onFocus={glow} notes={soonNotes} />
+          // a section (cat) has no layout: all its rows; the home screen — the rest after the fixed ones
+          if (id === 'mix') return rows ? rows.filter((r) => !layout || !fixedIds.has(r.id)).map(server) : null
+          const r = rows && rows.find((x) => x.id === id)
+          return r ? server(r) : null
+        })}
+        <div ref={end} class="rows__end" />
+        {menuOf ? (
+          <Modal title={menuOf.title} onClose={() => setMenuOf(null)}>
+            <Button autofocus onClick={() => { history.hide(menuOf); setMenuOf(null) }}>Убрать из «Продолжить просмотр»</Button>
+            <Button onClick={() => { history.seen(menuOf); setMenuOf(null) }}>Отметить просмотренным</Button>
+            <Button onClick={() => { history.remove(menuOf); setMenuOf(null) }}>Удалить из истории</Button>
+          </Modal>
+        ) : null}
+        {!rows && !error && slow ? <Spinner text="Загружаю каталог" /> : null}
+        {error ? <ErrorView e={error} /> : null}
+      </div>
+    </div>
+  )
+}
+
+// caughtUp: the series' finished episode is the last one out — the next airs later (or, the series ended, none is
+// after it as far as the guide knows)
+function caughtUp(w: { season?: number; episode?: number }, next?: { date?: string; s?: number; e?: number; ended?: boolean }): boolean {
+  if (!next || !w.episode) return false
+  const today = new Date().toISOString().slice(0, 10)
+  if (next.date && next.date > today && next.s && next.e) {
+    const s = w.season || next.s
+    return s > next.s || (s === next.s && w.episode >= next.e - 1)
+  }
+  return false
+}

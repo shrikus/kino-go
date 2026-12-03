@@ -1,0 +1,1846 @@
+// Settings, grouped: interface, player and releases are this device's (localStorage); TorrServer's are
+// the server's, the same for every device (the address we use, and TorrServer's own settings through its API).
+import { Fragment, type ComponentChildren } from 'preact'
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { api, type ProbeWalk, type ReplicaSettings, type TrackersIndex, type Tunable, type AuthState, type FoundTS, type TrackerAccount, type TsSettings, type TvSource } from '../api'
+import { applyLook, isTV, mode, setMode } from '../platform'
+import { roleName } from '../role'
+import { UsersAdmin } from './users'
+import { Devices } from './devices'
+import { Avatar, AvatarPicker, WhoWatches } from '../ui/avatar'
+import { homeIP, local, reset as torrReset, target, torr, withScheme, type TsStatus } from '../torr'
+import { defaults, deviceTS, probeOn, settings, trailerDelay, tvPlaylists, type DeviceTS, type Settings as S, type TvPlaylist } from '../store'
+import { openAll, renameChannels } from '../tvlist'
+import { canOpenLinks, externals, openLink } from '../external'
+import { arrange, arrangeBy, FIXED, homeRows, menuItems } from '../menu'
+import { titleLevels } from '../titles'
+import { trackersDot, useHealth } from '../health'
+import { go, type SettingsSection } from '../router'
+import { Button, Measured, Modal, PinAsk, Placeholder, SecretInput, Spinner } from '../ui/parts'
+import { BrowserLogin } from '../ui/browserlogin'
+import { Layered } from '../ui/layer'
+import { useAmbient } from '../ui/ambient'
+import { tvShell } from '../shell'
+
+type Option<T> = { label: string; value: T }
+
+type Ask =
+  | { kind: 'pick'; title: string; note?: string; options: Option<any>[]; current: any; onPick: (v: any) => void }
+  | { kind: 'input'; title: string; value: string; hint: string; link?: { href: string; label: string }; secret?: boolean; onSave: (v: string) => Promise<string | void> }
+  | { kind: 'pin'; hint: string; then: (pin: string) => Promise<string> }
+  | { kind: 'password' }
+  | { kind: 'tracker'; account: TrackerAccount }
+  | { kind: 'login' }
+  | { kind: 'master'; m: ReplicaSettings; onSaved: (m: ReplicaSettings) => void }
+
+// IndexPace: the index's pace (admins): catalog pages a minute, the latest releases, the walk's
+// cycle — each a list of steps, «по умолчанию» the config's (tune.go)
+function Switch({ on, title, onClick }: { on: boolean; title: string; onClick: () => void }) {
+  return (
+    <button class={'switch' + (on ? ' switch--on' : '')} data-f tabIndex={-1} role="switch" aria-checked={on} title={title} onClick={onClick}>
+      <span class="switch__knob" />
+    </button>
+  )
+}
+
+// Param: a setting; warn — its value in red (something needed is missing); alert — a red dot by its name (what
+// is wrong is inside: the gear's red dot leads here)
+type Tone = 'ok' | 'mid' | 'high' | 'full'
+
+function Param({ name, value, descr, warn, tone, alert, sub, onClick, children }: { name: string; value?: string; descr?: ComponentChildren; warn?: boolean; tone?: Tone; alert?: boolean; sub?: boolean; onClick: () => void; children?: ComponentChildren }) {
+  return (
+    <button class={'param' + (sub ? ' param--sub' : '')} data-f tabIndex={-1} onClick={onClick}>
+      <span class="param__name">{name}{alert ? <span class="param__alert" /> : null}</span>
+      {value !== undefined ? <span class={'param__value' + (warn ? ' param__value--warn' : tone ? ' param__value--' + tone : '')}>{value}</span> : null}
+      {descr ? <span class="param__descr">{descr}</span> : null}
+      {children ? <span class="param__extra">{children}</span> : null}
+    </button>
+  )
+}
+
+const onOff = (v: boolean) => (v ? 'Да' : 'Нет')
+
+// the trailer behind a card: after how many seconds left alone, or never
+const trailerDelays: Option<number>[] = [
+  { label: 'Через 5 секунд', value: 5 }, { label: 'Через 10 секунд', value: 10 }, { label: 'Через 15 секунд', value: 15 },
+  { label: 'Через 30 секунд', value: 30 }, { label: 'Не показывать', value: 0 },
+]
+
+// measureLink reads TorrServer's test data (/download) from this device for a few seconds: Mbit/s, or why not
+async function measureLink(base: string, auth?: string): Promise<number | string> {
+  const stop = new AbortController()
+  const timer = setTimeout(() => stop.abort(), 9000)
+  try {
+    const resp = await fetch(base + '/download/1000', { headers: auth ? { Authorization: auth } : {}, signal: stop.signal, cache: 'no-store', ...local(base) } as RequestInit)
+    if (resp.status === 401) return 'просит логин'
+    if (!resp.ok || !resp.body) return 'HTTP ' + resp.status
+    const reader = resp.body.getReader()
+    const start = performance.now()
+    let n = 0
+    while (performance.now() - start < 7000) {
+      const { done, value } = await reader.read()
+      if (done) break
+      n += value.length
+    }
+    reader.cancel().catch(() => {})
+    const secs = (performance.now() - start) / 1000
+    return n && secs ? (n * 8) / secs / 1e6 : 'нет данных'
+  } catch (e) {
+    if (location.protocol === 'https:' && base.startsWith('http:')) return 'браузер не пустил https-страницу на домашний http-адрес — разрешите доступ к локальной сети или замерьте в приложении'
+    return stop.signal.aborted ? 'не дождался' : 'не достать отсюда'
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// what a link carries, with room for bitrate peaks: 8K and 4K remuxes, 1080p remux / web, 720p
+const qualities: [string, number][] = [['8K', 250], ['4K', 120], ['1080p', 40], ['720p', 10]]
+const mbit = (v: number | string | undefined) => (typeof v === 'number' ? Math.round(v) + ' Мбит/с' : v || '—')
+
+function SpeedBadges({ mbps }: { mbps: number }) {
+  return (
+    <span class="badges speed-badges">
+      {qualities.map(([q, need]) => <span key={q} class={'badge ' + (mbps >= need ? 'badge--4k' : 'speed-badge--no')}>{q}</span>)}
+    </span>
+  )
+}
+
+// probeEcho: a TorrServer at base, asked from this browser? Its /echo is a short version string (401 with a login).
+async function probeEcho(base: string): Promise<FoundTS | null> {
+  const stop = new AbortController()
+  const timer = setTimeout(() => stop.abort(), 800) // at home a TorrServer answers in milliseconds
+  try {
+    const resp = await fetch(base + '/echo', { signal: stop.signal, cache: 'no-store', credentials: 'omit', ...local(base) } as RequestInit)
+    if (resp.status === 401) return { url: base, version: '', login: true }
+    const v = (await resp.text()).trim()
+    return resp.ok && v && v.length < 64 && !v.startsWith('<') ? { url: base, version: v, login: false } : null
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// scanBrowser: what a browser can look at — this computer and its home network. From an https page the browser lets
+// requests into the home network only as "local network" ones (Chrome asks the viewer once). The network: the
+// page's own when it was opened by a home IP, else this device's address as the server sees it, else the usual ones.
+async function scanBrowser(): Promise<FoundTS[]> {
+  const bases = ['http://127.0.0.1:8090', 'https://127.0.0.1:8091', 'http://127.0.0.1:8091']
+  const net24 = (ip?: string) => (ip && homeIP.test(ip) ? /^(\d+\.\d+\.\d+)\.\d+$/.exec(ip)?.[1] : undefined)
+  let net = net24(location.hostname)
+  if (!net) net = net24(await api.auth().then((a) => a.ip, () => undefined))
+  const nets = net ? [net] : ['192.168.0', '192.168.1', '10.0.0']
+  for (const n of nets) for (let i = 1; i < 255; i++) bases.push(`http://${n}.${i}:8090`, `http://${n}.${i}:8091`)
+  const found: FoundTS[] = []
+  let next = 0
+  const worker = async () => {
+    while (next < bases.length) {
+      const f = await probeEcho(bases[next++])
+      if (f) found.push(f)
+    }
+  }
+  await Promise.all(Array.from({ length: 96 }, worker))
+  return found.sort((a, b) => a.url.localeCompare(b.url))
+}
+
+// TorrServer on the box itself: our Android app installs TorrServe (the TorrServer app) from its GitHub releases
+// (AndroidJS.installTorrServe); TorrServe downloads and runs TorrServer, which then answers at LOOPBACK. After an
+// install started here the page watches for it and makes it this device's TorrServer by itself.
+const LOOPBACK = 'http://127.0.0.1:8090'
+const SETUP = 'kg_ts_setup' // when an install was started here (ms)
+
+type BoxApp = { installed: number; name?: string }
+
+function boxApp(): BoxApp | null {
+  const a = (window as any).AndroidJS
+  if (!a || typeof a.torrServe !== 'function') return null
+  try {
+    return JSON.parse(a.torrServe())
+  } catch {
+    return null
+  }
+}
+
+// loopbackVersion: TorrServer's version when it answers on the box itself, else ""
+async function loopbackVersion(): Promise<string> {
+  const stop = new AbortController()
+  const timer = setTimeout(() => stop.abort(), 2500)
+  try {
+    const r = await fetch(LOOPBACK + '/echo', { signal: stop.signal, cache: 'no-store', ...local(LOOPBACK) } as RequestInit)
+    return r.ok ? (await r.text()).trim() || 'TorrServer' : r.status === 401 ? 'с паролем' : ''
+  } catch {
+    return ''
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function TorrServeOnBox({ current, use, pick, flash }: {
+  current: string
+  use: () => Promise<void>
+  pick: <T>(title: string, options: Option<T>[], current: T, onPick: (v: T) => void) => void
+  flash: (text: string) => void
+}) {
+  const android = (window as any).AndroidJS
+  const [app, setApp] = useState<BoxApp | null>(boxApp)
+  const [running, setRunning] = useState<string | null>(null) // null: checking
+  useEffect(() => {
+    let gone = false
+    const check = async () => {
+      const a = boxApp()
+      const v = await loopbackVersion()
+      if (gone) return
+      setApp(a)
+      setRunning(v)
+      const started = Number(localStorage.getItem(SETUP) || 0)
+      if (!started) return
+      if (Date.now() - started > 30 * 60_000) {
+        localStorage.removeItem(SETUP)
+        return
+      }
+      if (v) {
+        // it answers: this device's TorrServer from now on
+        localStorage.removeItem(SETUP)
+        if (deviceTS.get().url !== LOOPBACK) {
+          await use()
+          flash('TorrServer на приставке подключён')
+        }
+      } else if (a && a.installed >= 0 && !localStorage.getItem(SETUP + '_open')) {
+        // installed, not running yet: TorrServe's own screen, where TorrServer is installed and started
+        localStorage.setItem(SETUP + '_open', '1')
+        android.openTorrServe()
+        flash('В TorrServe установите и запустите сервер — KinoGo подключит его сам')
+      }
+    }
+    check()
+    const timer = setInterval(check, 5000)
+    const onShow = () => document.visibilityState === 'visible' && check()
+    document.addEventListener('visibilitychange', onShow)
+    return () => {
+      gone = true
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onShow)
+    }
+  }, [])
+  if (!app) return null
+  const install = () => {
+    localStorage.setItem(SETUP, String(Date.now()))
+    localStorage.removeItem(SETUP + '_open')
+    android.installTorrServe()
+  }
+  const installed = app.installed >= 0
+  const mine = current === LOOPBACK
+  const value = !installed ? 'Не установлен' : running === null ? 'Проверяю…' : running ? 'Работает, ' + running : 'TorrServe ' + (app.name || '').replace(/\.Client$/, '')
+  const descr = !installed ? 'Поставить TorrServe с GitHub — приставка сама станет TorrServer: без флешки и без компьютера'
+    : running ? (mine ? 'Это TorrServer этого устройства' : 'Работает на приставке — можно сделать его TorrServer этого устройства')
+      : 'TorrServe установлен, но сервер не запущен: откройте TorrServe и установите или запустите в нём TorrServer'
+  const options: Option<string>[] = []
+  if (running && !mine) options.push({ label: 'Использовать на этом устройстве', value: 'use' })
+  options.push({ label: 'Открыть TorrServe', value: 'open' }, { label: 'Обновить TorrServe', value: 'update' }, { label: 'Отмена', value: '' })
+  return (
+    <Param name="TorrServer на приставке" value={value} descr={descr}
+      onClick={() => {
+        if (!installed) return install()
+        pick('TorrServer на приставке', options, '', async (v) => {
+          if (v === 'use') {
+            await use()
+            flash('Теперь TorrServer этого устройства — на приставке')
+          } else if (v === 'open') android.openTorrServe()
+          else if (v === 'update') install()
+        })
+      }} />
+  )
+}
+
+// findTS: TorrServers next to this device, looked for from the device itself — the box scans its home network
+// natively (AndroidJS); a browser does what it may (scanBrowser)
+function findTS(): Promise<FoundTS[]> {
+  const android = (window as any).AndroidJS
+  if (android && typeof android.findTorrServers === 'function') {
+    return new Promise((resolve) => {
+      const cb = '__kgFound' + Date.now()
+      const done = (list: FoundTS[]) => {
+        delete (window as any)[cb]
+        resolve(list || [])
+      }
+      ;(window as any)[cb] = done
+      setTimeout(() => done([]), 30000)
+      android.findTorrServers(cb)
+    })
+  }
+  return scanBrowser()
+}
+const label = <T,>(options: Option<T>[], v: T) => (options.find((o) => o.value === v) || { label: String(v) }).label
+
+const themes: Option<S['theme']>[] = [{ label: 'Тёмная', value: 'dark' }, { label: 'Светлая', value: 'light' }, { label: 'Как в системе', value: 'auto' }]
+const sizes: Option<number>[] = [{ label: 'Меньше', value: 0.9 }, { label: 'Обычный', value: 1 }, { label: 'Больше', value: 1.1 }]
+const dims: Option<number>[] = [100, 90, 80, 70, 60, 50, 40, 30, 20, 0].map((n) => ({ label: n + '%' + (n === 100 ? ' (как задумано)' : n === 0 ? ' (без затемнения)' : ''), value: n }))
+const rewinds: Option<number>[] = [5, 10, 15, 30, 60].map((n) => ({ label: n + ' с', value: n }))
+const audios: Option<S['browserAudio']>[] = [
+  { label: 'Когда браузер не тянет', value: 'auto' }, { label: 'Всегда', value: 'remux' }, { label: 'Выключена', value: 'direct' },
+]
+const tracks: Option<S['audio']>[] = [{ label: 'Русская (дубляж)', value: 'rus' }, { label: 'Оригинальная', value: 'orig' }]
+const subs: Option<S['subs']>[] = [{ label: 'Выключены', value: 'off' }, { label: 'Только форсированные (надписи)', value: 'forced' },
+  { label: 'Русские', value: 'rus' }, { label: 'Любые', value: 'any' }]
+const players: Option<S['player']>[] = [{ label: 'Плеер приставки', value: 'box' }, { label: 'Встроенный KinoGo', value: 'inner' }]
+// the rating sites a card shows (Settings → Интерфейс → Рейтинги)
+const ratingSites = [
+  { id: 'kp', short: 'КП', label: 'Кинопоиск' }, { id: 'imdb', short: 'IMDb', label: 'IMDb' }, { id: 'tmdb', short: 'TMDB', label: 'TMDB' },
+  { id: 'rt', short: 'RT', label: 'Rotten Tomatoes' }, { id: 'mc', short: 'MC', label: 'Metacritic' }, { id: 'lb', short: 'LB', label: 'Letterboxd' },
+]
+const tvPlayers: Option<S['player']>[] = [{ label: 'Плеер телевизора', value: 'box' }, { label: 'Встроенный KinoGo', value: 'inner' }]
+const resolutions: Option<number>[] = [{ label: '4K', value: 2160 }, { label: '1080p', value: 1080 }, { label: '720p', value: 720 }]
+const seeders: Option<number>[] = [1, 3, 5, 10].map((n) => ({ label: String(n), value: n }))
+
+// TorrServer's settings offered here (its BTSets keys)
+const MB = 1 << 20
+const tsNumbers: { key: string; name: string; descr: string; options: Option<number>[] }[] = [
+  { key: 'CacheSize', name: 'Размер кеша', descr: 'Сколько видео TorrServer держит в памяти',
+    options: [64, 128, 256, 512, 1024, 2048].map((n) => ({ label: n >= 1024 ? n / 1024 + ' ГБ' : n + ' МБ', value: n * MB })) },
+  { key: 'PreloadCache', name: 'Предзагрузка', descr: 'Какая часть кеша заполняется до старта',
+    options: [0, 10, 25, 50, 75, 95].map((n) => ({ label: n + '%', value: n })) },
+  { key: 'ReaderReadAHead', name: 'Упреждающее чтение', descr: 'Какая часть кеша читается впереди просмотра',
+    options: [50, 70, 85, 95].map((n) => ({ label: n + '%', value: n })) },
+  { key: 'ConnectionsLimit', name: 'Соединений на раздачу', descr: '',
+    options: [15, 25, 50, 100, 200].map((n) => ({ label: String(n), value: n })) },
+  { key: 'TorrentDisconnectTimeout', name: 'Держать раздачу после остановки', descr: '',
+    options: [10, 30, 60, 120, 300].map((n) => ({ label: n < 60 ? n + ' с' : n / 60 + ' мин', value: n })) },
+  { key: 'DownloadRateLimit', name: 'Ограничение загрузки', descr: '',
+    options: [0, 2500, 5000, 10000, 25000].map((n) => ({ label: n ? n / 125 + ' Мбит/с' : 'Без ограничения', value: n })) },
+  { key: 'UploadRateLimit', name: 'Ограничение раздачи', descr: '',
+    options: [0, 250, 625, 1250, 2500].map((n) => ({ label: n ? n / 125 + ' Мбит/с' : 'Без ограничения', value: n })) },
+]
+const tsToggles: { key: string; name: string; descr: string }[] = [
+  { key: 'ResponsiveMode', name: 'Отзывчивый режим', descr: 'Отдаёт данные, не дожидаясь докачки кусков: недокачанное приходит нулями, и видео после перемотки ломается. Лучше выключить' },
+  { key: 'DisableUpload', name: 'Не раздавать', descr: 'Только качать (некоторые трекеры за это режут скорость)' },
+  { key: 'RemoveCacheOnDrop', name: 'Чистить кеш при удалении раздачи', descr: '' },
+]
+
+
+const imgQualities: Option<string>[] = [{ label: 'Низкое', value: 'low' }, { label: 'Среднее (по экрану; на ТВ по умолчанию)', value: 'mid' }, { label: 'Высокое (по умолчанию)', value: 'high' }]
+
+const sectionOrder: SettingsSection[] = ['interface', 'player', 'releases', 'torrserver', 'trackers', 'sync', 'tv', 'radio', 'ratings', 'access', 'other']
+const sectionTitles: Record<SettingsSection, string> = {
+  interface: 'Интерфейс', player: 'Плеер', releases: 'Раздачи', torrserver: 'TorrServer', trackers: 'Трекеры', tv: 'ТВ', radio: 'Радио',
+  ratings: 'Картинки', sync: 'Мастер-база', access: 'Пользователи', other: 'О программе',
+}
+const sectionHints: Record<SettingsSection, string> = {
+  interface: 'Вид, тема, размер, анимация', player: 'Плеер приставки, буфер перед стартом, дорожки, субтитры',
+  releases: 'Качество, сиды, оригинальная озвучка, 3D', torrserver: 'Мой и этого устройства; кеш, предзагрузка, лимиты',
+  trackers: 'Какие включены, аккаунты; индекс в поиске, ожидание трекеров', tv: 'Плейлисты IPTV этого устройства: каналы и программа передач', radio: 'Станции интернет-радио сервера: список в файле JSON', sync: 'Откуда сервер берёт каталог, раздачи и дорожки: адрес мастер-базы, e-mail и пароль', access: 'Кто смотрит, пароль, мои устройства; у администратора — все пользователи и их трекеры', ratings: 'Качество постеров и кадров', other: 'Версия, сброс настроек; кеш и перезапуск сервера',
+}
+
+export function Settings({ section, active = true }: { section?: SettingsSection; active?: boolean }) {
+  useAmbient(active) // the backgrounds' warm ground
+  const [s, setS] = useState<S>(settings.get())
+  const health = useHealth()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [ratingsOpen, setRatingsOpen] = useState(false)
+  const [homeOpen, setHomeOpen] = useState(false) // the home rows' editor
+  const [ask, setAsk] = useState<Ask | null>(null)
+  const [ts, setTs] = useState<TsSettings | null>(null)
+  const [tsBusy, setTsBusy] = useState(false)
+  const [note, setNote] = useState('')
+  const android = (window as any).AndroidJS
+
+  const [auth, setAuth] = useState<AuthState | null>(null)
+  // at home with the home network trusted: no passwords, no logging out — just a choice of user
+  const home = !!auth && auth.lan && auth.lan_trusted
+  const [picking, setPicking] = useState(false)
+  const [index, setIndex] = useState<TrackersIndex | null>(null)
+  const [indexDone, setIndexDone] = useState(false) // its answer came (or its error): the trackers page shows whole
+  useEffect(() => {
+    if (section === 'trackers' && auth && auth.user) {
+      api.trackersIndex().then((r) => { setIndex(r); setIndexDone(true) }, () => setIndexDone(true))
+    }
+  }, [section, auth && auth.user && auth.user.admin])
+  const [who, setWho] = useState(false)
+  // another user on this device: their own state comes in — start over
+  const switchTo = (name: string, pin?: string) => api.authSwitch(name, pin).then(() => { location.reload(); return '' }, (e) => String(e.message || e))
+  // out of a children's profile: the parents' PIN first
+  const kidsLocked = !!(auth && auth.user && auth.user.kids)
+  const leave = (hint: string, then: (pin?: string) => Promise<string>) => (kidsLocked
+    ? setAsk({ kind: 'pin', hint, then })
+    : then().then((err) => { if (err) flash(err) }))
+  const [accounts, setAccounts] = useState<TrackerAccount[] | null>(null)
+  useEffect(() => {
+    api.accounts().then(setAccounts, () => setAccounts([]))
+  }, [])
+  const [authDone, setAuthDone] = useState(false)
+  useEffect(() => {
+    api.auth().then((a) => { setAuth(a); setAuthDone(true) }, () => setAuthDone(true))
+  }, [])
+  const [dts, setDts] = useState<DeviceTS>(deviceTS.get)
+  // the TorrServer this device uses (its own, else the shared one), as this device reaches it: does it answer, and
+  // its own settings (cache, preload, connections…)
+  const [own, setOwn] = useState<{ version?: string; error?: string; backup?: boolean; ts?: Record<string, number | boolean> } | null>(null)
+  const loadOwn = async () => {
+    setOwn({})
+    const st = await torr.status()
+    const sets = st.error ? undefined : await torr.settings().catch(() => undefined)
+    setOwn({ version: st.version, error: st.error, backup: st.backup, ts: sets })
+    loadBackup()
+  }
+  // the backup TorrServer as this device reaches it (undefined: being asked, null: none set)
+  const [backupSt, setBackupSt] = useState<TsStatus | null | undefined>(undefined)
+  const loadBackup = () => {
+    setBackupSt(undefined)
+    torr.backupStatus().then(setBackupSt, () => setBackupSt(null))
+  }
+  useEffect(() => {
+    loadOwn()
+  }, [])
+  // the device's TorrServer changed: the client forgets what it learnt and asks it again
+  const deviceChanged = async () => {
+    torrReset()
+    setDts(deviceTS.get())
+    setSpeed('')
+    setSpeedFor(null)
+    await loadOwn()
+  }
+  const [speed, setSpeed] = useState<string>('')
+  const [speedFor, setSpeedFor] = useState<number | null>(null) // the video's path: this device's link, else the server's
+  const [finding, setFinding] = useState(false)
+  // the device measures its link to TorrServer along the video's path (its players' address)
+  const runSpeed = async () => {
+    setSpeed('Меряю…')
+    setSpeedFor(null)
+    const t = await target()
+    if (!t) {
+      setSpeed('TorrServer не задан')
+      return
+    }
+    const d = deviceTS.get()
+    const dev = await measureLink(t.device && d.player ? d.player : t.url, t.auth)
+    setSpeed('Это устройство ↔ TorrServer: ' + mbit(dev))
+    setSpeedFor(typeof dev === 'number' ? dev : null)
+  }
+  const useFound = async (f: FoundTS) => {
+    deviceTS.set({ url: f.url })
+    await deviceChanged()
+    if (f.login) setDevice('Логин TorrServer', 'user', 'TorrServer просит логин и пароль')
+  }
+  const runFind = async () => {
+    if (finding) return
+    setFinding(true)
+    const list = await findTS().catch(() => [] as FoundTS[])
+    setFinding(false)
+    if (!list.length) {
+      flash('TorrServer в сети не найден')
+      return
+    }
+    // always ask: the one found may be not the viewer's
+    const options: Option<FoundTS | null>[] = list.map((f) => ({ label: f.url + (f.login ? ' · с паролем' : f.version ? ' · ' + f.version : ''), value: f }))
+    options.push({ label: 'Отмена', value: null })
+    pick(list.length === 1 ? 'Найден TorrServer — взять его?' : 'Найдено ' + list.length + ' — какой взять?', options,
+      list.find((f) => f.url === dts.url) || list[0], (f) => {
+        if (f) useFound(f)
+      })
+  }
+  const loadTs = () => api.tsSettings().then(setTs, (e) => setTs({ url: '', default_url: '', save_db: false, error: String(e.message || e) }))
+  useEffect(() => {
+    loadTs()
+  }, [])
+  // this device's TorrServer: kept here, the client talks to it itself (torr.ts)
+  const setDevice = (title: string, key: keyof DeviceTS, hint: string) => setAsk({
+    kind: 'input', title, value: dts[key] || '', hint, secret: key === 'password',
+    onSave: async (v) => {
+      // an address typed without a scheme: the one where TorrServer answers (http, then https)
+      deviceTS.set({ [key]: key === 'url' || key === 'player' ? await withScheme(v) : v })
+      await deviceChanged()
+    },
+  })
+
+  const set = (patch: Partial<S>) => {
+    settings.set(patch)
+    setS(settings.get())
+    applyLook()
+  }
+  const pick = <T,>(title: string, options: Option<T>[], current: T, onPick: (v: T) => void) =>
+    setAsk({ kind: 'pick', title, options, current, onPick })
+  const flash = (text: string) => {
+    setNote(text)
+    setTimeout(() => setNote((n) => (n === text ? '' : n)), 3000)
+  }
+
+  // TorrServer's own settings, written on the TorrServer this device uses (from here)
+  const saveOwn = async (patch: Record<string, number | boolean>) => {
+    setTsBusy(true)
+    try {
+      const sets = await torr.setSettings(patch)
+      setOwn((o) => ({ ...(o || {}), ts: sets }))
+    } catch (e) {
+      flash(String((e as Error).message || e))
+    } finally {
+      setTsBusy(false)
+    }
+  }
+  const saveTs = async (body: Parameters<typeof api.setTsSettings>[0]) => {
+    setTsBusy(true)
+    try {
+      setTs(await api.setTsSettings(body))
+    } catch (e) {
+      flash(String((e as Error).message || e))
+    } finally {
+      setTsBusy(false)
+    }
+  }
+
+  const saved = localStorage.getItem('kg_mode')
+  const views: Option<string>[] = [
+    { label: 'Телевизор', value: 'tv' }, { label: 'Компьютер', value: 'desktop' },
+    { label: 'Определять само (сейчас ' + (mode === 'tv' ? 'телевизор' : 'компьютер') + ')', value: 'auto' },
+  ]
+
+  return (
+    <div class="page settings">
+      <h1 class="page__title">{section ? 'Настройки · ' + sectionTitles[section] : 'Настройки'}</h1>
+      {!section ? <HealthNotes /> : null}
+      {!section ? (
+        <div class="params">
+          {sectionOrder.filter((id) => (!(auth && auth.user && auth.user.kids) || id === 'interface' || id === 'access')
+            && !(id === 'tv' && auth && auth.user && auth.user.guest)
+            && (id !== 'sync' || !!(auth && auth.user && auth.user.admin))).map((id) => ( // a guest has no TV (the server refuses playlists)
+            <Param key={id} name={sectionTitles[id]} descr={sectionHints[id]} alert={sectionAlert(id, health)}
+              onClick={() => go({ name: 'settings', section: id })} />
+          ))}
+        </div>
+      ) : null}
+      {note ? <Layered><div class="settings__note">{note}</div></Layered> : null}
+
+      {section === 'interface' ? (
+        <>
+      <div class="params">
+        <div class="params__title">Экран и меню</div>
+        <Param name="Вид" value={label(views, saved || 'auto')} descr="Телевизор — пульт и крупно, компьютер — мышь и плотнее"
+          onClick={() => pick('Вид', views, saved || 'auto', (v) => setMode(v as 'tv' | 'desktop' | 'auto'))} />
+        <Param name="Тема" value={label(themes, s.theme)} onClick={() => pick('Тема', themes, s.theme, (v) => set({ theme: v }))} />
+        <Param name="Размер интерфейса" value={label(sizes, s.scale)} descr="На этом устройстве" onClick={() => pick('Размер интерфейса', sizes, s.scale, (v) => set({ scale: v }))} />
+        <Param name="Меню" value={(s.menuHidden || []).length ? 'скрыто ' + (s.menuHidden || []).length : 'все пункты'}
+          descr="Что показывать в боковом меню и в каком порядке · ваше, на всех ваших устройствах"
+          onClick={() => setMenuOpen(true)} />
+        <Param name="Главная" value={(s.homeHidden || []).length ? 'скрыто рядов: ' + (s.homeHidden || []).length : (s.homeOrder || []).length && (s.homeOrder || []).join() !== homeRows.map((x) => x.id).join() ? 'свой порядок' : 'как есть'}
+          descr="Какие ряды показывать на главной и в каком порядке · ваше, на всех ваших устройствах"
+          onClick={() => setHomeOpen(true)} />
+        <div class="params__title">Оформление</div>
+        <Param name="Фон главной" value={s.bg === 'dark' ? 'тёмный' : s.bg === 'gradient' ? 'градиент' : s.bg === 'poster' ? 'постер' : 'кадр фильма'}
+          descr="Под рядами главной и разделов — размытый кадр или постер фильма в фокусе (плавно сменяется), тёплый градиент или просто тёмный · на этом устройстве"
+          onClick={() => pick('Фон главной', [{ label: 'Кадр фильма', value: 'blur' }, { label: 'Постер', value: 'poster' }, { label: 'Градиент', value: 'gradient' }, { label: 'Тёмный', value: 'dark' }], s.bg || 'blur',
+            (v) => set({ bg: v as 'blur' | 'poster' | 'gradient' | 'dark' }))} />
+        {!s.bg || s.bg === 'blur' || s.bg === 'poster' ? (
+          <Param name="Затемнение фона" value={(s.bgDim ?? 100) + '%'}
+            descr="Насколько притемнять кадр или постер под рядами: 100% — как задумано, меньше — фон ярче. Размытие остаётся · на этом устройстве"
+            onClick={() => pick('Затемнение фона', dims, s.bgDim ?? 100, (v) => set({ bgDim: v }))} />
+        ) : null}
+        <Param name="Красота" value={onOff(s.beauty !== false)}
+          descr="Градиенты и полупрозрачность: фон под верхней панелью, полупрозрачные кнопки, градиент главной. Выключить — проще и легче для слабой приставки · на этом устройстве"
+          onClick={() => set({ beauty: s.beauty === false })} />
+        <Param name="Анимация" value={onOff(s.animation)} descr="Выключить на слабой приставке · на этом устройстве" onClick={() => set({ animation: !s.animation })} />
+        <div class="params__title">Карточка фильма</div>
+        <Param name="Фоновые картинки" value={onOff(s.backdrops)} descr="Кадр из фильма за карточкой (и за заставкой) · на этом устройстве" onClick={() => set({ backdrops: !s.backdrops })} />
+        <Param name="Описание" value={s.cardPlot === 'button' ? 'Кнопкой' : s.cardPlot === false ? 'Выкл' : 'Под кнопками'}
+          descr="Описание фильма на карточке: под кнопками, кнопкой «Описание» рядом с закладками (откроется окном) или не показывать"
+          onClick={() => pick('Описание', [{ label: 'Под кнопками', value: 'under' }, { label: 'Кнопкой', value: 'button' }, { label: 'Не показывать', value: 'off' }],
+            s.cardPlot === 'button' ? 'button' : s.cardPlot === false ? 'off' : 'under',
+            (v) => set({ cardPlot: v === 'button' ? 'button' : v !== 'off' }))} />
+        <Param name="Персоны" value={onOff(s.cardPeople !== false)} descr="Режиссёры и актёры ниже на карточке"
+          onClick={() => set({ cardPeople: s.cardPeople === false })} />
+        <Param name="Знаете ли вы, что…" value={onOff(s.cardFacts !== false)} descr="Факты и ошибки в фильме с Кинопоиска на карточке, факты об актёрах и режиссёрах на их странице"
+          onClick={() => set({ cardFacts: s.cardFacts === false })} />
+        <Param name="Похожие" value={onOff(s.cardRelated !== false)} descr="Ряд похожих фильмов внизу карточки"
+          onClick={() => set({ cardRelated: s.cardRelated === false })} />
+        <Param name="Порядок серий" value={s.episodesNewFirst ? 'Сначала новые' : 'С первой'}
+          descr="Серии сезона на карточке сериала: с первой или с новых (сразу видно, когда выйдет следующая)"
+          onClick={() => set({ episodesNewFirst: !s.episodesNewFirst })} />
+        <Param name="Постер на карточке" value={onOff(s.cardPoster !== false)} descr="Постер слева на карточке фильма — с «Смотреть» влево и OK, на весь экран · на этом устройстве (на слабой приставке можно выключить)"
+          onClick={() => set({ cardPoster: s.cardPoster === false })} />
+        <Param name="Рейтинги" value={(s.ratingsHidden || []).length ? ratingSites.filter((x) => !(s.ratingsHidden || []).includes(x.id)).map((x) => x.short).join(', ') || 'никаких' : 'все'}
+          descr="Какие рейтинги показывать в карточке фильма · на этом устройстве"
+          onClick={() => setRatingsOpen(true)} />
+        <div class="params__title">Трейлер на фоне карточки</div>
+        <Param name="Когда запускать" value={label(trailerDelays, trailerDelay(s))}
+          descr="Если карточку столько не трогать, за описанием идёт трейлер, затемнённый; любое нажатие его убирает · на этом устройстве (на слабой приставке можно выключить)"
+          onClick={() => pick('Трейлер на фоне карточки', trailerDelays, trailerDelay(s), (v) => set({ cardTrailerDelay: v }))} />
+        {trailerDelay(s) ? (
+          <Param name="Звук" value={s.cardTrailerSound ? 'Со звуком' : 'Без звука'}
+            descr="Со звуком — в приложении KinoGo сразу; браузер может не дать запустить видео со звуком само, тогда трейлер пойдёт без звука · на этом устройстве"
+            onClick={() => set({ cardTrailerSound: !s.cardTrailerSound })} />
+        ) : null}
+        {trailerDelay(s) ? (
+          <Param name="Озвучка" value={s.cardTrailerVoice === 'orig' ? 'Оригинал' : 'Русская, если есть'}
+            descr="Русская — трейлер Кинопоиска (через сервер, один запрос ключа Кинопоиска на фильм), а если его нет — с YouTube (TMDB), русский там первым; оригинал — сразу с YouTube · на этом устройстве"
+            onClick={() => set({ cardTrailerVoice: s.cardTrailerVoice === 'orig' ? 'ru' : 'orig' })} />
+        ) : null}
+        {trailerDelay(s) ? (
+          <Param name="Скрывать постер" value={onOff(!!s.cardTrailerHidePoster)}
+            descr="Пока идёт трейлер, постер слева на карточке плавно исчезает; иначе остаётся на месте · на этом устройстве"
+            onClick={() => set({ cardTrailerHidePoster: !s.cardTrailerHidePoster })} />
+        ) : null}
+      </div>
+
+        </>
+      ) : null}
+
+      {section === 'player' ? (
+        <>
+      <div class="params">
+        {!android ? (
+          <Param name="Внешний плеер" value={(externals().find((o) => o.value === s.external) || externals()[0]).label}
+            descr="Открывать фильмы в приложении телефона или планшета (Infuse, VLC…): оно само играет MKV, звук и субтитры · на этом устройстве"
+            onClick={() => pick('Внешний плеер', externals(), s.external, (v) => set({ external: v }))} />
+        ) : null}
+        {tvShell.has() ? (
+          <Param name="Плеер" value={label(tvPlayers, s.player)}
+            descr="Плеер телевизора сам играет MKV, HEVC, HDR, Dolby Vision, DTS и TrueHD; встроенный — плеер KinoGo в странице, как в браузере · на этом устройстве"
+            onClick={() => pick('Плеер', tvPlayers, s.player, (v) => set({ player: v }))} />
+        ) : null}
+        {android ? (
+          <>
+            <Param name="Плеер" value={label(players, s.player)} descr="Плеер приставки сам играет MKV, Dolby Vision и Atmos и переключает дорожки"
+              onClick={() => pick('Плеер', players, s.player, (v) => set({ player: v }))} />
+            <Param name="Сбросить плеер приставки" descr="Приставка снова спросит, каким плеером открывать видео"
+              onClick={() => {
+                if (android.clearDefaultPlayer) {
+                  android.clearDefaultPlayer()
+                  flash('Выбор плеера сброшен')
+                } else flash('Эта версия приложения не умеет сбрасывать плеер')
+              }} />
+          </>
+        ) : null}
+        {/* the client waits for TorrServer's preload; how much it preloads is TorrServer's own setting (Settings → TorrServer) */}
+        <Param name="Ждать буфер перед стартом" value={onOff(s.preload)} descr="Перед стартом TorrServer набирает буфер, пока заливается логотип — потом без подтормаживаний"
+          onClick={() => set({ preload: !s.preload })} />
+        <Param name="Продолжать с места" value={onOff(s.resume)} descr="Встроенный плеер помнит, где остановились" onClick={() => set({ resume: !s.resume })} />
+        <Param name="Перемотка стрелками" value={label(rewinds, s.rewind)} onClick={() => pick('Перемотка стрелками', rewinds, s.rewind, (v) => set({ rewind: v }))} />
+        <Param name="Звуковая дорожка" value={label(tracks, s.audio)} descr="С какой начинать; русская — сначала дубляж студии из названия раздачи"
+          onClick={() => pick('Звуковая дорожка', tracks, s.audio, (v) => set({ audio: v }))} />
+        <Param name="Субтитры" value={label(subs, s.subs)} descr="Включать сами при старте. Форсированные — только надписи и иностранная речь; в браузере — если они лежат в раздаче файлом" onClick={() => pick('Субтитры', subs, s.subs, (v) => set({ subs: v }))} />
+        {/* the app's built-in player never remuxes (the WebView plays the file as is): nothing to choose there */}
+        {!android ? (
+          <Param name="Пересборка звука" value={label(audios, s.browserAudio)}
+            descr="Встроенный плеер: браузер не играет AC3, DTS и TrueHD — сервер пересобирает видео со звуком AAC. Выключена — всегда напрямую"
+            onClick={() => pick('Пересборка звука', audios, s.browserAudio, (v) => set({ browserAudio: v }))} />
+        ) : null}
+      </div>
+      {android ? (
+        <div class="uadmin__hint muted">Звуковые дорожки и встроенные субтитры переключает плеер приставки — его меню или кнопки пульта.
+          Встроенный плеер KinoGo в приложении играет дорожку файла по умолчанию.</div>
+      ) : null}
+
+        </>
+      ) : null}
+
+      {section === 'releases' ? (
+        <>
+      <div class="params">
+        <Param name="Где искать раздачи" value={s.watchFrom === 'live' ? 'На трекерах' : 'В индексе'}
+          descr={s.watchFrom === 'live' ? 'Каждый раз на всех трекерах: сиды точные, но ответ ждёт самый медленный трекер (до 15 секунд)'
+            : 'Сразу из индекса сервера, трекеры опрашиваются в фоне для следующего раза; сиды могут быть не самые свежие. Если в индексе ничего нет — ищет на трекерах'}
+          onClick={() => set({ watchFrom: s.watchFrom === 'live' ? 'index' : 'live' })} />
+        <Param name="Максимальное качество" value={label(resolutions, s.maxRes)} descr="Выше — не предлагать первыми"
+          onClick={() => pick('Максимальное качество', resolutions, s.maxRes, (v) => set({ maxRes: v }))} />
+        <Param name="Минимум сидов" value={String(s.minSeeders)} descr="Меньше — раздача может не пойти"
+          onClick={() => pick('Минимум сидов', seeders, s.minSeeders, (v) => set({ minSeeders: v }))} />
+        <Param name="Оригинальная озвучка подходит" value={onOff(s.original)} descr="Иначе раздачи без русской дорожки ниже"
+          onClick={() => set({ original: !s.original })} />
+        <Param name="3D-проектор" value={onOff(s.threeD)} descr="3D-раздачи первыми" onClick={() => set({ threeD: !s.threeD })} />
+        <Param name="Названия раздач" value={label(titleLevels, s.titles || 2)}
+          descr="Как на трекере, без озвучек (они плашками), без лишнего (ещё без режиссёров, стран, жанров и форматов: качество и звук видны отдельно) или только название"
+          onClick={() => pick('Названия раздач', titleLevels, s.titles || 2, (v) => set({ titles: v }))} />
+      </div>
+
+        </>
+      ) : null}
+
+      {section === 'torrserver' ? (
+        <>
+      {!ts ? <Spinner /> : (
+        <div class="params">
+          {!ts.error ? (
+            <>
+            <div class="params__title">Мой TorrServer — на всех моих устройствах</div>
+            <Param name="Адрес" value={ts.url || 'Не задан'} warn={!ts.url && !dts.url}
+              descr={!ts.url ? 'Задайте адрес своего TorrServer (или найдите его ниже) — без него не посмотреть'
+                : dts.url ? 'На этом устройстве — свой, ниже'
+                : (!own || (!own.version && !own.error) ? 'Проверяю…' : own.backup ? 'Не отвечает отсюда — работает запасной' : own.error ? 'Не отвечает отсюда: ' + own.error : 'Работает, ' + own.version) + (ts.default_url && ts.url !== ts.default_url ? ' · по умолчанию ' + ts.default_url : '')}
+              onClick={() => setAsk({
+                kind: 'input', title: 'Адрес TorrServer', value: ts.url, hint: ts.default_url ? 'Пусто — по умолчанию (' + ts.default_url + ')' : 'Как его видят ваши устройства: http://192.168.1.5:8090, https://ts.example.com',
+                onSave: async (v) => {
+                  try {
+                    setTs(await api.setTsSettings({ url: v }))
+                    torrReset()
+                    await loadOwn()
+                  } catch (e) {
+                    return String((e as Error).message || e)
+                  }
+                },
+              })} />
+            <Param name="Адрес снаружи" value={ts.public_url || ts.default_public_url || '—'}
+              descr="Для устройств и плееров не из домашней сети (через домен с https). Пусто — везде один адрес"
+              onClick={() => setAsk({
+                kind: 'input', title: 'Адрес TorrServer снаружи', value: ts.public_url || '',
+                hint: ts.default_public_url ? 'Пусто — по умолчанию (' + ts.default_public_url + ')' : 'Например, https://torr.example.com',
+                onSave: async (v) => {
+                  try {
+                    setTs(await api.setTsSettings({ public_url: v }))
+                    torrReset()
+                  } catch (e) {
+                    return String((e as Error).message || e)
+                  }
+                },
+              })} />
+            <Param name="Логин" value={ts.user || '—'} descr="Если TorrServer запущен с паролем (--httpauth)"
+              onClick={() => setAsk({
+                kind: 'input', title: 'Логин TorrServer', value: ts.user || '', hint: 'Пусто — без пароля',
+                onSave: async (v) => {
+                  try { setTs(await api.setTsSettings({ user: v })); torrReset() } catch (e) { return String((e as Error).message || e) }
+                },
+              })} />
+            {ts.user ? (
+              <Param name="Пароль" value={ts.has_password ? '••••••' : '—'}
+                onClick={() => setAsk({
+                  kind: 'input', title: 'Пароль TorrServer', value: '', hint: 'Новый пароль', secret: true,
+                  onSave: async (v) => {
+                    try { setTs(await api.setTsSettings({ password: v })); torrReset() } catch (e) { return String((e as Error).message || e) }
+                  },
+                })} />
+            ) : null}
+            <Param name="Хранить раздачи в списке TorrServer" value={onOff(ts.save_db)} descr="Иначе раздача уходит из TorrServer после просмотра"
+              onClick={() => saveTs({ save_db: !ts.save_db }).then(() => torrReset())} />
+            <div class="params__title">Запасной TorrServer</div>
+            <Param name="Адрес" value={ts.backup_url || 'Нет'}
+              warn={!!ts.backup_url && !!backupSt && !!backupSt.error}
+              descr={!ts.backup_url ? 'Если мой не отвечает, устройства берут этот (другой компьютер, сервер у друзей)'
+                : (backupSt === undefined ? 'Проверяю…' : !backupSt ? 'Не проверить отсюда' : backupSt.error ? 'Не отвечает отсюда: ' + backupSt.error : 'Работает, ' + backupSt.version)
+                  + (own && own.backup ? ' · сейчас вместо моего' : ' · берётся, когда мой не отвечает')}
+              onClick={() => setAsk({
+                kind: 'input', title: 'Запасной TorrServer', value: ts.backup_url || '', hint: 'Как его видят ваши устройства: http://192.168.1.6:8090, https://ts2.example.com. Пусто — без запасного',
+                onSave: async (v) => {
+                  try {
+                    setTs(await api.setTsSettings({ backup_url: v.trim() ? await withScheme(v) : '' }))
+                    torrReset()
+                    await loadOwn()
+                  } catch (e) {
+                    return String((e as Error).message || e)
+                  }
+                },
+              })} />
+            {ts.backup_url ? (
+              <>
+                <Param name="Адрес снаружи" value={ts.backup_public_url || '—'} descr="Запасной для устройств не из домашней сети. Пусто — везде один адрес"
+                  onClick={() => setAsk({
+                    kind: 'input', title: 'Запасной TorrServer снаружи', value: ts.backup_public_url || '', hint: 'Например, https://torr2.example.com',
+                    onSave: async (v) => {
+                      try { setTs(await api.setTsSettings({ backup_public_url: v })); torrReset(); loadBackup() } catch (e) { return String((e as Error).message || e) }
+                    },
+                  })} />
+                <Param name="Логин" value={ts.backup_user || '—'} descr="Если запасной запущен с паролем (--httpauth)"
+                  onClick={() => setAsk({
+                    kind: 'input', title: 'Логин запасного TorrServer', value: ts.backup_user || '', hint: 'Пусто — без пароля',
+                    onSave: async (v) => {
+                      try { setTs(await api.setTsSettings({ backup_user: v })); torrReset(); loadBackup() } catch (e) { return String((e as Error).message || e) }
+                    },
+                  })} />
+                {ts.backup_user ? (
+                  <Param name="Пароль" value={ts.backup_has_password ? '••••••' : '—'}
+                    onClick={() => setAsk({
+                      kind: 'input', title: 'Пароль запасного TorrServer', value: '', hint: 'Новый пароль', secret: true,
+                      onSave: async (v) => {
+                        try { setTs(await api.setTsSettings({ backup_password: v })); torrReset(); loadBackup() } catch (e) { return String((e as Error).message || e) }
+                      },
+                    })} />
+                ) : null}
+              </>
+            ) : null}
+            </>
+          ) : null}
+          {auth && auth.user && auth.user.admin && !ts.error ? <ProbeWalkParams pick={pick} /> : null}
+          <div class="params__title">На этом устройстве — вместо моего</div>
+          <Param name="Свой TorrServer" value={dts.url || 'Нет — мой'}
+            descr={dts.url ? (!own || (!own.version && !own.error) ? 'Проверяю…' : own.error ? 'Не отвечает отсюда: ' + own.error : 'Работает, ' + own.version)
+              : 'Только для этого устройства (приставка со своим TorrServer, проектор у друзей); устройство работает с ним само'}
+            onClick={() => setDevice('Свой TorrServer', 'url', 'Как его видит это устройство: http://192.168.1.5:8090, https://ts.example.com. Пусто — мой TorrServer')} />
+          <Param name="Найти TorrServer" value={finding ? 'Ищу…' : undefined}
+            descr={(window as any).AndroidJS ? 'Ищет на приставке и в её домашней сети'
+              : 'Ищет на этом компьютере и в домашней сети (браузер может спросить разрешение на доступ к локальной сети)'}
+            onClick={runFind} />
+          <TorrServeOnBox current={dts.url} pick={pick} flash={flash} use={async () => {
+            deviceTS.set({ url: LOOPBACK, user: '', password: '', player: '' })
+            await deviceChanged()
+          }} />
+          {dts.url ? (
+            <>
+              <Param name="Логин" value={dts.user || '—'} descr="Если TorrServer запущен с паролем (--httpauth)"
+                onClick={() => setDevice('Логин TorrServer', 'user', 'Пусто — без пароля')} />
+              <Param name="Пароль" value={dts.password ? '••••••' : '—'}
+                onClick={() => setDevice('Пароль TorrServer', 'password', '')} />
+              <Param name="Адрес для плееров" value={dts.player || 'Тот же'}
+                descr="Если плееры видят TorrServer по другому адресу, чем это устройство"
+                onClick={() => setDevice('Адрес для плееров', 'player', 'Например, http://192.168.1.5:8090. Пусто — тот же')} />
+            </>
+          ) : null}
+          <Param name="Проверить скорость" descr={speed || (dts.url ? 'Это устройство ↔ TorrServer (тем путём, каким пойдёт видео)' : 'Это устройство ↔ TorrServer (тем путём, каким пойдёт видео) и сервер ↔ TorrServer')}
+            onClick={runSpeed}>
+            {speedFor !== null ? <SpeedBadges mbps={speedFor} /> : null}
+          </Param>
+          {dts.url ? (
+            <Param name="Забыть свой TorrServer" descr="Адрес, логин и адрес для плееров — снова мой TorrServer"
+              onClick={() => pick('Забыть TorrServer этого устройства и вернуться к моему?', [{ label: 'Сбросить', value: true }, { label: 'Отмена', value: false }], false,
+                async (yes) => {
+                  if (!yes) return
+                  deviceTS.set({ url: '' })
+                  await deviceChanged()
+                  flash('Теперь мой TorrServer')
+                })} />
+          ) : null}
+          <div class="params__title">{dts.url ? 'Настройки TorrServer этого устройства' : 'Настройки TorrServer'}</div>
+          {own && own.ts ? (
+            <>
+              {/* TorrServer's «responsive» reads hand a piece not downloaded yet as zeros: the video breaks after a seek
+                  (a browser: «cannot play», a box's decoder errors) — said first, with the way out */}
+              {own.ts.ResponsiveMode ? (
+                <Param name="Включён отзывчивый режим" value="Выключить" warn alert
+                  descr="TorrServer отдаёт ещё не скачанные куски нулями: после перемотки и пропуска заставки видео ломается («Браузер не может воспроизвести», ошибки декодирования). Нажмите, чтобы выключить"
+                  onClick={() => saveOwn({ ResponsiveMode: false }).then(() => flash('Отзывчивый режим выключен'))} />
+              ) : null}
+              {tsNumbers.map((p) => (
+                <Param key={p.key} name={p.name} value={label(p.options, own.ts![p.key] as number)} descr={p.descr}
+                  onClick={() => pick(p.name, p.options, own.ts![p.key], (v) => saveOwn({ [p.key]: v }))} />
+              ))}
+              {tsToggles.map((p) => (
+                <Param key={p.key} name={p.name} value={onOff(!!own.ts![p.key])} descr={p.descr} warn={p.key === 'ResponsiveMode' && !!own.ts![p.key]}
+                  onClick={() => saveOwn({ [p.key]: !own.ts![p.key] })} />
+              ))}
+            </>
+          ) : <div class="muted">{own && own.error ? 'Настройки недоступны: TorrServer не отвечает отсюда' : 'Читаю настройки…'}</div>}
+          {tsBusy ? <div class="muted">Сохраняю…</div> : null}
+        </div>
+      )}
+
+        </>
+      ) : null}
+
+      {section === 'trackers' ? (
+        <>
+      {/* the trackers, the user and the index all in first: the index's rows go above the list, and coming later they
+          pushed it down under the viewer's eyes */}
+      {!accounts || !authDone || (auth && auth.user && !indexDone) ? <Placeholder name="settings.trackers" kind="params" guess={600} /> : (
+        <Measured name="settings.trackers" parts=".params > *"><div class="params">
+          {index && auth && auth.user && !auth.user.guest ? (
+            <Param name="Индекс в моём поиске" value={onOff(index.mine)}
+              descr={(index.mine ? 'Поиск — живой плюс раздачи мастер-базы; трекер лёг — отвечает индекс' : 'Только живой поиск по трекерам — для вас, на всех ваших устройствах')
+                + ' · здесь ' + index.releases.toLocaleString('ru-RU') + ' раздач'}
+              onClick={() => api.setMyTrackersIndex(!index.mine).then(setIndex, (e) => flash(String(e.message || e)))} />
+          ) : null}
+          {index && auth && auth.user && !auth.user.guest ? <div class="params__title">Трекеры</div> : null}
+          {accounts.map((a) => (
+            <div key={a.id} class="param-row">
+              <Param name={a.name}
+                value={!a.enabled ? 'выключен' : a.private && !a.lent && !a.username && !a.cookie_set ? 'нужен вход' : a.healthy ? 'работает' : 'сбоит'}
+                descr={[a.adult ? '18+' : '', !a.private ? 'аккаунт не нужен' : a.lent ? 'аккаунт сервера' : a.username ? 'аккаунт ' + a.username : a.cookie_set ? 'вход по cookie из браузера' : 'аккаунт не задан',
+                  a.own ? 'свой: живой поиск, без общего кеша' : '',
+                  a.enabled && !a.healthy && a.error ? a.error : ''].filter(Boolean).join(' · ')}
+                onClick={() => setAsk({ kind: 'tracker', account: a })} />
+              <Switch on={a.enabled} title={a.enabled ? 'Выключить' : 'Включить'} onClick={() => api.setEnabled(a.id, !a.enabled).then((r) => {
+                setAccounts((list) => list && list.map((x) => (x.id === r.id ? r : x)))
+                window.dispatchEvent(new Event('kg-health')) // the top bar's count
+              }, (e) => flash(String(e.message || e)))} />
+            </div>
+          ))}
+          {auth && auth.user && auth.user.admin ? (
+            <>
+              <div class="params__title">Адреса сайтов</div>
+              {accounts.map((a) => (
+                <Param key={a.id} name={a.name} value={host(a.site)} warn={a.enabled && !a.healthy}
+                  descr={a.enabled && !a.healthy ? 'Не отвечает — выберите другой адрес (сам переключается на работающее зеркало)' : 'Если сайт ляжет, KinoGo сам переключится на работающее зеркало; здесь — вручную'}
+                  onClick={async () => {
+                    // every known address asked from the server first (where searches go from): which answer now
+                    flash('Проверяю адреса ' + a.name + '…')
+                    const states = await api.trackerSites(a.id).catch(() => [])
+                    const mark = (m: string) => {
+                      const st = states.find((x) => x.site === m)
+                      return !st ? '' : st.state === 'ok' ? ' — ✓ ' + st.ms + ' мс' : st.state === 'cloudflare' ? ' — Cloudflare (проверка «я не робот»)' : ' — ✗ не отвечает'
+                    }
+                    const options: Option<string>[] = (a.mirrors || []).map((m) => ({ label: host(m) + mark(m), value: m }))
+                    if (!options.some((o) => o.value === a.site)) options.unshift({ label: host(a.site) + mark(a.site), value: a.site })
+                    options.push({ label: 'Свой адрес…', value: '?' }, { label: 'По умолчанию', value: '' })
+                    pick(a.name + ': адрес сайта', options, a.site, (v) => {
+                      const apply = (site: string) => api.setTrackerSite(a.id, site).then((r) => {
+                        setAccounts((list) => list && list.map((x) => (x.id === r.id ? r : x)))
+                        window.dispatchEvent(new Event('kg-health'))
+                        flash(a.name + ': ' + host(r.site))
+                      }, (e) => flash(String(e.message || e)))
+                      if (v !== '?') return apply(v)
+                      setAsk({ kind: 'input', title: a.name + ': свой адрес', value: a.site, hint: 'Например, https://kinozal.guru/',
+                        onSave: async (x) => { await apply(x); return '' } })
+                    })
+                  }} />
+              ))}
+            </>
+          ) : null}
+          {accounts.some((a) => a.private && a.enabled) ? (
+            <>
+              <div class="params__title">Проверка дорожек</div>
+              {accounts.filter((a) => a.private && a.enabled).map((a) => (
+                <div key={a.id} class="param-row">
+                  <Param name={a.name} value={probeOn(a.id) ? 'Проверять' : 'Нет'}
+                    descr={'«Проверить дорожки» скачивает .torrent каждой раздачи' + (a.id === 'kinozal' ? ' — у Kinozal 30 скачиваний в сутки' : '') + '; раздачи с magnet-ссылкой проверяются всё равно'}
+                    onClick={() => set({ probe: { ...(s.probe || {}), [a.id]: !probeOn(a.id) } })} />
+                  <Switch on={probeOn(a.id)} title={probeOn(a.id) ? 'Не проверять' : 'Проверять'}
+                    onClick={() => set({ probe: { ...(s.probe || {}), [a.id]: !probeOn(a.id) } })} />
+                </div>
+              ))}
+            </>
+          ) : null}
+        </div></Measured>
+      )}
+
+        </>
+      ) : null}
+
+      {section === 'access' ? (
+        <>
+      {auth && auth.user ? (
+        <div class="params">
+          <button class="me-card" data-f tabIndex={-1} onClick={() => !auth.user!.guest && setPicking(true)}>
+            <Avatar spec={auth.user.avatar} name={auth.user.name} size={4.5} />
+            <span class="me-card__text">
+              <span class="me-card__name">{auth.user.guest ? 'Гость' : auth.user.name}<span class="me-card__role">{roleName(auth.user)}</span></span>
+              <span class="muted">{auth.user.guest ? 'Только публичные трекеры; настройки и история — на этом устройстве'
+                : 'Настройки, закладки, история и трекеры — свои, на всех устройствах · нажмите, чтобы сменить картинку'}</span>
+            </span>
+          </button>
+          <Param name="Сменить пользователя"
+            descr={kidsLocked ? 'Нужен родительский PIN' : home ? 'Дома — без пароля' : 'Кто уже входил на этом устройстве — без пароля, другой — с паролем'}
+            onClick={() => (auth.accounts.length > 1 || !home ? setWho(true) : setAsk({ kind: 'login' }))} />
+          {!auth.user.guest && !kidsLocked ? <Param name="Сменить пароль" onClick={() => setAsk({ kind: 'password' })} /> : null}
+          {!home && !kidsLocked ? (
+            <Param name="Выйти на этом устройстве" descr={auth.accounts.length > 1 ? 'Останутся другие, кто входил здесь' : ''}
+              onClick={() => api.authLogout().then(() => location.reload())} />
+          ) : null}
+
+        </div>
+      ) : <Spinner />}
+      {auth && auth.user && !auth.user.guest && !kidsLocked ? <Devices me={auth.user.name} flash={flash} /> : null}
+
+        </>
+      ) : null}
+
+      {picking && auth && auth.user ? (
+        <AvatarPicker title="Ваша картинка" current={auth.user.avatar} name={auth.user.name} onClose={() => setPicking(false)}
+          onPick={(spec) => {
+            setPicking(false)
+            api.setAvatar(spec).then(() => {
+              api.auth().then(setAuth, () => {})
+              window.dispatchEvent(new Event('kg-auth')) // the top bar's picture too
+            }, (e) => flash(String(e.message || e)))
+          }} />
+      ) : null}
+      {who && auth && auth.user ? (
+        <WhoWatches names={auth.accounts.includes(auth.user.name) ? auth.accounts : [auth.user.name, ...auth.accounts]}
+          avatars={auth.avatars || {}} current={auth.user.name} other={!home}
+          onPick={(n) => { setWho(false); if (n !== auth.user!.name) leave('Выйти из детского профиля: смотреть как ' + n, (pin) => switchTo(n, pin)) }} onOther={() => { setWho(false); setAsk({ kind: 'login' }) }} onClose={() => setWho(false)} />
+      ) : null}
+      {section === 'access' && auth && auth.user && auth.user.admin ? (
+        <>
+          <div class="params__title">Все пользователи</div>
+          <UsersAdmin auth={auth} onAuth={() => api.auth().then(setAuth, () => {})} flash={flash} />
+        </>
+      ) : null}
+
+      {section === 'tv' ? <TvSettings flash={flash} admin={!!(auth && auth.user && auth.user.admin)} /> : null}
+      {section === 'radio' ? <RadioSettings flash={flash} admin={!!(auth && auth.user && auth.user.admin)} /> : null}
+      {section === 'sync' && auth && auth.user && auth.user.admin ? <MasterSettings flash={flash} ask={setAsk} /> : null}
+
+      {section === 'ratings' ? (
+        <>
+      <div class="params">
+        <Param name="Качество картинок" value={label(imgQualities, s.imgQuality || (isTV ? 'mid' : 'high'))}
+          descr="Постеры и фоны: низкое — быстрее и меньше трафика, высокое — чётче на большом экране · на этом устройстве"
+          onClick={() => pick('Качество картинок', imgQualities, s.imgQuality || (isTV ? 'mid' : 'high'), (v) => set({ imgQuality: v as 'low' | 'mid' | 'high' }))} />
+      </div>
+        </>
+      ) : null}
+
+      {section === 'other' ? (
+        <>
+      <About />
+      <div class="params">
+        {/* a build that takes its updates elsewhere (a store) says so: updatesEnabled() false */}
+        {typeof (window as any).AndroidJS?.checkUpdate === 'function'
+          && !(typeof (window as any).AndroidJS.updatesEnabled === 'function' && !(window as any).AndroidJS.updatesEnabled()) ? (
+          // the Android app: its version, and a look for a newer one in its GitHub releases (as the app's menu)
+          <Param name="Проверить обновления" value={'Приложение ' + (/KinoGo\/(\S+)/.exec(navigator.userAgent)?.[1] || '')}
+            descr="Новая версия приложения из релизов KinoGo — скачается и предложит установиться"
+            onClick={() => (window as any).AndroidJS.checkUpdate()} />
+        ) : null}
+        {/* settings.reset: the user's half (synced: every device of theirs) and this device's look and player */}
+        <Param name="Сбросить настройки" descr="Ваши настройки — на всех ваших устройствах, и вид этого устройства — по умолчанию. Закладки и история остаются"
+          onClick={() => setAsk({
+            kind: 'pick', title: 'Сбросить настройки?', current: false,
+            note: 'По умолчанию станут ваши настройки на всех ваших устройствах (тема, плеер: дорожки, субтитры, перемотка; раздачи: качество, сиды, 3D) '
+              + 'и настройки этого устройства: размер интерфейса, анимация, фоновые картинки, откуда брать картинки, плеер. '
+              + 'Закладки, история, места остановки, TorrServer, трекеры и плейлисты ТВ останутся.',
+            options: [{ label: 'Сбросить', value: true }, { label: 'Отмена', value: false }],
+            onPick: (yes) => {
+              if (!yes) return
+              settings.reset()
+              setS({ ...defaults })
+              applyLook()
+              flash('Настройки сброшены')
+            },
+          })} />
+      </div>
+        </>
+      ) : null}
+
+      {menuOpen ? <MenuEditor onClose={() => setMenuOpen(false)} onChange={(p) => set(p)} /> : null}
+      {/* the server's timeouts and limits, each in the section of what it is about (admins; Tuning) */}
+      {auth && auth.user && auth.user.admin && section ? <Tuning section={section} flash={flash} ask={setAsk} /> : null}
+      {ratingsOpen ? (
+        <Modal settings title="Показывать рейтинги" onClose={() => setRatingsOpen(false)}>
+          {ratingSites.map((x) => {
+            const off = (s.ratingsHidden || []).includes(x.id)
+            return (
+              <Button key={x.id} icon={off ? ' ' : '✓'} onClick={() => set({ ratingsHidden: off ? (s.ratingsHidden || []).filter((k) => k !== x.id) : [...(s.ratingsHidden || []), x.id] })}>
+                {x.label}
+              </Button>
+            )
+          })}
+          <div class="muted">В карточке фильма · на этом устройстве</div>
+          <div class="settings__buttons"><Button onClick={() => setRatingsOpen(false)}>Готово</Button></div>
+        </Modal>
+      ) : null}
+      {homeOpen ? <HomeEditor onClose={() => setHomeOpen(false)} onChange={(p) => set(p)} /> : null}
+      {ask && ask.kind === 'pick' ? (
+        <Modal settings title={ask.title} onClose={() => setAsk(null)}>
+          {ask.note ? <div class="muted">{ask.note}</div> : null}
+          {/* by index: object values (a found TorrServer) all stringify alike */}
+          {ask.options.map((o, i) => (
+            <Button key={i} primary={o.value === ask.current} autofocus={o.value === ask.current}
+              onClick={() => { setAsk(null); ask.onPick(o.value) }}>
+              {o.label}
+            </Button>
+          ))}
+        </Modal>
+      ) : null}
+      {ask && ask.kind === 'input' ? <InputAsk ask={ask} onClose={() => setAsk(null)} /> : null}
+      {ask && ask.kind === 'master' ? <MasterAsk ask={ask} onClose={() => setAsk(null)} /> : null}
+      {ask && ask.kind === 'pin' ? <PinAsk hint={ask.hint} onPin={(pin) => ask.then(pin)} onClose={() => setAsk(null)} /> : null}
+      {ask && ask.kind === 'tracker' ? (
+        <TrackerAsk account={ask.account} onClose={(changed) => {
+          setAsk(null)
+          if (changed) {
+            setAccounts((list) => list && list.map((x) => (x.id === changed.id ? changed : x)))
+            window.dispatchEvent(new Event('kg-health'))
+            flash(changed.error ? changed.name + ': ' + changed.error : changed.name + ': сохранено')
+          }
+        }} />
+      ) : null}
+      {ask && (ask.kind === 'password' || ask.kind === 'login') ? (
+        <PasswordAsk mode={ask.kind} onClose={(ok) => {
+          setAsk(null)
+          if (ok && ask.kind === 'login') location.reload() // another user: their own state comes in
+          else if (ok) flash('Пароль сменён')
+        }} />
+      ) : null}
+    </div>
+  )
+}
+
+function InputAsk({ ask, onClose }: { ask: Extract<Ask, { kind: 'input' }>; onClose: () => void }) {
+  const [value, setValue] = useState(ask.value)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const save = async (v: string) => {
+    setBusy(true)
+    const err = await ask.onSave(v)
+    setBusy(false)
+    if (err) setError(err)
+    else onClose()
+  }
+  return (
+    <Modal settings title={ask.title} onClose={onClose}>
+      {ask.secret
+        ? <SecretInput class="search__input settings__input" data-f data-autofocus value={value}
+            onInput={(e) => setValue((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter') save(value) }} />
+        : <input class="search__input settings__input" data-f data-autofocus value={value} spellcheck={false}
+            onInput={(e) => setValue((e.target as HTMLInputElement).value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') save(value) }} />}
+      <div class="muted">{ask.hint}</div>
+      {ask.link && isTV ? <div class="settings__link">{ask.link.label}: {ask.link.href.replace(/^https?:[/][/]/, '')}</div> : null}
+      {error ? <div class="error">{error}</div> : null}
+      <div class="settings__buttons">
+        <Button primary onClick={() => save(value)}>{busy ? 'Проверяю…' : 'Сохранить'}</Button>
+        {ask.link && (!isTV || (window as any).AndroidJS) && canOpenLinks() ? <Button onClick={() => openLink(ask.link!.href)}>Получить ключ ↗</Button> : null}
+        <Button onClick={() => save('')}>По умолчанию</Button>
+      </div>
+    </Modal>
+  )
+}
+
+// MasterAsk: the master database's connection in one form — address, public key, e-mail, password — checked and
+// saved together; an empty key or password keeps the one set (a new e-mail needs its password)
+function MasterAsk({ ask, onClose }: { ask: Extract<Ask, { kind: 'master' }>; onClose: () => void }) {
+  const m = ask.m
+  const [url, setUrl] = useState(m.url)
+  const [key, setKey] = useState('')
+  const [login, setLogin] = useState(m.login)
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const send = async (body: Parameters<typeof api.setReplica>[0]) => {
+    setBusy(true)
+    try {
+      ask.onSaved(await api.setReplica(body))
+      onClose()
+    } catch (e) {
+      setError(String((e as Error).message || e))
+    }
+    setBusy(false)
+  }
+  const save = () => {
+    const l = login.trim()
+    if (!/^https?:[/][/]/.test(url.trim())) return setError('Адрес — https://…')
+    if (!m.anon_key && !key.trim()) return setError('Нужен публичный ключ')
+    if (!/^[^@\s]+@[^@\s]+[.][^@\s]+$/.test(l)) return setError('E-mail — целиком, name@example.com')
+    if ((!m.password || l !== m.login) && !password) return setError('Нужен пароль')
+    const body: Parameters<typeof api.setReplica>[0] = { url: url.trim(), login: l }
+    if (key.trim()) body.anon_key = key.trim()
+    if (password) body.password = password
+    send(body)
+  }
+  const enter = (e: KeyboardEvent) => { if (e.key === 'Enter') save() }
+  const text = (v: string, set: (v: string) => void, placeholder: string, auto?: boolean) => (
+    <input class="search__input settings__input" type="text" data-f data-autofocus={auto || undefined} spellcheck={false} autocomplete="off"
+      placeholder={placeholder} value={v} onInput={(e) => { set((e.target as HTMLInputElement).value); setError('') }} onKeyDown={enter} />
+  )
+  return (
+    <Modal settings title="Мастер-база" onClose={onClose}>
+      <div class="muted">Адрес и публичный ключ даёт администратор KinoDB вместе с учётной записью этого сервера.</div>
+      <div class="muted">Адрес мастер-базы</div>
+      {text(url, setUrl, 'https://db.example.com', true)}
+      <div class="muted">Публичный ключ (anon key)</div>
+      {text(key, setKey, m.anon_key ? 'задан — пусто, чтобы оставить' : 'anon key')}
+      <div class="muted">E-mail</div>
+      {text(login, setLogin, 'name@example.com')}
+      <div class="muted">Пароль</div>
+      <SecretInput class="search__input settings__input" data-f value={password}
+        placeholder={m.password && login.trim() === m.login ? 'задан — пусто, чтобы оставить' : 'пароль'}
+        onInput={(e) => { setPassword((e.target as HTMLInputElement).value); setError('') }} onKeyDown={enter} />
+      {error ? <div class="error">{error}</div> : null}
+      <div class="settings__buttons">
+        <Button primary onClick={() => !busy && save()}>{busy ? 'Проверяю…' : 'Сохранить'}</Button>
+        {m.url || m.login ? <Button onClick={() => !busy && send({ url: '', anon_key: '', login: '', password: '' })}>Отключить</Button> : null}
+        <Button onClick={onClose}>Отмена</Button>
+      </div>
+    </Modal>
+  )
+}
+
+// PasswordAsk: change one's own password, or log in as another user on this device
+function PasswordAsk({ mode, onClose }: { mode: 'password' | 'login'; onClose: (ok: boolean) => void }) {
+  const [a, setA] = useState('')
+  const [b, setB] = useState('')
+  const [error, setError] = useState('')
+  const change = mode === 'password'
+  const save = async () => {
+    try {
+      if (change) await api.authPassword(a, b)
+      else await api.authLogin(a.trim(), b)
+      onClose(true)
+    } catch (e) {
+      setError(String((e as Error).message || e))
+    }
+  }
+  const enter = (e: KeyboardEvent) => { if (e.key === 'Enter') save() }
+  return (
+    <Modal settings title={change ? 'Сменить пароль' : 'Войти другим пользователем'} onClose={() => onClose(false)}>
+      {change
+        ? <SecretInput class="search__input settings__input" data-f data-autofocus placeholder="Текущий пароль" value={a}
+            onInput={(e) => setA((e.target as HTMLInputElement).value)} onKeyDown={enter} />
+        : <input class="search__input settings__input" type="text" data-f data-autofocus spellcheck={false}
+            placeholder="Имя" value={a} onInput={(e) => setA((e.target as HTMLInputElement).value)} onKeyDown={enter} />}
+      <SecretInput class="search__input settings__input" data-f placeholder={change ? 'Новый пароль (от 6 символов)' : 'Пароль'}
+        value={b} onInput={(e) => setB((e.target as HTMLInputElement).value)} onKeyDown={enter} />
+      {error ? <div class="error">{error}</div> : null}
+      <div class="settings__buttons">
+        <Button primary onClick={save}>{change ? 'Сменить' : 'Войти'}</Button>
+        <Button onClick={() => onClose(false)}>Отмена</Button>
+      </div>
+    </Modal>
+  )
+}
+
+// TrackerAsk: a tracker's login, password and (for sites with a captcha or cookie-only ones) a browser's cookie
+// cookieExample: what a tracker's cookie line holds (the names its session needs)
+const cookieExample: Record<string, string> = {
+  teamhd: 'uid=12345; pass=…; PHPSESSID=…; token=…',
+  kinozal: 'uid=12345; pass=…',
+  rutracker: 'bb_session=0-12345-…',
+  pornolab: 'bb_session=0-12345-…',
+}
+
+function TrackerAsk({ account, onClose }: { account: TrackerAccount; onClose: (changed: TrackerAccount | null) => void }) {
+  const [username, setUsername] = useState(account.username || '')
+  const [password, setPassword] = useState('')
+  const [cookie, setCookie] = useState('')
+  const [ua, setUa] = useState(account.user_agent || '')
+  const [flOnly, setFLOnly] = useState(!!account.fl_only)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [on, setOn] = useState(account.enabled)
+  const [changed, setChanged] = useState<TrackerAccount | null>(null)
+  const [browsing, setBrowsing] = useState(false)
+  const save = async () => {
+    if (!account.private) return onClose(changed)
+    setBusy(true)
+    setError('')
+    try {
+      const r = await api.setAccount({ id: account.id, username, password, ...(cookie ? { cookie } : {}), user_agent: ua.trim() })
+      if (r.error) setError(r.error)
+      else onClose(r)
+    } catch (e) {
+      setError(String((e as Error).message || e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  // the login by hand in the server's browser: done — the account as it is now, with its session
+  if (browsing) return <BrowserLogin account={account} onClose={(r) => (r ? onClose(r) : setBrowsing(false))} />
+  return (
+    <Modal settings title={account.name} onClose={() => onClose(changed)}>
+      <Button primary={!on} autofocus onClick={async () => {
+        try {
+          const r = await api.setEnabled(account.id, !on)
+          setOn(r.enabled)
+          setChanged(r)
+        } catch (e) {
+          setError(String((e as Error).message || e))
+        }
+      }}>{on ? 'Выключить' : 'Включить'}{account.adult ? ' (18+)' : ''}</Button>
+      {account.freeleech ? (
+        <>
+          <Button icon={flOnly ? '✓' : ' '} onClick={async () => {
+            try {
+              const r = await api.setFLOnly(account.id, !flOnly)
+              setFLOnly(!!r.fl_only)
+              setChanged(r)
+            } catch (e) {
+              setError(String((e as Error).message || e))
+            }
+          }}>Только фрилич</Button>
+          <div class="muted">Брать с этого трекера только раздачи, скачивание которых не идёт в рейтинг (золото, серебро — наполовину). Они и так помечены в списке уголком FL.</div>
+        </>
+      ) : null}
+      {!account.private ? <div class="muted">Открытый трекер — аккаунт не нужен.</div> : null}
+      {account.lent ? <div class="muted">Работает через аккаунт сервера, его дал администратор. Впишите свой — дальше будет через ваш.</div> : null}
+      {account.private && account.login ? (
+        <>
+          <input class="search__input settings__input" data-f placeholder="Логин" value={username} spellcheck={false}
+            onInput={(e) => setUsername((e.target as HTMLInputElement).value)} />
+          <SecretInput class="search__input settings__input" data-f
+            placeholder={account.password_set ? 'Пароль (задан; пусто — оставить)' : 'Пароль'} value={password}
+            onInput={(e) => setPassword((e.target as HTMLInputElement).value)} />
+        </>
+      ) : null}
+      {account.private ? <input class="search__input settings__input" data-f spellcheck={false}
+        placeholder={account.cookie_set ? 'Cookie из браузера (задан; пусто — оставить)' : 'Cookie из браузера: ' + (cookieExample[account.id] || 'name=value; name2=value2')}
+        value={cookie} onInput={(e) => setCookie((e.target as HTMLInputElement).value)} /> : null}
+      {account.private ? <div class="muted">{account.login ? 'KinoGo войдёт сам. Cookie — если сайт просит капчу.' : 'Этот сайт пускает только по cookie из браузера.'}
+        {cookieExample[account.id] ? <> Строка вида <code>{cookieExample[account.id]}</code> — в браузере, где вы вошли на сайт: DevTools (F12) → Application → Cookies, или расширение вроде «Get cookies.txt».</> : null}</div> : null}
+      {account.private ? (
+        <>
+          <input class="search__input settings__input" data-f spellcheck={false}
+            placeholder="User-Agent того браузера (пусто — свой у сервера)" value={ua} onInput={(e) => setUa((e.target as HTMLInputElement).value)} />
+          <div class="muted">Некоторые сайты (TeamHD) привязывают вход к браузеру: cookie работает только с его User-Agent.
+            {!isTV ? <> Если cookie из этого же браузера — <button class="linkish" data-f tabIndex={-1} onClick={() => setUa(navigator.userAgent)}>подставить его User-Agent</button>.</> : null}</div>
+        </>
+      ) : null}
+      {error ? <div class="error">{error}</div> : null}
+      {account.private && account.browser ? (
+        <>
+          <Button icon="🌐" onClick={() => setBrowsing(true)}>Войти в браузере</Button>
+          <div class="muted">Откроется браузер сервера на странице входа: войдите сами (логин, пароль, капча) — KinoGo заберёт вход себе.</div>
+        </>
+      ) : null}
+      <div class="settings__buttons">
+        {account.private ? <Button primary onClick={save}>{busy ? 'Вхожу…' : 'Сохранить'}</Button> : null}
+        <Button onClick={() => onClose(changed)}>{account.private ? 'Отмена' : 'Готово'}</Button>
+      </div>
+    </Modal>
+  )
+}
+
+// TvSettings: this device's IPTV playlists (a subscription goes with the home and the box), and the frames option
+// radioCompact: a stations file with only what the server reads (Radio Record's list is a megabyte of drawings —
+// over a reverse proxy's default body limit); not JSON or no list: as it is, the server says what is wrong
+const radioKeys = ['id', 'prefix', 'stationuuid', 'title', 'name', 'short_title', 'tooltip', 'description', 'icon_fill_colored', 'icon_fill_white',
+  'logo', 'icon', 'image', 'favicon', 'icon_gray', 'stream_320', 'stream_128', 'stream_64', 'stream', 'url', 'url_resolved', 'stream_hls', 'genre', 'genres']
+function radioCompact(text: string): string {
+  try {
+    const raw = JSON.parse(text)
+    const list: unknown = Array.isArray(raw) ? raw : raw && (raw.stations || (raw.result && raw.result.stations))
+    if (!Array.isArray(list)) return text
+    return JSON.stringify(list.map((o: any) => {
+      const out: Record<string, unknown> = {}
+      for (const k of radioKeys) {
+        if (o && o[k] !== undefined && o[k] !== null && o[k] !== '') {
+          out[k] = Array.isArray(o[k]) ? o[k].map((g: any) => (g && typeof g === 'object' ? { name: g.name } : g)) : o[k]
+        }
+      }
+      return out
+    }))
+  } catch {
+    return text
+  }
+}
+
+// RadioSettings: the server's stations — how many, the file that brings them (an admin's), clearing them
+function RadioSettings({ flash, admin }: { flash: (t: string) => void; admin: boolean }) {
+  const [count, setCount] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  useEffect(() => { api.radioStations().then((r) => setCount(r.stations.length), () => setCount(0)) }, [])
+  const load = async (f: File) => {
+    setBusy(true)
+    try {
+      const r = await api.radioLoad(radioCompact(await f.text()))
+      setCount(r.count)
+      flash('Загружено станций: ' + r.count)
+    } catch (e) {
+      flash('Не загрузилось: ' + String((e as Error).message || e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div class="params">
+      <Param name="Станции" value={count === null ? '…' : String(count)} descr="Список станций сервера, один на всех пользователей · открыть Радио"
+        onClick={() => go({ name: 'radio' })} />
+      {admin ? (
+        <>
+          <Param name="Загрузить список" value={busy ? 'загружаю…' : undefined}
+            descr="Файл JSON: список Radio Record (stations.json) или свой — [{title, stream, logo, genre}]. Заменяет прежний. Логотипы кешируются на сервере, http-потоки идут через него по https"
+            onClick={() => input.current?.click()} />
+          {count ? <Param name="Очистить" descr="Убрать все станции" onClick={() => api.radioClear().then(() => { setCount(0); flash('Станции убраны') }, () => {})} /> : null}
+          <input type="file" accept=".json,application/json" ref={input} hidden
+            onChange={(e) => { const t = e.target as HTMLInputElement; const f = t.files && t.files[0]; if (f) load(f); t.value = '' }} />
+        </>
+      ) : <div class="muted">Список станций загружает администратор.</div>}
+    </div>
+  )
+}
+
+export function TvSettings({ flash, list: given, onList, admin }: {
+  flash: (t: string) => void
+  admin?: boolean // this device's user is an admin: their playlists can be shared with the users
+  list?: TvPlaylist[] // another device's (Settings → Пользователи → its card): changed through onList
+  onList?: (list: TvPlaylist[]) => void
+}) {
+  const [list, setListState] = useState<TvPlaylist[]>(given || tvPlaylists.list())
+  const [sources, setSources] = useState<Record<string, TvSource>>({})
+  const [edit, setEdit] = useState<TvPlaylist | 'new' | null>(null)
+  const [previews, setPreviews] = useState(settings.get().tvPreviews)
+  const remote = !!onList
+  // the shared playlists (an admin's, marked «общий»): an admin manages them, a user sees which they have
+  const [shared, setShared] = useState<{ key: string; name: string; url?: string; epg?: string }[]>([])
+  const loadShared = () => { if (!remote) api.tvShared().then(setShared, () => {}) }
+  useEffect(loadShared, [])
+  const setShare = (p: { url: string; epg?: string; name: string }, on: boolean) =>
+    api.setTvShared(p.url, p.epg || '', p.name, on).then(() => {
+      loadShared()
+      flash(on ? 'Плейлист общий: его увидят пользователи, с которыми вы делитесь ТВ' : 'Плейлист больше не общий')
+    }, (e) => flash(String((e as Error).message || e)))
+  const setList = (next: TvPlaylist[]) => {
+    setListState(next)
+    if (onList) onList(next)
+    else tvPlaylists.set(next)
+  }
+  // the server's state of each, the switched-off ones too (loads the ones it has not yet). Nothing is saved from
+  // here but a playlist's new key, into this list (this device's, or the device the window is about)
+  const look = (l = list) => openAll(l.map((p) => ({ ...p, on: true })), false).then((r) => {
+    setSources(r.sources)
+    if (!l.some((p) => r.renames[p.id])) return
+    setList(l.map((p) => (r.renames[p.id] ? { ...p, id: r.renames[p.id] } : p)))
+    if (!remote) renameChannels(r.renames) // this device's: the favourites and the last channel keep up
+  }, () => {})
+  useEffect(() => { look() }, [])
+  useEffect(() => {
+    if (!Object.values(sources).some((s) => s.loading)) return
+    const t = setTimeout(() => look(), 3000)
+    return () => clearTimeout(t)
+  }, [sources])
+  const when = (t?: number) => (t ? new Date(t * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '')
+  return (
+    <>
+      <div class="params">
+        {list.map((p) => {
+          const s = sources[p.id]
+          return (
+            <Param key={p.id} name={p.name} value={!p.on ? 'выключен' : !s ? '…' : s.error && !s.channels ? 'ошибка' : s.channels ? s.channels + ' каналов' : 'загружается…'}
+              descr={s && s.error ? s.error : s && s.loaded ? 'Обновлён ' + when(s.loaded) : ''}
+              onClick={() => setEdit(p)} />
+          )
+        })}
+        <Param name="Добавить плейлист" descr={'Ссылка M3U от IPTV-провайдера. Плейлист — ' + (remote ? 'этого' : 'этого устройства') + ': на других свои'}
+          onClick={() => setEdit('new')} />
+      </div>
+      {!remote && admin && shared.length ? (
+        <div class="params">
+          <div class="params__title">Общие для пользователей</div>
+          {shared.map((p) => (
+            <Param key={p.key} name={p.name} value="общий"
+              descr="Его каналы — у пользователей, с которыми вы делитесь ТВ (Настройки → Пользователи); ссылка им не видна. Нажмите, чтобы перестать делиться"
+              onClick={() => p.url && setShare({ url: p.url, epg: p.epg, name: p.name }, false)} />
+          ))}
+        </div>
+      ) : null}
+      {!remote && !admin && shared.length ? (
+        <div class="params">
+          <div class="params__title">От администратора</div>
+          {shared.map((p) => <Param key={p.key} name={p.name} value="общий" descr="Плейлист администратора: его каналы есть в разделе ТВ на всех ваших устройствах" onClick={() => {}} />)}
+        </div>
+      ) : null}
+      {!remote ? (
+        <div class="params">
+          <Param name="Кадры из эфира" value={previews ? 'Вкл' : 'Выкл'}
+            descr="Плитки каналов показывают кадр того, что идёт сейчас (обновляется раз в 10 минут)"
+            onClick={() => { settings.set({ tvPreviews: !previews }); setPreviews(!previews) }} />
+        </div>
+      ) : null}
+      {edit ? (
+        <PlaylistAsk playlist={edit === 'new' ? null : edit}
+          shared={!remote && admin && edit !== 'new' ? shared.some((x) => x.key === edit.id) : undefined}
+          onShare={(p, on) => setShare(p, on)} onClose={(next) => {
+          setEdit(null)
+          if (next === undefined) return
+          const cur = edit === 'new' ? null : edit
+          let l = list
+          if (next === null) l = list.filter((p) => p !== cur)
+          else if (cur) l = list.map((p) => (p === cur ? next : p))
+          else l = [...list, next]
+          setList(l)
+          look(l)
+          flash(next === null ? 'Плейлист удалён' : 'Сохранено')
+        }} />
+      ) : null}
+    </>
+  )
+}
+
+// PlaylistAsk: add a playlist, or change, refresh, switch off, delete one; closes with the playlist as it is now
+// (null: deleted, undefined: nothing changed)
+function PlaylistAsk({ playlist, onClose, shared, onShare }: {
+  playlist: TvPlaylist | null; onClose: (next?: TvPlaylist | null) => void
+  shared?: boolean // an admin's own playlist: whether it is shared with the users (undefined: not theirs to share)
+  onShare?: (p: TvPlaylist, on: boolean) => void
+}) {
+  const [name, setName] = useState(playlist ? playlist.name : '')
+  const [url, setUrl] = useState(playlist ? playlist.url : '')
+  const [epg, setEpg] = useState(playlist ? playlist.epg || '' : '')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState('')
+  const [sure, setSure] = useState(false)
+  // save: the server loads it first — a wrong address says so now
+  const save = async (on = playlist ? playlist.on : true) => {
+    setBusy('save')
+    setError('')
+    try {
+      const s = await api.tvOpen(url.trim(), epg.trim())
+      if (s.error && !s.channels) throw new Error(s.error)
+      onClose({ id: s.key, name: name.trim() || 'IPTV', url: url.trim(), epg: epg.trim(), on })
+    } catch (e) {
+      setError(String((e as Error).message || e))
+    } finally {
+      setBusy('')
+    }
+  }
+  const refresh = async () => {
+    if (!playlist) return
+    setBusy('refresh')
+    try {
+      const s = await api.tvRefresh(playlist.id)
+      setError(s.error || '')
+      if (!s.error) onClose(playlist)
+    } catch (e) {
+      setError(String((e as Error).message || e))
+    } finally {
+      setBusy('')
+    }
+  }
+  const field = (placeholder: string, value: string, set: (v: string) => void, autofocus = false) => (
+    <input class="search__input settings__input" data-f data-autofocus={autofocus ? '' : undefined} spellcheck={false} autocomplete="off"
+      placeholder={placeholder} value={value} onInput={(e) => set((e.target as HTMLInputElement).value)} />
+  )
+  if (playlist && sure) {
+    return (
+      <Modal settings title={'Удалить «' + playlist.name + '»?'} onClose={() => setSure(false)}>
+        <div class="muted">Его каналы пропадут из раздела ТВ на этом устройстве.</div>
+        <div class="settings__buttons">
+          <Button primary onClick={() => onClose(null)}>Удалить</Button>
+          <Button onClick={() => setSure(false)}>Отмена</Button>
+        </div>
+      </Modal>
+    )
+  }
+  return (
+    <Modal settings title={playlist ? playlist.name : 'Новый плейлист'} onClose={() => onClose()}>
+      {field('Название (например, имя провайдера)', name, setName, !playlist)}
+      {field('Ссылка на плейлист: http(s)://….m3u', url, setUrl)}
+      {field('Программа передач XMLTV (пусто — из плейлиста)', epg, setEpg)}
+      {!playlist ? <div class="muted">Каналы по запросу (фильмы, сериалы) из плейлиста пока не показываются — только эфир.</div> : null}
+      {error ? <div class="error">{error}</div> : null}
+      <div class="settings__buttons">
+        <Button primary onClick={() => save()}>{busy === 'save' ? 'Загружаю…' : playlist ? 'Сохранить' : 'Добавить'}</Button>
+        {playlist ? (
+          <>
+            <Button onClick={() => onClose({ ...playlist, on: !playlist.on })}>{playlist.on ? 'Выключить' : 'Включить'}</Button>
+            {shared !== undefined && onShare ? (
+              <Button onClick={() => { onShare(playlist, !shared); onClose() }}>Общий для пользователей: {shared ? 'да' : 'нет'}</Button>
+            ) : null}
+            <Button onClick={refresh}>{busy === 'refresh' ? 'Обновляю…' : 'Обновить'}</Button>
+            <Button onClick={() => setSure(true)}>Удалить</Button>
+          </>
+        ) : null}
+        <Button onClick={() => onClose()}>Отмена</Button>
+      </div>
+    </Modal>
+  )
+}
+
+// About: the version and the data source. TMDB's terms ask apps that use its API to say so in the app itself.
+function About() {
+  const [version, setVersion] = useState('')
+  useEffect(() => {
+    api.health().then((h) => setVersion(h.version), () => {})
+  }, [])
+  return (
+    <div class="about">
+      <div class="about__name"><span class="brand">Kino<b>Go</b></span> <span class="muted">{version}</span></div>
+      <div class="muted">Свободная программа, лицензия MIT.</div>
+      <div class="muted about__note">KinoGo не хранит и не раздаёт фильмы и сериалы и не держит для этого своих серверов: он ищет
+        по источникам, которые вы сами настроили, вашими аккаунтами, и показывает через ваш сервер воспроизведения. Сведения о фильмах —
+        открытые данные TMDB. За то, что вы ищете, скачиваете и смотрите, и за соблюдение законов своей страны отвечаете вы.</div>
+      <div class="about__tmdb">
+        <span class="about__tmdb-mark">TMDB</span>
+        <span>Данные о фильмах и сериалах и картинки — The Movie Database (themoviedb.org).
+          <br /><span class="muted">This product uses the TMDB API but is not endorsed or certified by TMDB.</span></span>
+      </div>
+    </div>
+  )
+}
+
+// MenuEditor: the side menu's sections — shown or hidden, moved up and down (the user's settings; menu.ts)
+function MenuEditor({ onClose, onChange }: { onClose: () => void; onChange: (p: { menuOrder: string[]; menuHidden: string[] }) => void }) {
+  return (
+    <OrderEditor title="Меню" note="✓ — показывать; стрелки — выше и ниже. «Настройки» остаются всегда." items={menuItems} keep={FIXED}
+      order={arrange(menuItems, settings.get(), true).map((x) => x.id)} hidden={settings.get().menuHidden || []} onClose={onClose}
+      onChange={(o, h) => {
+        onChange({ menuOrder: o, menuHidden: h })
+        window.dispatchEvent(new Event('kg-menu'))
+      }} />
+  )
+}
+
+// HomeEditor: the home screen's rows — shown or hidden, moved up and down (the user's settings; menu.ts homeRows)
+function HomeEditor({ onClose, onChange }: { onClose: () => void; onChange: (p: { homeOrder: string[]; homeHidden: string[] }) => void }) {
+  const s = settings.get()
+  return (
+    <OrderEditor title="Главная" note="✓ — показывать; стрелки — выше и ниже. «Подборки» — бесконечные ряды в конце." items={homeRows}
+      order={arrangeBy(homeRows, s.homeOrder, s.homeHidden, true).map((x) => x.id)} hidden={s.homeHidden || []} onClose={onClose}
+      onChange={(o, h) => onChange({ homeOrder: o, homeHidden: h })} />
+  )
+}
+
+// OrderEditor: a list to arrange — each item shown or hidden (keep: never hidden), moved up and down; «По умолчанию»
+function OrderEditor({ title, note, items, keep, order: order0, hidden: hidden0, onClose, onChange }: {
+  title: string; note: string; items: { id: string; title: string }[]; keep?: string; order: string[]; hidden: string[]
+  onClose: () => void; onChange: (order: string[], hidden: string[]) => void
+}) {
+  const [order, setOrder] = useState(order0)
+  const [hidden, setHidden] = useState<string[]>(hidden0)
+  const FIXED = keep
+  const menuItems = items
+  const save = (o: string[], h: string[]) => {
+    setOrder(o)
+    setHidden(h)
+    onChange(o, h)
+  }
+  const move = (id: string, d: number) => {
+    const i = order.indexOf(id)
+    const j = i + d
+    if (j < 0 || j >= order.length) return
+    const o = [...order]
+    ;[o[i], o[j]] = [o[j], o[i]]
+    save(o, hidden)
+  }
+  const nameOf = (id: string) => (menuItems.find((x) => x.id === id) || { title: id }).title
+  return (
+    <Modal settings title={title} onClose={onClose}>
+      <div class="muted">{note}</div>
+      <div class="menued">
+        {order.map((id, i) => (
+          <div key={id} class="menued__row" data-line>
+            <button class={'menued__item' + (hidden.includes(id) ? ' menued__item--off' : '')} data-f tabIndex={-1}
+              data-autofocus={i === 0 ? '' : undefined} disabled={id === FIXED}
+              onClick={() => save(order, hidden.includes(id) ? hidden.filter((x) => x !== id) : [...hidden, id])}>
+              <span class="menued__check">{hidden.includes(id) ? '' : '✓'}</span>{nameOf(id)}
+            </button>
+            <button class="menued__arrow" data-f tabIndex={-1} title="Выше" disabled={i === 0} onClick={() => move(id, -1)}>↑</button>
+            <button class="menued__arrow" data-f tabIndex={-1} title="Ниже" disabled={i === order.length - 1} onClick={() => move(id, 1)}>↓</button>
+          </div>
+        ))}
+      </div>
+      <Button onClick={() => save(menuItems.map((x) => x.id), [])}>По умолчанию</Button>
+    </Modal>
+  )
+}
+
+// sectionAlert: the Settings section where what the gear's red dot means is fixed
+function sectionAlert(id: SettingsSection, h: ReturnType<typeof useHealth>): boolean {
+  if (id === 'torrserver') return h.ts === 'bad' || h.ts === 'none'
+  if (id === 'trackers') return trackersDot(h) === 'bad' || trackersDot(h) === 'warn'
+  return false
+}
+
+// HealthNotes: what is wrong, in words, on top of Settings — the gear's red dot says only that something is
+function HealthNotes() {
+  const h = useHealth()
+  const notes: { text: string; section: SettingsSection }[] = []
+  if (h.ts === 'none') notes.push({ text: 'TorrServer не задан — без него не посмотреть. Задайте свой в «TorrServer»', section: 'torrserver' })
+  else if (h.ts === 'bad') notes.push({ text: 'TorrServer не отвечает' + (h.tsError ? ': ' + h.tsError : '') + ' — проверьте адрес в «TorrServer»', section: 'torrserver' })
+  if (h.trackers && h.trackers.all && h.trackers.ok < h.trackers.all) {
+    const down = h.trackers.down
+    notes.push({ text: (h.trackers.ok ? 'Не отвечают трекеры: ' : 'Ни один трекер не отвечает: ') + down.join(', '), section: 'trackers' })
+  }
+  if (!notes.length) return null
+  return (
+    <div class="params health-notes">
+      {notes.map((n) => (
+        <button key={n.text} class="health-note" data-f tabIndex={-1} onClick={() => go({ name: 'settings', section: n.section })}>
+          <span class="param__alert" />{n.text}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+// host: an address as people read it ("kinozal.guru")
+const host = (u: string) => u.replace(/^https?:\/\//, '').replace(/\/$/, '')
+
+// seconds: a Go duration ("1h30m0s", "15m", "20s", "500ms") in seconds
+function seconds(d: string): number {
+  let n = 0
+  for (const m of d.matchAll(/([\d.]+)(ms|h|m|s)/g)) n += parseFloat(m[1]) * ({ h: 3600, m: 60, s: 1, ms: 0.001 } as Record<string, number>)[m[2]]
+  return n
+}
+
+// spoken: a duration as read — "7 дн", "2 ч 30 мин", "15 мин", "20 с"
+function spoken(d: string): string {
+  let n = Math.round(seconds(d))
+  const parts: string[] = []
+  for (const [k, w] of [[86400, 'дн'], [3600, 'ч'], [60, 'мин'], [1, 'с']] as [number, string][]) {
+    if (n >= k) {
+      parts.push(Math.floor(n / k) + ' ' + w)
+      n %= k
+    }
+  }
+  return parts.slice(0, 2).join(' ') || '0 с'
+}
+
+const tuneShow = (t: Tunable, v: string) => (t.kind === 'int' ? v : spoken(v))
+
+// Tuning: the server's timeouts and limits (admin): each with its default and the config's value; set ones lie over
+// both and take effect after a restart of the server (the client's own waits — at the next page load)
+// tunableSection: the Settings section a timeout or a limit shows in, by its group (the server's Tunable.group)
+const tunableSections: Record<string, SettingsSection> = {
+  'Трекеры': 'trackers', 'Смотреть': 'releases', 'Каталог': 'ratings', 'ТВ': 'tv', 'Кеш': 'other',
+}
+const tunableSection = (group: string): SettingsSection => tunableSections[group] || 'other'
+// their titles there (the section's own name would repeat it)
+const tunableTitles: Record<string, string> = {
+  'Трекеры': 'Ожидание трекеров и кеш поиска', 'Смотреть': 'Ожидание «Смотреть»', 'Каталог': 'Каталог: ожидание мастер-базы и кеш',
+  'ТВ': 'Обновление плейлистов', 'Кеш': 'Кеш сервера',
+}
+
+// Tuning: the server's timeouts and limits of one Settings section (admins), and the restart that applies them —
+// in «О программе» always, elsewhere once one is changed
+function Tuning({ section, flash, ask }: { section: SettingsSection; flash: (s: string) => void; ask: (a: Ask) => void }) {
+  const [all, setList] = useState<Tunable[] | null>(null)
+  const list = all && all.filter((t) => tunableSection(t.group) === section)
+  const [changed, setChanged] = useState(false)
+  const [restarting, setRestarting] = useState(false)
+  const load = () => api.tunables().then(setList, (e) => flash(String(e.message || e)))
+  useEffect(() => { load() }, [])
+  if (!list || (!list.length && section !== 'other' && !changed)) return null
+  const groups = [...new Set(list.map((t) => t.group))]
+  const restart = async () => {
+    setRestarting(true)
+    try {
+      await api.restart()
+    } catch (e) {
+      setRestarting(false)
+      flash(String((e as Error).message || e))
+      return
+    }
+    // the server goes down and its service starts it again: wait for it to answer
+    const start = Date.now()
+    await new Promise((r) => setTimeout(r, 1500))
+    for (;;) {
+      try {
+        await api.health()
+        break
+      } catch {
+        if (Date.now() - start > 60000) {
+          setRestarting(false)
+          flash('Сервер не поднялся за минуту')
+          return
+        }
+        await new Promise((r) => setTimeout(r, 1000))
+      }
+    }
+    setRestarting(false)
+    setChanged(false)
+    load()
+    flash('Сервер перезапущен')
+  }
+  return (
+    <div class="params">
+      {list.length ? <div class="uadmin__hint muted">Своё значение ложится поверх конфига и значения по умолчанию. Серверные применяются после перезапуска сервера, ожидания клиента — при следующем открытии страницы.</div> : null}
+      {groups.map((g) => (
+        <Fragment key={g}>
+          <div class="params__title">{tunableTitles[g] || g}</div>
+          {list.filter((t) => t.group === g).map((t) => {
+            const notes = [t.hint, 'по умолчанию ' + tuneShow(t, t.default)]
+            if (t.config) notes.push('в конфиге ' + tuneShow(t, t.config))
+            if (t.set) notes.push('задано здесь')
+            return (
+              <Param key={t.key} name={t.name} value={tuneShow(t, t.value)} warn={t.set} descr={notes.filter(Boolean).join(' · ')}
+                onClick={() => ask({
+                  kind: 'input', title: t.name, value: t.set ? t.value.replace(/m0s$/, 'm').replace(/h0m$/, 'h') : '',
+                  hint: (t.kind === 'int' ? 'Число' : 'Время: 30s, 15m, 6h, 168h (просто число — секунды)')
+                    + '; пусто — ' + (t.config ? 'как в конфиге (' + tuneShow(t, t.config) + ')' : 'по умолчанию (' + tuneShow(t, t.default) + ')'),
+                  onSave: async (v) => {
+                    try {
+                      await api.setTunable(t.key, v)
+                    } catch (e) {
+                      return String((e as Error).message || e)
+                    }
+                    if (!t.key.startsWith('client.')) setChanged(true)
+                    load()
+                  },
+                })} />
+            )
+          })}
+        </Fragment>
+      ))}
+      {section === 'other' || changed ? <div class="params__title">Сервер</div> : null}
+      {section === 'other' || changed ? <Param name={restarting ? 'Перезапускается…' : 'Перезапустить сервер'} alert={changed}
+        descr={changed ? 'Есть изменения: применятся после перезапуска' : 'Перечитать конфиг и применить таймауты; идущие поиски прервутся на несколько секунд'}
+        onClick={() => !restarting && ask({
+          kind: 'pick', title: 'Перезапустить сервер?', current: false,
+          note: 'Сервер остановится и сразу запустится снова: идущие поиски прервутся, просмотр через TorrServer продолжится.',
+          options: [{ label: 'Перезапустить', value: true }, { label: 'Отмена', value: false }],
+          onPick: (yes) => { if (yes) restart() },
+        })} /> : null}
+    </div>
+  )
+}
+
+
+// SyncSettings: the other KinoGo servers this one takes the index of releases and the tracks in releases' files from
+// (Settings → Синхронизация, admins): several at once, every 30 minutes only what is new; shown live while open
+// MasterSettings: where this server takes the catalog, the trackers' releases and the tracks from — the master
+// database (Supabase) kino-db fills, and kino-db itself (TMDB's catalog, the ratings)
+function MasterSettings({ flash, ask }: { flash: (s: string) => void; ask: (a: Ask) => void }) {
+  const [m, setM] = useState<ReplicaSettings | null>(null)
+  useEffect(() => {
+    const load = () => { if (!document.hidden) api.replicaSettings().then(setM, (e) => flash(String(e.message || e))) }
+    load()
+    const t = setInterval(load, 10000)
+    return () => clearInterval(t)
+  }, [])
+  const edit = () => m && ask({ kind: 'master', m, onSaved: (x) => { setM(x); flash('Сохранено') } })
+  if (!m) return <div class="params"><Spinner /></div>
+  const ago = (t: number) => {
+    const s = Date.now() / 1000 - t
+    return s < 90 ? 'только что' : s < 5400 ? Math.round(s / 60) + ' мин назад' : Math.round(s / 3600) + ' ч назад'
+  }
+  return (
+    <div class="params">
+      <div class="uadmin__hint muted">Каталог фильмов и сериалов, раздачи трекеров и дорожки сервер берёт из мастер-базы, по мере того как их
+        открывают; ключей TMDB, Кинопоиска и других сайтов ему не нужно. Дорожки, которые прочитал ваш TorrServer, уходят в мастер-базу для всех.</div>
+      <Param name="Состояние" value={!m.on ? 'не настроена' : m.status.error ? 'ошибка' : m.status.at ? 'работает' : 'ещё не спрашивал'}
+        warn={!m.on || !!m.status.error}
+        descr={!m.on ? 'Нажмите, чтобы указать адрес, публичный ключ, e-mail и пароль мастер-базы' : m.status.error ? m.status.error : m.status.at ? 'Последний ответ ' + ago(m.status.at) : ''}
+        onClick={() => (m.on ? api.replicaSettings().then(setM, () => {}) : edit())} />
+      <Param name="Адрес мастер-базы" value={m.url ? m.url.replace(/^https?:[/][/]/, '') : 'нет'} warn={!m.url}
+        descr="https://db.example.com — через него же идут каталог TMDB, постеры и рейтинги (kino-db)"
+        onClick={edit} />
+      <Param name="Публичный ключ" value={m.anon_key ? 'есть' : 'нет'} warn={!m.anon_key}
+        descr="anon key мастер-базы: его даёт администратор kino-db"
+        onClick={edit} />
+      <Param name="E-mail" value={m.login || 'нет'} warn={!m.login}
+        descr="Учётная запись этого сервера в мастер-базе — e-mail целиком: её заводит администратор kino-db"
+        onClick={edit} />
+      <Param name="Пароль" value={m.password ? '••••••' : 'нет'} warn={!m.password}
+        onClick={edit} />
+    </div>
+  )
+}
+
+// ProbeWalkParams: the server's tracks walk (an admin's) — releases of the public trackers read through the owner's
+// TorrServer ahead, at night by default, so many an hour, no more than so much traffic a day
+function ProbeWalkParams({ pick }: { pick: <T,>(title: string, options: { label: string; value: T }[], current: T, onPick: (v: T) => void) => void }) {
+  const [w, setW] = useState<ProbeWalk | null>(null)
+  // the last request's answer only: a poll sent before a change and answered after it must not put the old back
+  const seq = useRef(0)
+  const take = (n: number) => (x: ProbeWalk) => { if (n === seq.current) setW(x) }
+  useEffect(() => {
+    const load = () => api.probeWalk().then(take(++seq.current), () => {})
+    load()
+    const t = setInterval(load, 15000)
+    return () => { seq.current++; clearInterval(t) }
+  }, [])
+  if (!w) return null
+  const s = w.settings
+  const save = (x: Partial<ProbeWalk['settings']>) => {
+    setW({ ...w, settings: { ...w.settings, ...x } }) // at once: a second press goes from the new value
+    return api.setProbeWalk(x).then(take(++seq.current), () => {})
+  }
+  const windows = [{ label: 'Ночью, 2–8', value: '2-8' }, { label: 'Ночью, 0–8', value: '0-8' }, { label: 'Вечер и ночь, 22–8', value: '22-8' },
+    { label: 'Днём, 10–18', value: '10-18' }, { label: 'Круглосуточно', value: '0-0' }]
+  const win = s.from + '-' + s.to
+  const winLabel = (windows.find((x) => x.value === win) || { label: s.from === s.to ? 'Круглосуточно' : s.from + '–' + s.to }).label
+  const gb = (b: number) => (b / (1 << 30)).toFixed(b < 10 * (1 << 30) ? 1 : 0)
+  const st = w.state
+  return (
+    <>
+      <div class="params__title">Обход дорожек — сервер через мой TorrServer</div>
+      <div class="param-row">
+        <Param name="Обход дорожек" value={s.on ? 'Включён' : 'Выключен'}
+          descr="Сервер сам добавляет раздачи публичных трекеров в мой TorrServer, читает их дорожки (озвучки, субтитры) и удаляет — список раздач показывает дорожки до того, как их кто-то откроет. Сначала самые раздаваемые; приватные трекеры не трогаются. На машине с TorrServer нужен ffmpeg"
+          onClick={() => save({ on: !s.on })} />
+        <Switch on={s.on} title={s.on ? 'Выключить' : 'Включить'} onClick={() => save({ on: !s.on })} />
+      </div>
+      {s.on ? (
+        <>
+          <Param name="Когда" value={winLabel} descr="По времени сервера"
+            onClick={() => pick('Когда обходить', windows, win, (v) => { const [from, to] = v.split('-').map(Number); save({ from, to }) })} />
+          <Param name="Раздач в час" value={String(s.per_hour)} descr="По одной; чем больше, тем выше нагрузка на TorrServer и сеть"
+            onClick={() => pick('Раздач в час', [10, 20, 30, 60, 120, 240].map((n) => ({ label: String(n), value: n })), s.per_hour, (v) => save({ per_hour: v }))} />
+          <Param name="Трафик в сутки" value={s.day_gb ? 'до ' + s.day_gb + ' ГБ' : 'без ограничения'}
+            descr="Сколько TorrServer скачает для обхода за сутки (начало файла и его буфер, обычно 10–50 МБ на раздачу); дальше — до завтра"
+            onClick={() => pick('Трафик в сутки', [5, 10, 20, 50, 100, 0].map((n) => ({ label: n ? n + ' ГБ' : 'Без ограничения', value: n })), s.day_gb, (v) => save({ day_gb: v }))} />
+          <Param name="Ждать раздачу" value={s.timeout + ' с'} descr="Раздача без пиров дольше этого пропускается и месяц не пробуется"
+            onClick={() => pick('Ждать раздачу', [30, 60, 120, 300].map((n) => ({ label: n + ' с', value: n })), s.timeout, (v) => save({ timeout: v }))} />
+          <Param name="Сейчас" warn={!!st.err} onClick={() => api.probeWalk().then(setW, () => {})}
+            value={'сегодня ' + st.today + ' · ' + gb(st.bytes) + ' ГБ'}
+            descr={(st.err ? st.err + ' · ' : '') + 'всего прочитано ' + st.done + ', без результата ' + st.failed +
+              (st.last ? ' · последняя: ' + st.last : '') + (st.rounds ? ' · кругов пройдено: ' + st.rounds : '')} />
+        </>
+      ) : null}
+    </>
+  )
+}

@@ -1,0 +1,663 @@
+import { useRatings, votes, type Ratings } from '../ratings'
+import { PersonTile } from './lists'
+import { Reactions } from '../ui/reactions'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { api, catalogOf, fillCard, img, posterSize, rowPoster, sized, type Card as CardT, type Episode, type Fact, type Item, type Release, type Season } from '../api'
+import { enterScreen, focus, focused } from '../nav'
+import { isTV } from '../platform'
+import { go } from '../router'
+import { asRelease, bookmarks, history, settings, timecodes, trailerDelay, type Watched } from '../store'
+import { dimTo } from '../glow'
+import { Button, FactTile, Modal, noPoster, Row, Spinner, useDragScroll, Strip } from '../ui/parts'
+import { Behind } from '../ui/layer'
+import { IconBookmark, IconBookmarkEmpty, IconInfo } from '../ui/icons'
+import { playHls, TrailerView } from '../ui/trailerview'
+import { markYoutube, youtubeDown, ytState } from '../youtube'
+import { PosterView, Progressive } from '../ui/posterview'
+
+function clock(t: number) {
+  const h = Math.floor(t / 3600)
+  const m = Math.floor((t % 3600) / 60)
+  const s = Math.floor(t % 60)
+  return (h ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(s).padStart(2, '0')
+}
+
+// kpTrailerList: a title's Russian-voiced trailers on Kinopoisk (by its Kinopoisk id), asked once a session — the
+// card's «Трейлер» and the trailer behind it share the answer (the server keeps it a month)
+const kpLists = new Map<number, Promise<{ id: number; name: string }[]>>()
+function kpTrailerList(kp: number) {
+  let p = kpLists.get(kp)
+  if (!p) {
+    p = api.kpTrailers(kp).then((r) => r.trailers || [], () => { kpLists.delete(kp); return [] })
+    kpLists.set(kp, p)
+  }
+  return p
+}
+
+const epName = (s?: number, e?: number) => (e ? (s ? 'S' + s + 'E' + e : 'серия ' + e) : '')
+
+// resumeOf: where the title was left — the resume point of the release and file it was last started from
+export function resumeOf(w?: Watched): number {
+  if (!w || w.done || !w.release || !w.hash || w.file === undefined) return 0
+  const tc = timecodes.get(w.hash, w.file)
+  return tc && tc.t > 30 && tc.t < tc.d - 60 ? tc.t : 0
+}
+
+// Continue: the card's main button from the history — the same release at the resume point («Продолжить S2E5 с
+// 34:10»), or a series' next episode after one played to the end (the same release when it holds it, else a search)
+function continueOf(w: Watched | undefined, c: CardT, watch: (s?: number, e?: number) => void): { label: string; run: () => void } | null {
+  if (!w || !w.release) return null
+  const release = w.release
+  const at = settings.get().resume ? resumeOf(w) : 0
+  if (at) {
+    const ep = epName(w.season, w.episode)
+    return {
+      label: 'Продолжить ' + (ep ? ep + ' ' : '') + 'с ' + clock(at),
+      run: () => go({ name: 'player', launch: { item: c, release: asRelease(release), season: w.season, episode: w.episode, file: w.file } }),
+    }
+  }
+  if (!w.done && c.type === 'tv' && w.episode) {
+    // a series' episode started and not watched yet, with no resume point (left while it loaded — the next episode
+    // accepted, then Back —, or its start went nowhere): the home screen's row says S2E12, so does the card — that
+    // one, from the same release and file, from its start
+    return {
+      label: 'Смотреть ' + epName(w.season, w.episode),
+      run: () => go({ name: 'player', launch: { item: c, release: asRelease(release), season: w.season, episode: w.episode, file: w.file } }),
+    }
+  }
+  if (!w.done || c.type !== 'tv' || !w.episode || !c.seasons) return null
+  let s = w.season || 1
+  let e = w.episode + 1
+  const cur = c.seasons.find((x) => x.n === s)
+  if (cur && cur.episodes && e > cur.episodes) {
+    const nextSeason = c.seasons.find((x) => x.n === s + 1)
+    if (!nextSeason) return null
+    s = nextSeason.n
+    e = 1
+  }
+  const inRange = (r: [number, number] | undefined, n: number) => !!r && r[0] <= n && n <= r[1]
+  const holds = inRange(release.seasons, s) && (!release.episodes || !release.episodes[1] || inRange(release.episodes, e))
+  return {
+    label: 'Смотреть ' + epName(s, e),
+    run: () => (holds ? go({ name: 'player', launch: { item: c, release: asRelease(release), season: s, episode: e } }) : watch(s, e)),
+  }
+}
+
+// releaseSeasons: a series' seasons as its releases name them («Сезон 1, серии 1-5 из 8») — for a card whose catalog
+// does not list them (a new series on Kinopoisk). A season holds the episodes out so far (the most a release has)
+function releaseSeasons(items: Release[]): Season[] {
+  const out = new Map<number, number>()
+  for (const r of items) {
+    if (r.match && !r.match.ok) continue
+    const f = r.features
+    const [s0, s1] = f.seasons && f.seasons[0] ? f.seasons : [1, 1] // no season marker: a series' only one
+    if (s0 !== s1) continue // a pack of seasons says nothing of their episodes
+    const out1 = f.episodes && f.episodes[1] ? f.episodes[1] : f.ep_total || 0
+    if (out1 > 0 && out1 < 500) out.set(s0, Math.max(out.get(s0) || 0, out1))
+  }
+  return [...out.entries()].sort((a, b) => a[0] - b[0]).map(([n, episodes]) => ({ n, name: 'Сезон ' + n, episodes }))
+}
+
+// people: the card's people in groups — who made it (directors or a series' creators, writers), then the cast
+function people(card: CardT) {
+  // names alone (KinoDB, a card kept before the photos): tiles without a picture, found by the name when chosen
+  type Who = { id: number; name: string; photo?: string; role?: string }
+  const makers: Who[] = card.makers && card.makers.length ? card.makers : (card.directors || []).map((name) => ({ id: 0, name, role: 'director' }))
+  const actors: Who[] = card.actors && card.actors.length ? card.actors : (card.cast || []).map((name) => ({ id: 0, name }))
+  const of = (role: string) => makers.filter((m) => m.role === role).slice(0, 4).map((m) => ({ ...m, role: '' }))
+  const groups = [
+    { title: of('creator').length > 1 ? 'Создатели' : 'Создатель', list: of('creator') },
+    { title: of('director').length > 1 ? 'Режиссёры' : 'Режиссёр', list: of('director') },
+    { title: of('writer').length > 1 ? 'Сценаристы' : 'Сценарист', list: of('writer') },
+    { title: 'Актёры', list: actors },
+  ]
+  return groups.filter((g) => g.list.length)
+}
+
+export function Card({ item, active }: { item: Item; active: boolean }) {
+  // back from the player: the history (the «Продолжить» button) has changed
+  const [, refresh] = useState(0)
+  useEffect(() => {
+    if (active) refresh((n) => n + 1)
+  }, [active])
+  const [card, setCard] = useState<CardT | null>(null)
+  const imdbId = card && card.imdb
+  const kp = useRatings(item, card ? imdbId || undefined : undefined) // other sites' ratings (the ratings module)
+  const [error, setError] = useState('')
+  const [marked, setMarked] = useState(bookmarks.has(item))
+  const [season, setSeason] = useState(0)
+  const [posterOpen, setPosterOpen] = useState(false) // the poster full screen
+  const [episodes, setEpisodes] = useState<Episode[] | null>(null)
+  const episodesRef = useRef<HTMLDivElement>(null)
+  useDragScroll(episodesRef, [season, !!episodes])
+  const [trailerFull, setTrailerFull] = useState('') // «Трейлер»: the one open full screen ("kp:<id>" or a YouTube key)
+  // Kinopoisk's facts (the ratings module, kept in KinoDB): asked once the card is in — again when its Kinopoisk id
+  // comes with the ratings and none were found without it; a tile opens one whole in a window
+  const [facts, setFacts] = useState<Fact[]>([])
+  const [fact, setFact] = useState<Fact | null>(null)
+  const factsFor = useRef('') // the item and Kinopoisk id whose facts came (an answer applied, not a request sent)
+  const kpSeen = useRef(0) // the ratings' Kinopoisk id once known (the ratings ask again with the IMDb id: 0 meanwhile)
+  const factsKp = (kp && kp.kp_id) || kpSeen.current
+  if (kp && kp.kp_id) kpSeen.current = kp.kp_id
+  const showFacts = settings.get().cardFacts !== false
+  const hasCard = !!card
+  useEffect(() => {
+    if (!hasCard || !card || !showFacts) return // off: not asked either (no request of a Kinopoisk key)
+    const key = item.type + ':' + item.id
+    const want = key + ':' + factsKp
+    if (factsFor.current === want) return
+    if (factsFor.current.startsWith(key + ':') && facts.length) return // found already (a Kinopoisk id came later)
+    if (!factsFor.current.startsWith(key + ':')) setFacts([])
+    let live = true
+    api.facts(item, factsKp || undefined, card.imdb).then((f) => {
+      if (!live) return
+      factsFor.current = want
+      if (f.length) setFacts(f)
+    }, () => {})
+    return () => { live = false }
+  }, [hasCard, factsKp, showFacts])
+  // the trailer behind the card (Settings → Интерфейс): after so many seconds (5 unless set) with nothing pressed,
+  // moved or touched while the card is the screen shown; anything the viewer does fades it out (2 s, then it stops)
+  // and the frame back in, and the wait starts again
+  const [trailer, setTrailer] = useState('')
+  const [trailerShow, setTrailerShow] = useState(false)
+  const [trailerPlays, setTrailerPlays] = useState(false) // YouTube says it plays: the poster may fade then (if the device wants it)
+  // a Russian voice wanted (the default): Kinopoisk's trailer first (its id known; dubbed for most foreign films too),
+  // played from its stream through the server ("kp:<id>" for TrailerBg) — YouTube, where TMDB's are, is out of reach
+  // on many a network. None there, or the original wanted: TMDB's keys, the server picking the one to play (wide,
+  // embeddable), the Russian-voiced first unless the original is wanted
+  const trailerKeys = card && card.trailers ? card.trailers.map((t) => t.key + ':' + (t.lang || '')).join(',') : ''
+  // its Kinopoisk id: the card's own or the ratings' (the trailer in Russian)
+  const kpId = typeof item.id === 'string' && item.id.startsWith('kp-') ? Number(item.id.slice(3)) : (kp && kp.kp_id) || 0
+  const kpRef = useRef(0)
+  kpRef.current = kpId
+  const picked = useRef<{ keys: string; key: string; tall: boolean } | null>(null)
+  const [trailerTall, setTrailerTall] = useState(false)
+  useEffect(() => {
+    setTrailer('')
+    setTrailerShow(false)
+    const delay = trailerDelay(settings.get())
+    const russian = settings.get().cardTrailerVoice !== 'orig'
+    if (!active || trailerFull || (!trailerKeys && !russian) || !delay) return
+    // the keys to offer, in the order wanted (6 at most: the server looks at no more)
+    const all = trailerKeys ? trailerKeys.split(',').map((x) => ({ key: x.split(':')[0], lang: x.split(':')[1] })) : []
+    const offer = (russian ? [...all.filter((t) => t.lang === 'ru'), ...all.filter((t) => t.lang !== 'ru')] : all).slice(0, 6).map((t) => t.key)
+    let idle = 0, gone = 0, live = true
+    const start = (key: string, tall: boolean) => {
+      if (!live || !key) return
+      clearTimeout(gone)
+      setTrailerTall(tall)
+      setTrailer(key)
+      setTrailerShow(true)
+    }
+    const upright = window.innerHeight > window.innerWidth // a phone held upright: Shorts fill it
+    const arm = () => {
+      clearTimeout(idle)
+      idle = window.setTimeout(async () => {
+        // a Russian voice wanted: Kinopoisk's first (its list asked once a card: the server keeps it a month)
+        if (russian && kpRef.current) {
+          const kp = await kpTrailerList(kpRef.current)
+          if (kp.length) return start('kp:' + kp[0].id, false)
+        }
+        if (!offer.length || youtubeDown()) return // YouTube out of reach here (youtube.ts): Kinopoisk's or none
+        const want = offer.join(',') + (upright ? '|tall' : '')
+        if (picked.current && picked.current.keys === want) return start(picked.current.key, picked.current.tall)
+        api.trailerFor(offer, upright).then((r) => {
+          picked.current = { keys: want, key: r.key, tall: r.tall }
+          start(r.key, r.tall)
+        }, () => {})
+      }, delay * 1000)
+    }
+    const wake = () => {
+      setTrailerShow(false)
+      clearTimeout(gone)
+      gone = window.setTimeout(() => { setTrailer(''); setTrailerPlays(false) }, 2000)
+      arm()
+    }
+    const evs = ['keydown', 'pointerdown', 'pointermove', 'wheel', 'touchstart']
+    evs.forEach((ev) => window.addEventListener(ev, wake, { capture: true, passive: true }))
+    arm()
+    return () => {
+      live = false
+      clearTimeout(idle)
+      clearTimeout(gone)
+      evs.forEach((ev) => window.removeEventListener(ev, wake, { capture: true }))
+    }
+    // its Kinopoisk id coming later than the trailer's wait (the ratings asked of a source take their time): asked
+    // again, Kinopoisk's then — YouTube's had started meanwhile, in English when TMDB had no Russian one
+  }, [active, trailerKeys, !!trailerFull, kpId])
+  // the plot as a person's biography (lists.tsx Person): its first four lines, what fits shown whole. Cut: on a
+  // computer or a phone «Читать дальше» opens it in place; on a TV it is a stop of the remote, lit, and OK opens it
+  // whole in a window, a paragraph a step (opened in place, a long one moved the page and pushed the people away)
+  const plotRef = useRef<HTMLParagraphElement>(null)
+  const [plotCut, setPlotCut] = useState(false)
+  const [plotOpen, setPlotOpen] = useState(false)
+  const [plotWindow, setPlotWindow] = useState(false)
+  useEffect(() => {
+    const el = plotRef.current
+    if (!el) return
+    // a TV: as many lines (2 to 4) as fit above the screen's bottom with the page at its top, a margin left — a fourth
+    // line cut by the edge on a lower screen (the rest opens by OK in a window, as a longer plot's). A plot that fits
+    // whole is no stop: nothing more to open
+    const fit = () => {
+      if (!isTV || plotOpen) return
+      const screen = el.closest('.screen')
+      const body = screen && screen.querySelector(':scope > .screen__view > .screen__body')
+      if (!screen || !body) return
+      const line = parseFloat(getComputedStyle(el).lineHeight) || 0
+      if (!line) return
+      const top = el.getBoundingClientRect().top - body.getBoundingClientRect().top
+      // a margin under it: a TV's edge sits under its frame (a line ending at the very bottom was half hidden)
+      const room = screen.clientHeight - top - Math.max(line * 0.75, screen.clientHeight * 0.06)
+      const n = String(Math.max(2, Math.min(4, Math.floor(room / line))))
+      if (el.style.webkitLineClamp !== n) {
+        el.style.webkitLineClamp = n
+        el.style.setProperty('line-clamp', n)
+      }
+    }
+    const check = () => {
+      fit()
+      setPlotCut(el.scrollHeight > el.clientHeight + 2)
+    }
+    const id = requestAnimationFrame(check)
+    window.addEventListener('resize', check)
+    // what stands above it comes in later (the logo, the ratings, the next episode): measured again
+    const above = el.closest('.card__body')
+    const ro = above && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => check()) : null
+    if (ro && above) ro.observe(above)
+    return () => { cancelAnimationFrame(id); window.removeEventListener('resize', check); ro?.disconnect() }
+  }, [card && card.overview, plotOpen])
+  const last = history.last(item)
+
+  // the seasons that came from the releases (releaseSeasons): their episodes are numbers alone
+  const fromReleases = useRef(new Set<number>())
+  useEffect(() => {
+    const pick = (c: CardT) => {
+      if (!c.seasons || !c.seasons.length) return
+      setSeason(last && last.season && c.seasons.some((x) => x.n === last.season) ? last.season : c.seasons[0].n)
+    }
+    let alive = true
+    api.card(item.type, item.id).then((c) => {
+      if (!alive) return
+      setCard(c)
+      pick(c)
+      // KinoDB's card: TMDB's brings the rest (the related, the trailers, the logo) — the card is drawn meanwhile
+      if (c.more) {
+        api.cardMore(item.type, item.id).then((t) => { if (alive) setCard((prev) => fillCard(prev || c, t)) }, () => {})
+      }
+      // a series of another catalog (Kinopoisk, KinoDB: they learn of a new season late, or know no episodes): the
+      // seasons its releases name that the catalog lacks join its own
+      if (c.type === 'tv' && catalogOf(c.id)) {
+        api.watch(c).then((r) => {
+          const own = c.seasons || []
+          const added = releaseSeasons(r.items).filter((x) => !own.some((o) => o.n === x.n))
+          if (!added.length) return
+          added.forEach((x) => fromReleases.current.add(x.n))
+          const seasons = [...own, ...added].sort((a, b) => a.n - b.n)
+          setCard((prev) => ({ ...(prev || c), seasons }))
+          if (!own.length) pick({ ...c, seasons })
+        }, () => {})
+      }
+      // the screen was entered before the buttons existed
+      setTimeout(() => enterScreen(document.querySelector('.screen.active')), 0)
+    }, (e) => { if (alive) setError(String(e.message || e)) })
+    return () => { alive = false }
+  }, [item.type, item.id])
+
+  // a series' next episode (KinoDB's schedule): when it comes out, or that the series is over
+  const [nextEp, setNextEp] = useState('')
+  useEffect(() => {
+    setNextEp('')
+    if (item.type !== 'tv') return
+    let alive = true
+    api.nextEpisodes([item.id]).then((r) => {
+      const n = r[String(item.id)]
+      if (!alive || !n) return
+      if (n.ended) return setNextEp('Сериал завершён')
+      if (!n.date) return
+      const day = new Date(n.date + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })
+      const today = new Date().toISOString().slice(0, 10)
+      const ep = (n.s ? n.s + ' сезон, ' : '') + (n.e ? n.e + ' серия' : '')
+      const name = n.name && !/^(Эпизод|Episode|Серия) \d+$/.test(n.name) ? ' «' + n.name + '»' : ''
+      setNextEp((n.date <= today ? 'Новая серия сегодня: ' : 'Следующая серия ' + day + ': ') + ep + name)
+    }, () => {})
+    return () => { alive = false }
+  }, [item.type, item.id])
+
+  useEffect(() => {
+    if (!season) return
+    setEpisodes(null)
+    const known = fromReleases.current.has(season) && card && card.seasons && card.seasons.find((x) => x.n === season)
+    if (known) return setEpisodes(Array.from({ length: known.episodes }, (_, i) => ({ n: i + 1, name: 'Серия ' + (i + 1) })))
+    api.season(item.id, season).then((s) => setEpisodes(s.episodes), () => setEpisodes([]))
+  }, [season, card && card.seasons])
+
+  // below the card's head (the seasons, the people, the related): the frame behind dimmed — a busy still behind rows
+  // of faces and posters read badly
+  // dimmed too as soon as the focus goes past the head — not only once the head is scrolled away
+  const topRef = useRef<HTMLDivElement>(null)
+  const [scrolled, setScrolled] = useState(false)
+  const [focusDeep, setFocusDeep] = useState(false)
+  const deep = scrolled || focusDeep
+  useEffect(() => {
+    const el = topRef.current
+    if (!el || typeof IntersectionObserver !== 'function') return
+    const io = new IntersectionObserver(([e]) => setScrolled(e.intersectionRatio < 0.5), { threshold: [0, 0.5, 1] })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [])
+  useEffect(() => {
+    const top = topRef.current
+    const card = top && top.closest('.card')
+    if (!top || !card) return
+    const on = (e: FocusEvent) => {
+      const el = e.target as HTMLElement
+      if (!card.contains(el)) return
+      setFocusDeep(!top.contains(el))
+    }
+    document.addEventListener('focusin', on)
+    return () => document.removeEventListener('focusin', on)
+  }, [])
+
+  // the poster the card was opened with stays: a list from KinoDB (a person's filmography, the calendar) may carry
+  // another of TMDB's pictures than the card's own Russian one, and the poster changed before the viewer's eyes once
+  // the card came. Kinopoisk's through the server (/m/…) gives way to TMDB's: it is the smaller and worse one
+  const keep = item.poster && !item.poster.startsWith('/m/') ? item.poster : ''
+  const c = useMemo(() => (card ? (keep && card.poster !== keep ? { ...card, poster: keep } : card) : (item as CardT)), [card, item, keep])
+  const watch = (s?: number, e?: number) => go({ name: 'watch', item: c, card: card || undefined, season: s, episode: e })
+  const cont = card ? continueOf(last, card, watch) : null
+  // «Смотреть S2E8» comes once the card and the history are in: the focus the screen put on «Смотреть» meanwhile
+  // moves to it (the viewer's own move elsewhere stays)
+  const buttonsRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const row = buttonsRef.current
+    if (!cont || !row) return
+    const btns = row.querySelectorAll<HTMLElement>('.btn')
+    const cur = focused()
+    if (btns.length > 1 && (cur === btns[1] || !cur || !document.contains(cur))) focus(btns[0])
+  }, [!!cont])
+  const other = !!catalogOf(item.id) // another catalog's title (Kinopoisk's): its rating is its own, not TMDB's
+  // «Трейлер»: Kinopoisk's Russian one first (its list asked once the card knows its Kinopoisk id), else TMDB's — the
+  // one the background would take (wide, embeddable; the Russian-voiced first unless the device wants the original).
+  // The button shows once a trailer is known to be there.
+  const [kpList, setKpList] = useState<{ id: number; name: string }[]>([])
+  useEffect(() => {
+    setKpList([])
+    if (!kpId) return
+    let alive = true
+    kpTrailerList(kpId).then((l) => { if (alive) setKpList(l) })
+    return () => { alive = false }
+  }, [kpId])
+  const tmdbTrailers = card && card.trailers ? card.trailers : []
+  // the plot: under the buttons, or behind «Описание» (after the bookmark) opening it whole in a window (Settings)
+  const plotUnder = settings.get().cardPlot !== false && settings.get().cardPlot !== 'button'
+  const plotButton = settings.get().cardPlot === 'button'
+  // TMDB's are YouTube's: not offered while YouTube is out of reach on this device (youtube.ts)
+  const hasTrailer = kpList.length > 0 || (tmdbTrailers.length > 0 && !youtubeDown())
+  const trailerBusy = useRef(false)
+  const openTrailer = async () => {
+    if (kpList.length) return setTrailerFull('kp:' + kpList[0].id)
+    if (trailerBusy.current) return
+    const orig = settings.get().cardTrailerVoice === 'orig'
+    const keys = (orig ? tmdbTrailers : [...tmdbTrailers.filter((t) => t.lang === 'ru'), ...tmdbTrailers.filter((t) => t.lang !== 'ru')])
+      .slice(0, 6).map((t) => t.key)
+    if (!keys.length || youtubeDown()) return
+    trailerBusy.current = true
+    const r = await api.trailerFor(keys, false).catch(() => null)
+    trailerBusy.current = false
+    setTrailerFull((r && r.key) || keys[0])
+  }
+  const meta = [c.year, c.genres && c.genres.slice(0, 3).join(', '), c.runtime ? c.runtime + ' мин' : '',
+    c.countries && c.countries.slice(0, 2).join(', ')].filter(Boolean)
+
+  return (
+    <div class={'card' + (c.poster ? ' card--poster' : '') + (trailerShow && trailerPlays && settings.get().cardTrailerHidePoster ? ' card--trailer' : '')}>
+      <Behind>
+        {/* no brighter than 20% on average (a sunny frame washed the text out): dimTo, once it is loaded */}
+        {c.backdrop ? <img class="card__bg" src={img(sized('backdrop', 'w1280'), c.backdrop)} alt=""
+          onLoad={(e) => dimTo(e.currentTarget, 0.2)} /> : null}
+        {trailer ? <TrailerBg id={trailer} tall={trailerTall} show={trailerShow} sound={!!settings.get().cardTrailerSound} onPlay={() => setTrailerPlays(true)} /> : null}
+        <div class={'card__shade' + (deep ? ' card__shade--deep' : '')} />
+      </Behind>
+      {plotWindow && card && card.overview ? (
+        <Modal title={c.title} wide onClose={() => setPlotWindow(false)}>
+          <div class="bio-full">
+            {card.overview.split(/\n\s*\n/).filter((x) => x.trim()).map((x, i) => <p key={i} class="bio-full__p" data-f tabIndex={-1}>{x.trim()}</p>)}
+          </div>
+        </Modal>
+      ) : null}
+      {posterOpen && c.poster ? (
+        <PosterView path={c.poster} glow={rowPoster()} lo={cardPosterSize()} hi={posterSize(window.innerHeight)} alt={c.title}
+          onClose={() => setPosterOpen(false)} />
+      ) : null}
+      {/* the text and, at its right, the poster (OK opens it full screen): what follows starts below the taller */}
+      <div class="card__top" data-head ref={topRef}>
+      <div class="card__body">
+        {card && card.logo ? <img class="card__logo" src={img('w500', card.logo)} alt={c.title} /> : <h1 class="card__title">{c.title}</h1>}
+        {c.original ? <div class="card__orig">{c.original}</div> : null}
+        <div class="card__meta">
+          {meta.join(' · ')}
+        </div>
+        {nextEp ? <div class="card__next">{nextEp}</div> : null}
+        <div class="card__ratings"><RatingChips r={kp} tmdb={other ? undefined : c.rating} tmdbVotes={card ? card.votes : undefined} /></div>
+        <Reactions item={c} />
+        {/* down from the buttons: the plot when it opens (cut), else the chosen season — never an episode past them */}
+        <div class="card__buttons" data-line ref={buttonsRef} data-down=".card__overview[data-f], .seasons__tabs .tab--on">
+          {cont ? <Button primary autofocus icon="▶" onClick={cont.run}>{cont.label}</Button> : null}
+          <Button primary={!cont} autofocus={!cont} icon={cont ? undefined : '▶'} onClick={() => (c.type === 'tv' ? watch(season || undefined) : watch())}>
+            Смотреть
+          </Button>
+          <Button icon={marked ? <IconBookmark /> : <IconBookmarkEmpty />} title={marked ? 'В закладках' : 'В закладки'}
+            onClick={() => setMarked(bookmarks.toggle(c))} />
+          {plotButton && card && card.overview ? <Button icon={<IconInfo />} onClick={() => setPlotWindow(true)}>Описание</Button> : null}
+          {hasTrailer ? <Button icon="🎬" onClick={openTrailer}>Трейлер</Button> : null}
+        </div>
+        {/* under the buttons: they stay where the eye and the remote are, the text reads after them */}
+        {card && card.tagline ? <div class="card__tagline">{card.tagline}</div> : null}
+        {card && card.overview && plotUnder ? (
+          <p class={'card__overview' + (plotOpen ? '' : ' card__overview--clamp') + (isTV && plotCut ? ' card__overview--stop' : '')}
+            ref={plotRef} data-f={isTV && plotCut ? '' : undefined} tabIndex={isTV && plotCut ? -1 : undefined}
+            data-line={isTV && plotCut ? '' : undefined} data-down=".seasons__tabs .tab--on"
+            onClick={isTV && plotCut ? () => setPlotWindow(true) : undefined}>{card.overview}</p>
+        ) : null}
+        {!isTV && card && card.overview && plotUnder && (plotCut || plotOpen) ? (
+          <div class="card__more">
+            <Button onClick={() => setPlotOpen((x) => !x)}>{plotOpen ? 'Свернуть' : 'Читать дальше'}</Button>
+          </div>
+        ) : null}
+        {!card && !error ? <Spinner /> : null}
+        {error ? <div class="error">{error}</div> : null}
+      </div>
+      {/* the poster is the button that opens it full screen: left of «Смотреть» on the remote (no button «Постер» of its own) */}
+      {c.poster ? (
+        <button class="card__poster" data-f={settings.get().cardPoster !== false ? '' : undefined} tabIndex={-1} title="Постер"
+          data-right=".card__buttons .btn"
+          onClick={() => setPosterOpen(true)}>
+          <Progressive path={c.poster} lo={rowPoster()} hi={cardPosterSize()} />
+        </button>
+      ) : null}
+      </div>
+
+      {card && card.seasons && card.seasons.length ? (
+        <div class="seasons">
+          <div class="seasons__tabs" data-line data-up=".card__buttons .btn">
+            {card.seasons.map((s) => (
+              <button key={s.n} class={'tab' + (s.n === season ? ' tab--on' : '')} data-f tabIndex={-1} onClick={() => setSeason(s.n)}>
+                {s.name || 'Сезон ' + s.n}
+              </button>
+            ))}
+          </div>
+          {/* Up from any episode: the chosen season (the nearest above was the buttons for the ones right of the tabs).
+              On a TV the tabs' last row stays in sight over a focused episode (data-lead: nav.ts leadOf) */}
+          <div class="episodes__clip" data-up=".seasons__tabs .tab--on" data-lead=".seasons__tabs > :last-child">
+          <div class="episodes" key={season} ref={episodesRef} data-line data-track>
+            {episodes === null ? <Spinner /> : (settings.get().episodesNewFirst ? [...episodes].reverse() : episodes).map((e) => {
+              const seen = last && last.season === season && last.episode === e.n
+              return (
+                <div key={e.n} class={'episode' + (seen ? ' episode--last' : '')} data-f tabIndex={-1} onClick={() => watch(season, e.n)}>
+                  <div class="episode__img">
+                    {/* no frame of its own (a series Kinopoisk alone knows, an episode not out yet): a screenshot of its
+                        release (KinoDB), else the series' backdrop, dimmed */}
+                    {e.still ? <img src={img('w300', e.still)} decoding="async" alt="" />
+                      : card && card.shots && card.shots.length ? <img src={img('w300', card.shots[(e.n - 1) % card.shots.length])} decoding="async" alt="" />
+                      : c.backdrop ? <img class="episode__fill" src={img('w300', c.backdrop)} decoding="async" alt="" /> : null}
+                    <span class="episode__n">{e.n}</span>
+                  </div>
+                  <div class="episode__name">{e.name}</div>
+                  <div class="episode__date">{e.date ? e.date.split('-').reverse().join('.') : ''}</div>
+                </div>
+              )
+            })}
+          </div>
+          </div>
+        </div>
+      ) : null}
+
+      {card && settings.get().cardPeople !== false && people(card).length ? (
+        <Strip title="Персоны" class="card__actors" listClass="card__actors-list">
+          {people(card).map((g) => (
+            <div key={g.title} class="pgroup">
+              <div class="pgroup__title">{g.title}</div>
+              <div class="pgroup__list">
+                {g.list.map((a) => <PersonTile key={a.id || a.name} p={{ id: a.id, name: a.name, photo: a.photo, known: a.role }} />)}
+              </div>
+            </div>
+          ))}
+        </Strip>
+      ) : null}
+      {showFacts && facts.some((f) => !f.blooper) ? (
+        <Strip title="Знаете ли вы, что…" class="card__facts" listClass="card__facts-list">
+          {facts.filter((f) => !f.blooper).map((f, i) => <FactTile key={i} f={f} onOpen={() => setFact(f)} />)}
+        </Strip>
+      ) : null}
+      {showFacts && facts.some((f) => f.blooper) ? (
+        <Strip title="Ошибки в фильме" class="card__facts" listClass="card__facts-list">
+          {facts.filter((f) => f.blooper).map((f, i) => <FactTile key={i} f={f} onOpen={() => setFact(f)} />)}
+        </Strip>
+      ) : null}
+      {card && settings.get().cardRelated !== false && card.related && card.related.length ? <div class="card__related"><Row title="Похожие" items={card.related} /></div> : null}
+      {fact ? (
+        <Modal title={fact.blooper ? 'Ошибка в фильме' : 'Знаете ли вы, что…'} wide onClose={() => setFact(null)}>
+          <div class="bio-full">
+            {fact.text.split(/\n\s*\n/).filter((x) => x.trim()).map((x, i) => <p key={i} class="bio-full__p" data-f tabIndex={-1}>{x.trim()}</p>)}
+          </div>
+        </Modal>
+      ) : null}
+
+      {trailerFull ? <TrailerView id={trailerFull} onClose={() => setTrailerFull('')} /> : null}
+    </div>
+  )
+}
+
+// TrailerBg: a YouTube trailer behind the card — silent unless the device wants its sound, looped, no controls, covering the screen (a 16:9 frame larger
+// than it), faded in over the backdrop and dimmed (its picture cannot be measured: another site's) to about a fifth of
+// its brightness over the dark page
+function TrailerBg(p: { id: string; tall: boolean; show: boolean; sound: boolean; onPlay: () => void }) {
+  return p.id.startsWith('kp:') ? <KpTrailerBg {...p} /> : <YouTubeTrailerBg {...p} />
+}
+
+// KpTrailerBg: Kinopoisk's trailer from its HLS stream through the server (hls.js; Safari plays HLS itself) — the
+// same frame as YouTube's, shown once the video plays; with its sound if wanted and allowed, else silent
+function KpTrailerBg({ id, tall, show, sound, onPlay }: { id: string; tall: boolean; show: boolean; sound: boolean; onPlay: () => void }) {
+  const [playing, setPlaying] = useState(false)
+  const ref = useRef<HTMLVideoElement>(null)
+  useEffect(() => {
+    const v = ref.current
+    if (!v) return
+    return playHls(v, '/m/ratings/kp/trailer/' + encodeURIComponent(id.slice(3)) + '/index.m3u8', !sound)
+  }, [id])
+  // fading out (the viewer did something): its sound stops at once, not with the picture 2 s later
+  useEffect(() => {
+    if (!show && ref.current) ref.current.muted = true
+  }, [show])
+  return (
+    <div class={'card__trailer' + (tall ? ' card__trailer--tall' : '') + (playing && show ? ' card__trailer--on' : '')} aria-hidden="true">
+      <video ref={ref} poster={noPoster} playsInline loop preload="auto" tabIndex={-1} disablePictureInPicture
+        onPlaying={() => { if (!playing) { setPlaying(true); onPlay() } }}
+        onEnded={(e) => { const v = e.currentTarget; v.currentTime = 0; v.play().catch(() => {}) }} />
+    </div>
+  )
+}
+
+// YouTubeTrailerBg: a TMDB trailer from YouTube in its embedded player
+function YouTubeTrailerBg({ id, tall, show, sound, onPlay }: { id: string; tall: boolean; show: boolean; sound: boolean; onPlay: () => void }) {
+  const [playing, setPlaying] = useState(false)
+  // with its sound: a browser may refuse to start a video with sound by itself (our app's WebView lets it), and
+  // YouTube then waits, saying nothing of buffering — 8 s like that, it starts again silent; one that buffers (a slow
+  // box) is left to start
+  const [muted, setMuted] = useState(!sound)
+  const trying = useRef(false) // YouTube said it buffers or plays
+  const ref = useRef<HTMLIFrameElement>(null)
+  const on = playing && show
+  useEffect(() => {
+    if (muted || playing) return
+    const t = setTimeout(() => { if (!trying.current) setMuted(true) }, 8000)
+    return () => clearTimeout(t)
+  }, [muted, playing])
+  // fading out (the viewer did something): its sound stops at once, not with the picture 2 s later
+  useEffect(() => {
+    if (!show && !muted) ref.current?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: 'mute', args: [] }), '*')
+  }, [show])
+  // YouTube's player says what it does (enablejsapi: its messages once asked to «listen»): shown only once it plays —
+  // its title, its spinner, an error (a video that may not be embedded) never seen
+  useEffect(() => {
+    const msg = (e: MessageEvent) => {
+      if (!ref.current || e.source !== ref.current.contentWindow) return
+      const state = ytState(e.data)
+      if (state === 1 || state === 3) {
+        if (!trying.current) markYoutube(true)
+        trying.current = true
+      }
+      if (state === 1) setTimeout(() => { setPlaying(true); onPlay() }, 1200) // its title fades by then
+    }
+    window.addEventListener('message', msg)
+    // nothing from YouTube in 20 s (a slow box buffers by then, and says so): out of reach on this device (youtube.ts)
+    const t = setTimeout(() => { if (!trying.current) markYoutube(false) }, 20000)
+    return () => { window.removeEventListener('message', msg); clearTimeout(t) }
+  }, [])
+  const listen = () => ref.current?.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*')
+  const src = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(id) + '?autoplay=1&mute=' + (muted ? 1 : 0) + '&controls=0&loop=1&playlist=' +
+    encodeURIComponent(id) + '&modestbranding=1&playsinline=1&rel=0&iv_load_policy=3&disablekb=1&fs=0&enablejsapi=1&origin=' +
+    encodeURIComponent(location.origin)
+  return (
+    <div class={'card__trailer' + (tall ? ' card__trailer--tall' : '') + (on ? ' card__trailer--on' : '')} aria-hidden="true">
+      {/* the referrer YouTube wants of an embed (the page sends none: «Error 153») */}
+      <iframe ref={ref} src={src} tabIndex={-1} allow="autoplay; encrypted-media" title="" referrerpolicy="strict-origin-when-cross-origin"
+        onLoad={() => { listen(); setTimeout(listen, 1000) }} />
+    </div>
+  )
+}
+
+// RatingChips: a title's ratings, each with its site's mark — КП, IMDb, TMDB, Rotten Tomatoes, Metacritic, Letterboxd
+// (the card's and the home screen's hero)
+export function RatingChips({ r: all, tmdb: tmdbAll, tmdbVotes }: { r: Ratings | null; tmdb?: number; tmdbVotes?: number }) {
+  // the sites this device hides (Settings → Интерфейс → Рейтинги)
+  const hidden = new Set(settings.get().ratingsHidden || [])
+  const r = all && {
+    ...all,
+    kp: hidden.has('kp') ? undefined : all.kp, imdb: hidden.has('imdb') ? undefined : all.imdb,
+    rt: hidden.has('rt') ? undefined : all.rt, rt_audience: hidden.has('rt') ? undefined : all.rt_audience,
+    mc: hidden.has('mc') ? undefined : all.mc, letterboxd: hidden.has('lb') ? undefined : all.letterboxd,
+  }
+  const tmdb = hidden.has('tmdb') ? undefined : tmdbAll
+  return (
+    <>
+      {r && r.kp ? <span class="rating rating--kp"><b>КП</b> {r.kp.toFixed(1)}{r.kp_votes ? <i>{votes(r.kp_votes)}</i> : null}</span> : null}
+      {r && r.imdb ? <span class="rating rating--imdb"><b>IMDb</b> {r.imdb.toFixed(1)}{r.imdb_votes ? <i>{votes(r.imdb_votes)}</i> : null}</span> : null}
+      {tmdb ? <span class="rating rating--tmdb"><b>TMDB</b> {tmdb.toFixed(1)}{tmdbVotes ? <i>{votes(tmdbVotes)}</i> : null}</span> : null}
+      {r && (r.rt || r.rt_audience) ? (
+        <span class="rating rating--rt" title={'Rotten Tomatoes' + (r.rt ? ': критики ' + r.rt + '%' + (r.rt_fresh ? ' («свежий»)' : '') : '') + (r.rt_audience ? ', зрители ' + r.rt_audience + '%' : '')}>
+          <b>RT</b>
+          {r.rt ? <span class="rating__part">{r.rt >= 60 ? '🍅' : '🤢'}{r.rt}%</span> : null}
+          {r.rt_audience ? <span class="rating__part">🍿{r.rt_audience}%</span> : null}
+        </span>
+      ) : null}
+      {r && r.mc ? <span class={'rating rating--mc rating--mc-' + (r.mc >= 61 ? 'good' : r.mc >= 40 ? 'mixed' : 'bad')} title="Metacritic: критики"><b>MC</b> {r.mc}</span> : null}
+      {r && r.letterboxd ? <span class="rating rating--lb" title="Letterboxd"><b>LB</b> {r.letterboxd.toFixed(1)}</span> : null}
+    </>
+  )
+}
+
+// cardPosterSize: the poster at the right of a card, as tall as it shows on this screen
+const cardPosterSize = () => posterSize(Math.min(window.innerHeight * 0.64, 42 * parseFloat(getComputedStyle(document.documentElement).fontSize)))
+

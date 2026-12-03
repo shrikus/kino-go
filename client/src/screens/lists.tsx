@@ -1,0 +1,415 @@
+// The side menu's lists: persons, the catalog of genres, releases (a paged grid) and the torrents
+// TorrServer holds.
+import { useAmbient } from '../ui/ambient'
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { api, img, posterSize, sized, sizeText, type Genre, type Fact, type Item, type Kind, type Person as P, type PersonPage, type Release, type TsTorrent } from '../api'
+import { torr } from '../torr'
+import { history, settings } from '../store'
+import { go } from '../router'
+import { isTV } from '../platform'
+import { focus } from '../nav'
+import { Button, FactTile, Modal, Poster, Row, Spinner, Strip } from '../ui/parts'
+import { PosterView } from '../ui/posterview'
+
+// usePaged loads pages while the end of the list nears the screen (two screens ahead)
+function usePaged<T>(load: (page: number) => Promise<{ list: T[]; more: boolean }>) {
+  const [list, setList] = useState<T[] | null>(null)
+  const [error, setError] = useState('')
+  const state = useRef({ page: 0, more: true, busy: false })
+  const end = useRef<HTMLDivElement>(null)
+  const more = () => {
+    const s = state.current
+    if (!s.more || s.busy) return
+    s.busy = true
+    load(s.page).then((r) => {
+      s.page++
+      s.more = r.more
+      s.busy = false
+      setList((prev) => [...(prev || []), ...r.list])
+    }, (e) => {
+      s.busy = false
+      if (!s.page) setError(String(e.message || e))
+    })
+  }
+  useEffect(more, [])
+  useEffect(() => {
+    const el = end.current
+    const screen = el && el.closest('.screen')
+    if (!el || !screen) return
+    const io = new IntersectionObserver((e) => { if (e[0].isIntersecting) more() }, { root: screen, rootMargin: '0px 0px 200% 0px' })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [list])
+  return { list, error, end }
+}
+
+// ---- persons ----
+
+export function Persons({ active }: { active: boolean }) {
+  const { list, error, end } = usePaged((page) => api.persons(page).then((r) => ({ list: r.persons, more: r.more })))
+  // the focused person's photo blurred behind, as the titles' frames elsewhere
+  const glow = useAmbient(active)
+  const lit = (p: P) => { if (p.photo) glow({ id: p.id, type: 'movie', title: p.name, poster: p.photo }) }
+  return (
+    <div class="page">
+      <h1 class="page__title">Персоны</h1>
+      {list ? (
+        <div class="persons">
+          {list.map((p) => <PersonTile key={p.id} p={p} onFocus={lit} />)}
+        </div>
+      ) : error ? <div class="error">{error}</div> : <Spinner />}
+      <div ref={end} />
+    </div>
+  )
+}
+
+// initials: a name's first letters (two words at most) — «Johanne Bernard» → «JB»
+const initials = (name: string) => name.split(/[\s-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase()
+
+// PersonTile: a person's photo and name (and what they are known for, or their role in a title)
+export function PersonTile({ p, onFocus }: { p: P; onFocus?: (p: P) => void }) {
+  // a person opens by TMDB's id (their page through kino-db); one without it stays a tile
+  const open = () => { if (p.id) go({ name: 'person', id: p.id, title: p.name }) }
+  return (
+    <div class="person" data-f tabIndex={-1} onClick={open} onFocus={() => onFocus && onFocus(p)}>
+      {/* the initials under the photo: they show where there is none, or it does not come */}
+      <div class="person__photo"><span class="person__ini">{initials(p.name)}</span>{p.photo ? <img src={img('w185', p.photo)} decoding="async" alt=""
+        onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} /> : null}</div>
+      <div class="person__name">{p.name}</div>
+      {p.known ? <div class="person__known">{p.known}</div> : null}
+    </div>
+  )
+}
+
+const dateRu = (d?: string) => (d ? d.split('-').reverse().join('.') : '')
+
+export function Person({ id, active }: { id: number; active: boolean }) {
+  const glow = useAmbient(active) // the focused title's frame behind, as on the home screen
+  const [p, setP] = useState<PersonPage | null>(null)
+  const [error, setError] = useState('')
+  const [bio, setBio] = useState(false)
+  // "Читать дальше" only when the biography is cut: what fits is shown whole. On a TV the cut biography is a stop of
+  // the remote and OK opens it whole in a window, a paragraph a step (opened in place, a long one ran off the screen,
+  // and a step down threw the page past it)
+  const [bioWindow, setBioWindow] = useState(false)
+  const [photoOpen, setPhotoOpen] = useState(false) // the photo full screen
+  const bioRef = useRef<HTMLDivElement>(null)
+  const [cut, setCut] = useState(false)
+  const led = useRef(false) // the first focus taken to the biography (once a page)
+  useEffect(() => {
+    const el = bioRef.current
+    if (!el) return
+    const check = () => {
+      // cut at a whole line: the CSS height (by the screen's) fell between two, and half a line showed above the button
+      el.style.maxHeight = ''
+      if (!bio) {
+        const cs = getComputedStyle(el)
+        const max = parseFloat(cs.maxHeight), lh = parseFloat(cs.lineHeight)
+        if (max > 0 && lh > 0) el.style.maxHeight = Math.max(1, Math.floor(max / lh + 0.01)) * lh + 'px'
+      }
+      const isCut = el.scrollHeight > el.clientHeight + 2
+      setCut(isCut)
+      // a TV comes in at the page's top: on the biography when it is cut (a stop: OK opens it whole), else on the
+      // photo (OK: full screen), the first row only with neither (a first focus there slid the page down past the
+      // head). The first focus, given before the biography was measured, moves to it — not once the viewer has moved
+      if (isTV && isCut && !bio && !led.current) {
+        led.current = true
+        const a = document.activeElement as HTMLElement | null
+        if (!a || a === document.body || (a.hasAttribute('data-autofocus') && a.closest('.person-page') === el.closest('.person-page'))) {
+          requestAnimationFrame(() => focus(el))
+        }
+      }
+    }
+    check()
+    window.addEventListener('resize', check)
+    return () => window.removeEventListener('resize', check)
+  }, [p && p.bio, bio])
+  useEffect(() => {
+    api.person(id).then(setP, (e) => setError(String(e.message || e)))
+  }, [id])
+  // Kinopoisk's facts of the person (Settings: «Знаете ли вы, что…», as a card's): asked once the page is in
+  const [facts, setFacts] = useState<Fact[]>([])
+  const [fact, setFact] = useState<Fact | null>(null)
+  const showFacts = settings.get().cardFacts !== false
+  useEffect(() => {
+    setFacts([])
+    if (!p || p.id !== id || !showFacts) return
+    let alive = true
+    api.personFacts(id, p.name, p.born).then((f) => { if (alive) setFacts(f) }, () => {})
+    return () => { alive = false }
+  }, [p && p.id, showFacts])
+  if (error) return <div class="page"><div class="error">{error}</div></div>
+  if (!p) return <div class="page"><Spinner /></div>
+  const born = p.gender === 1 ? 'Родилась ' : p.gender === 2 ? 'Родился ' : 'Дата рождения: '
+  const died = p.gender === 1 ? 'умерла ' : p.gender === 2 ? 'умер ' : 'дата смерти: '
+  const life = [p.born ? born + dateRu(p.born) : '', p.died ? died + dateRu(p.died) : '', p.place || ''].filter(Boolean).join(' · ')
+  return (
+    <div class="person-page">
+      {/* the page's head (nav: data-head) — the photo, the biography and the first row: while a step there stays in
+          sight with the page at its top, the page does not move (it slid down at every step along «Известные работы») */}
+      <div data-head>
+      <div class="person-page__head">
+        {/* the photo is the button that opens it full screen, as a card's poster */}
+        {p.photo ? (
+          <button class="person-page__photo" data-f tabIndex={-1} title="Фото" onClick={() => setPhotoOpen(true)}
+            data-autofocus={isTV && !cut ? '' : undefined}>
+            <img src={img('w342', p.photo)} alt="" />
+          </button>
+        ) : null}
+        <div class="person-page__info">
+          <h1 class="person-page__name">{p.name}</h1>
+          {life ? <div class="muted">{life}</div> : null}
+          {p.bio ? <div ref={bioRef} class={'person-page__bio' + (bio ? ' person-page__bio--open' : '') + (isTV && cut ? ' person-page__bio--stop' : '')}
+            data-f={isTV && cut ? '' : undefined} tabIndex={isTV && cut ? -1 : undefined} data-line={isTV && cut ? '' : undefined}
+            data-autofocus={isTV && cut ? '' : undefined}
+            data-no-top={isTV && cut ? '' : undefined} onClick={isTV && cut ? () => setBioWindow(true) : undefined}>{p.bio}</div> : null}
+          {!isTV && p.bio && (cut || bio) ? (
+            <div class="card__buttons" data-line>
+              <Button autofocus onClick={() => setBio((x) => !x)}>{bio ? 'Свернуть' : 'Читать дальше'}</Button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+      {/* Kinopoisk's facts right under the biography, before the known works */}
+      {facts.length ? (
+        <Strip title="Знаете ли вы, что…" class="card__facts" listClass="card__facts-list">
+          {facts.map((f, i) => <FactTile key={i} f={f} onOpen={() => setFact(f)} />)}
+        </Strip>
+      ) : null}
+      <div class="rows">
+        {p.rows.map((r, n) => <Row key={r.id} title={r.title} items={r.items} icon={r.icon} onFocus={glow} autofocus={isTV && n === 0 && !cut && !p.photo} />)}
+      </div>
+      </div>
+      {p.roles && p.roles.length ? <Filmography roles={p.roles} onFocus={glow} /> : null}
+      {photoOpen && p.photo ? (
+        <PosterView path={p.photo} glow="w342" lo="w342" hi={posterSize(window.innerHeight)} alt={p.name} onClose={() => setPhotoOpen(false)} />
+      ) : null}
+      {fact ? (
+        <Modal title="Знаете ли вы, что…" wide onClose={() => setFact(null)}>
+          <div class="bio-full">
+            {fact.text.split(/\n\s*\n/).filter((x) => x.trim()).map((x, i) => <p key={i} class="bio-full__p" data-f tabIndex={-1}>{x.trim()}</p>)}
+          </div>
+        </Modal>
+      ) : null}
+      {bioWindow && p.bio ? (
+        <Modal title={p.name} wide onClose={() => setBioWindow(false)}>
+          <div class="bio-full">
+            {p.bio.split(/\n\s*\n/).filter((x) => x.trim()).map((x, i) => <p key={i} class="bio-full__p" data-f tabIndex={-1}>{x.trim()}</p>)}
+          </div>
+        </Modal>
+      ) : null}
+    </div>
+  )
+}
+
+// Filmography: the person's works by role — a tab per role with its count, the role's works in a row below (as
+// every list of titles: more of them seen at once on a TV), newest first, each with whom they played or what they did
+function Filmography({ roles, onFocus }: { roles: NonNullable<PersonPage['roles']>; onFocus?: (i: Item) => void }) {
+  const [cur, setCur] = useState(roles[0].id)
+  const r = roles.find((x) => x.id === cur) || roles[0]
+  return (
+    <div class="filmo">
+      <div class="filmo__head">
+        <h2 class="filmo__title">Фильмография</h2>
+        <div class="tabsrow" data-line>
+          {roles.map((x) => (
+            <button key={x.id} class={'tab' + (x.id === r.id ? ' tab--on' : '')} data-f tabIndex={-1} onClick={() => setCur(x.id)}>
+              {x.title}<span class="tab__n">{x.items.length}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      {/* Up from the row: the chosen tab, wherever the row is scrolled (the nearest by place may be the row above) */}
+      <div data-up=".tab--on">
+        <Strip key={r.id} title="" class="filmo__row">
+          {r.items.map((i) => <Poster key={i.type + i.id} item={i} onFocus={onFocus} />)}
+        </Strip>
+      </div>
+    </div>
+  )
+}
+
+// ---- catalog ----
+
+export function Catalog({ active }: { active: boolean }) {
+  useAmbient(active) // the backgrounds' warm ground behind the genres (no title's frame: no titles here)
+  const [genres, setGenres] = useState<Record<Kind, Genre[]> | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    api.genres().then(setGenres, (e) => setError(String(e.message || e)))
+  }, [])
+  const block = (kind: Kind, title: string) => (
+    <>
+      <h2 class="catalog__title">{title}</h2>
+      <div class="catalog">
+        {genres![kind].map((g) => (
+          <div key={kind + g.id} class="genre" data-f tabIndex={-1}
+            onClick={() => go({ name: 'genre', kind, id: g.id, title: (kind === 'tv' ? 'Сериалы: ' : 'Фильмы: ') + g.title })}>
+            {g.backdrop ? <img src={img(sized('backdrop', 'w500'), g.backdrop)} decoding="async" alt="" /> : null}
+            <span class="genre__title">{g.title}</span>
+          </div>
+        ))}
+      </div>
+    </>
+  )
+  return (
+    <div class="page">
+      <h1 class="page__title">Каталог</h1>
+      {error ? <div class="error">{error}</div> : !genres ? <Spinner /> : (
+        <>
+          {block('movie', 'Фильмы')}
+          {block('tv', 'Сериалы')}
+        </>
+      )}
+    </div>
+  )
+}
+
+// ---- releases ----
+
+// releases: what came out digitally in the last months, most popular first ("Релизы")
+function releaseParams(): Record<string, string> {
+  const day = (d: Date) => d.toISOString().slice(0, 10)
+  const from = new Date()
+  from.setMonth(from.getMonth() - 3)
+  return {
+    with_release_type: '4', region: 'US', 'release_date.gte': day(from), 'release_date.lte': day(new Date()),
+    sort_by: 'popularity.desc', 'vote_count.gte': '10',
+  }
+}
+
+export function Releases({ active }: { active: boolean }) {
+  const glow = useAmbient(active) // the focused title's frame behind, as on the home screen
+  const params = useRef(releaseParams())
+  const { list, error, end } = usePaged((page) => api.discover('movie', params.current, page).then((r) => ({ list: r.items, more: r.more })))
+  return (
+    <div class="page">
+      <h1 class="page__title">Релизы</h1>
+      <div class="muted page__hint">Вышли в цифре за последние три месяца — их уже раздают в хорошем качестве</div>
+      {list ? <div class="grid">{list.map((i) => <Poster key={i.type + i.id} item={i} onFocus={glow} />)}</div>
+        : error ? <div class="error">{error}</div> : <Spinner />}
+      <div ref={end} />
+    </div>
+  )
+}
+
+// ---- torrents ----
+
+const statusRu: Record<string, string> = {
+  'Torrent added': 'добавлен', 'Torrent getting info': 'получает данные', 'Torrent preload': 'предзагрузка',
+  'Torrent working': 'работает', 'Torrent closed': 'закрыт', 'Torrent in db': 'в списке',
+}
+
+// posterOf: TorrServer keeps the poster as a URL (ours are /img/… paths of this server)
+const posterOf = (p?: string) => (p && (p.startsWith('/img/') || p.startsWith('http')) ? p : '')
+
+// guessQuery: a release's name as a catalog search — the dots and brackets out, cut before its season, year or quality
+// («Silo.S01.2160p.ATVP.WEB-DL…» → «Silo»; «Дюна / Dune (2021) 2160p» → «Дюна»), and whether it reads as a series
+function guessQuery(title: string): { q: string; tv: boolean } {
+  const t = title.replace(/^\[KinoGo\]\s*/, '').replace(/[._]+/g, ' ')
+  const tv = /\bS\d{1,2}(E\d{1,3})?\b|сезон|\bseason\b/i.test(t) // \b is Latin only: «сезон» as it is
+  let q = t.split(/\s\/\s/)[0]
+  // past the first word: a title may be a year itself («2012»)
+  const first = q.search(/\s/) + 1
+  const cut = first > 0 ? q.slice(first).search(/[\[(]|\bS\d{1,2}(E\d{1,3})?\b|\b(19|20)\d{2}\b|\b(2160|1080|720|480)[pi]\b|\b(WEB|BDRip|BluRay|HDTV|Remux|UHD|4K)\b|сезон|\bseason\b/i) : -1
+  if (cut >= 0) q = q.slice(0, first + cut)
+  return { q: q.replace(/[-–:,\s]+$/, '').trim(), tv }
+}
+
+// a torrent's title (one TorrServer holds without a poster) → the catalog's title found for it, once a session
+const guessed = new Map<string, Promise<Item | null>>()
+function guessItem(title: string): Promise<Item | null> {
+  let p = guessed.get(title)
+  if (!p) {
+    const { q, tv } = guessQuery(title)
+    p = q.length < 2 ? Promise.resolve(null) : api.kinodbSearch(q).then((r) => {
+      const all = (r.items || []).filter((i) => i.poster)
+      return all.find((i) => (i.type === 'tv') === tv) || all[0] || null
+    }, () => null)
+    guessed.set(title, p)
+  }
+  return p
+}
+
+export function Torrents({ active }: { active: boolean }) {
+  useAmbient(active) // the backgrounds' warm ground
+  const [list, setList] = useState<TsTorrent[] | null>(null)
+  const [error, setError] = useState('')
+  const [ask, setAsk] = useState<TsTorrent | null>(null)
+  // a torrent without a poster in TorrServer (added elsewhere, or without one): its title from the history (the same
+  // torrent watched here: it plays as that title), else the catalog's search by its name — a guess, for the poster only
+  // (a wrong one would go into the history)
+  const [items, setItems] = useState<Record<string, { item: Item; sure: boolean }>>({})
+  const load = () => torr.torrents().then((r) => { setList(r.torrents); setError('') }, (e) => setError(String(e.message || e)))
+  useEffect(() => {
+    if (active) load()
+  }, [active])
+  useEffect(() => {
+    if (!list) return
+    const seen = history.list()
+    for (const t of list) {
+      if (posterOf(t.poster) || items[t.hash]) continue
+      const w = seen.find((x) => x.hash && x.hash.toLowerCase() === t.hash.toLowerCase())
+      if (w) {
+        setItems((m) => ({ ...m, [t.hash]: { item: w.item, sure: true } }))
+        continue
+      }
+      guessItem(t.title).then((i) => { if (i) setItems((m) => ({ ...m, [t.hash]: { item: i, sure: false } })) })
+    }
+  }, [list])
+
+  const play = (t: TsTorrent) => {
+    const known = items[t.hash]
+    const item: Item = known && known.sure ? known.item : { id: 0, type: 'movie', title: t.title }
+    const release = { source: 'torrserver', title: t.title, link: '', size: t.size, seeders: t.seeders, leechers: 0, score: 0, badges: [], features: {} } as unknown as Release
+    go({ name: 'player', launch: { item, release, hash: t.hash } })
+  }
+
+  return (
+    <div class="page">
+      <h1 class="page__title">Торренты</h1>
+      <div class="muted page__hint">Что лежит в вашем TorrServer</div>
+      {error ? (
+        <>
+          <div class="error">{error}</div>
+          <div class="settings__buttons"><Button primary autofocus onClick={() => go({ name: 'settings', section: 'torrserver' })}>Настройки TorrServer</Button></div>
+        </>
+      ) : !list ? <Spinner /> : !list.length ? <div class="muted">TorrServer пуст</div> : (
+        <div class="torrents">
+          {list.map((t) => (
+            <div key={t.hash} class="torrent" data-line>
+              <button class="torrent__main" data-f tabIndex={-1} onClick={() => play(t)}>
+                {posterOf(t.poster) ? <img class="torrent__poster" src={posterOf(t.poster)} loading="lazy" alt="" />
+                  : items[t.hash] && items[t.hash].item.poster ? <img class="torrent__poster" src={img(sized('poster', 'w185'), items[t.hash].item.poster)} loading="lazy" alt="" />
+                  : <span class="torrent__poster" />}
+                <span class="torrent__body">
+                  <span class="torrent__title">{t.title}</span>
+                  <span class="torrent__meta">
+                    <span class={'dot dot--' + (t.active ? 'ok' : '')} /> {statusRu[t.status] || t.status}
+                    {t.size ? ' · ' + sizeText(t.size) : ''}
+                    {t.active && t.peers ? ` · пиров ${t.peers}` : ''}
+                  </span>
+                </span>
+              </button>
+              <button class="btn torrent__remove" data-f tabIndex={-1} onClick={() => setAsk(t)}>Удалить</button>
+            </div>
+          ))}
+        </div>
+      )}
+      {ask ? (
+        <Modal title="Удалить из TorrServer?" onClose={() => setAsk(null)}>
+          <div>{ask.title}</div>
+          <div class="muted">Раздача уйдёт из вашего TorrServer.</div>
+          <div class="settings__buttons">
+            <Button primary autofocus onClick={() => {
+              const t = ask
+              setAsk(null)
+              torr.remove(t.hash).then(load, (e) => setError(String(e.message || e)))
+            }}>Удалить</Button>
+            <Button onClick={() => setAsk(null)}>Отмена</Button>
+          </div>
+        </Modal>
+      ) : null}
+    </div>
+  )
+}

@@ -1,0 +1,16 @@
+[Unit]
+Description=FlareSolverr (Cloudflare challenges of the trackers, for KinoGo)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=flaresolverr
+Group=flaresolverr
+WorkingDirectory=/opt/flaresolverr
+Environment=HOST=127.0.0.1 PORT=8191 LOG_LEVEL=info
+ExecStart=/opt/flaresolverr/flaresolverr
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

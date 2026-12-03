@@ -1,0 +1,66 @@
+# CLAUDE.md
+
+## What this is
+
+**KinoGo** — a server and a client for watching torrents: a catalog, release search across trackers, a
+**"Смотреть" (Watch)** button with a smart release choice (4K, Dolby Vision, Atmos first) and playback through
+TorrServer. One Go binary and a web client for a TV remote and for a browser. People watch on Android TV boxes
+(Zidoo, Shield and others) through a WebView wrapper, on Samsung TVs through a Tizen app (the client in a frame, the
+TV's own player), and in a browser.
+
+**The main principle — modularity:** the core is almost empty, everything else is a module, and modules can hook into
+the UI.
+
+**Vision:** not a Jackett replacement and not a Lampa plugin, but one integrated product (catalog + sources) with
+statuses and settings right on the device; our own client instead of Lampa; own platform apps (WebView); maybe our
+own player. TorrServer is not part of it: it stays the viewer's own program, and the client works with it directly
+(the exceptions: the audio remux, and the tracks walk an admin turns on — the server reads releases' tracks through
+the owner's own TorrServer).
+
+This branch is `kino-client`: a KinoGo server is a lazy replica of the master database (a self-hosted Supabase that
+kino-db (a separate, private repository) fills with the catalog, the trackers' index and the releases' tracks). It
+holds no keys of the sites: TMDB's lists, pictures and the ratings come from kino-db through the master
+database's address, with the server's Supabase token.
+
+Docs: [README.md](README.md), installation — [docs/install.md](docs/install.md), configuration —
+[docs/config.md](docs/config.md), modules — [docs/modules.md](docs/modules.md), sending changes —
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Layout
+
+- `core/` — config, log, SQLite (module storage and KV), cache (memory + disk: fresh, stale, fallback), HTTP (module
+  routes under `/m/<id>/`), background jobs, users (roles, guests, children's profiles, per-user data `/api/me`,
+  `core.ViewerOf(ctx)` in every request).
+- `modules/` — `replica` (the master database: login, the lazy replica, the changes, handing back tracks and wants)
+  over `supa` (the PostgREST client), `kinodb` (the catalog database: titles with the aggregator's and TMDB's cards,
+  people, seasons, skip markers — a card is drawn from it), `tmdb` (TMDB's lists, search and pictures through
+  kino-db), `trackers` (tracker drivers, the index, /dl links),
+  `rank` (title parsing and release scoring), `watch` ("Watch"), `torrserver` (each user's TorrServer address, file
+  picking, track parsing, releases' tracks kept, audio remux, the tracks walk — the client itself talks to
+  TorrServer), `iptv` (live TV playlists, shared ones streamed through the server), `radio`, `reactions`, `web`
+  (serves the client). A KinoGo walks no site's catalog ([docs/modules.md](docs/modules.md)).
+- `client/` — Preact + TypeScript + Vite: screens, remote navigation (`nav.ts`), player, settings.
+- `android/` — the Android TV app: a WebView with the client and the `AndroidJS` bridge to the box's player.
+- `tizen/` — the Samsung TV app: the client in a frame, AVPlay playing with its own player UI (`client/src/shell.ts`
+  is the client's side of their messages).
+- `install/` — Docker, Proxmox, Debian; `.github/` — CI and releases.
+
+## Working rules
+
+- **Talk to the user in Russian.** What viewers and admins read — **Russian**: the UI, README, release notes, the
+  user docs (`docs/install.md`, `config.md`, `users.md`, `concepts.md`, `android.md`, `tizen/README.md`). What
+  developers read — **English**: code comments, commit messages, CONTRIBUTING, `docs/modules.md`, agent memory.
+- **No** AI `Co-Authored-By` trailer and no mention of AI in commits. The `.githooks/commit-msg` hook cuts them
+  (`git config core.hooksPath .githooks`).
+- Clarifications — in plain text, no popup questions.
+- New features go into modules; keep the core small. Checks: `gofmt`, `go vet ./...`, `go test ./...`; the client —
+  `cd client && npm ci && npm run build`. Node — through nvm.
+- **Trackers only through KinoGo's `Session`** (a browser User-Agent, limited concurrency, the cache). No curl and no
+  Go default client towards third-party sites: IP bans.
+- **No secrets and no addresses of your own network** in code, tests and docs: logins, keys, addresses go into the
+  config or Settings.
+- **Per user:** a module that keeps state or shows content keeps it per `core.ViewerOf(ctx)` and respects guests and
+  children's profiles ([docs/users.md](docs/users.md)).
+- Done means checked in the real client (browser, TV mode) against a real master database, not only by tests.
+
+The agent's working memory — [.agents/memory/MEMORY.md](.agents/memory/MEMORY.md), read it at the start of a session.

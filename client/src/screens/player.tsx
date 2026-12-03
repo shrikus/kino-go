@@ -1,0 +1,1098 @@
+import type { ComponentChildren } from 'preact'
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { onBackup, streamCheck, torr } from '../torr'
+import { tvShell } from '../shell'
+import { api, ApiError, img, sized, sizeText, type Card, type Markers, type TorrentFile, type TorrentStat, type Track, type Tracks } from '../api'
+import { isBackKey, pushBack } from '../nav'
+import { copyText, externalName, openExternal, type External } from '../external'
+import { back, go, top, type Launch } from '../router'
+import { history, settings, timecodes } from '../store'
+import { isTV } from '../platform'
+import { IconArrowBack, IconAudio, IconBack10, IconFull, IconFwd10, IconInfo, IconMute, IconNext, IconPause, IconPlay, IconSubs, IconVolume } from '../ui/icons'
+import { Badges, Button, Modal, noPoster } from '../ui/parts'
+import { ErrorView, explain } from '../ui/errors'
+import { radio } from '../radio'
+
+// The player: starts a release itself (TorrServer add -> peers -> files -> tracks -> buffer) behind an animated
+// launch screen, then plays it in <video> — directly when the browser can, else remuxed by the server (ffmpeg:
+// video copied, the chosen audio as AAC). Our controls: buttons, TorrServer's pieces on the progress bar,
+// audio/subtitle menus, info window (I), next episode, position memory. In our Android wrapper — the native player.
+
+// ready: the link to copy (external "copy"); away: the box's player plays it, its result is awaited (the next episode)
+type Phase = 'add' | 'meta' | 'tracks' | 'buffer' | 'play' | 'choose' | 'error' | 'ready' | 'away'
+
+// PlayerDone: what our Android app says when the box's player closes (AndroidJS.playerResults) — seconds
+type PlayerDone = { ok: boolean; elapsed: number; position?: number; duration?: number; end?: string; error?: string; url?: string }
+
+function clock(t: number) {
+  if (!isFinite(t) || t < 0) t = 0
+  const h = Math.floor(t / 3600)
+  const m = Math.floor((t % 3600) / 60)
+  const s = Math.floor(t % 60)
+  return (h ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(s).padStart(2, '0')
+}
+
+const speedText = (b: number) => (b >= 1 << 20 ? (b / (1 << 20)).toFixed(1) + ' МБ/с' : Math.round(b / 1024) + ' КБ/с')
+const trackers: Record<string, string> = {
+  rutracker: 'RuTracker', kinozal: 'Kinozal', rutor: 'RuTor', 'noname-club': 'NNM', tapochek: 'Tapochek',
+  teamhd: 'TeamHD', lostfilm: 'LostFilm', megapeer: 'MegaPeer', bitru: 'Bitru', torrserver: 'TorrServer',
+}
+const langs: Record<string, string> = { rus: 'Русский', eng: 'Английский', ukr: 'Украинский', jpn: 'Японский', kor: 'Корейский', ger: 'Немецкий', fre: 'Французский', spa: 'Испанский', ita: 'Итальянский' }
+const trackName = (t: Track) => [langs[t.lang || ''] || t.lang || '', t.title || '', t.forced && !/forced|форс|надпис/i.test(t.title || '') ? 'форсированные' : '']
+  .filter(Boolean).join(' · ') || 'Дорожка ' + (t.n + 1)
+const trackInfo = (t: Track) => [t.codec && t.codec.toUpperCase(), t.channels ? t.channels + ' кан.' : '', t.profile && /atmos/i.test(t.profile) ? 'Atmos' : ''].filter(Boolean).join(' ')
+
+// the Russian track first: the dubbing (by the studios the release names as "Dub (...)"), then any Russian,
+// then the file's default
+function pickAudio(list: Track[], releaseTitle: string): number {
+  const rus = list.filter((t) => t.lang === 'rus' && !/коммент|comment/i.test(t.title || ''))
+  const m = releaseTitle.match(/(?:Dub|Дубляж)[^(\[|]*[(\[|]([^)\]|]+)/i)
+  const studios = m ? m[1].split(/[,+]/).map((x) => x.trim().toLowerCase()).filter((x) => x.length > 2) : []
+  const byStudio = rus.find((t) => studios.some((st) => (t.title || '').toLowerCase().includes(st)))
+  const dub = rus.find((t) => /дубл|dub/i.test(t.title || ''))
+  return (byStudio || dub || rus[0] || list.find((t) => t.default) || list[0] || { n: 0 }).n
+}
+
+// the original track instead (Settings: audio "orig"): the file's default when it is not Russian, else the first
+// non-Russian one
+function pickOriginal(list: Track[]): number | undefined {
+  const orig = list.find((t) => t.default && t.lang !== 'rus') || list.find((t) => t.lang && t.lang !== 'rus')
+  return orig ? orig.n : undefined
+}
+
+// subtitles to start with (Settings: subs): forced — the Russian forced ones only (signs, foreign speech); rus/any —
+// full ones first (the forced ones show only signs), Russian, then any. A browser shows subtitle files only.
+function pickSubs(list: Track[], mode: 'off' | 'rus' | 'any' | 'forced'): Track | null {
+  if (mode === 'off') return null
+  const usable = list.filter((t) => t.file)
+  if (mode === 'forced') return usable.find((t) => t.forced && t.lang === 'rus') || usable.find((t) => t.forced && !t.lang) || null
+  const full = (t: Track) => !t.forced
+  const rus = usable.filter((t) => t.lang === 'rus')
+  return rus.find(full) || rus[0] || (mode === 'any' ? usable.find(full) || usable[0] || null : null)
+}
+
+function nextFile(files: TorrentFile[], cur: TorrentFile): TorrentFile | undefined {
+  const videos = files.filter((f) => f.video)
+  if (cur.episode) {
+    const s = cur.season || 0
+    const same = videos.filter((f) => (f.season || 0) === s && (f.episode || 0) > cur.episode!).sort((a, b) => a.episode! - b.episode!)
+    if (same.length) return same[0]
+    return videos.filter((f) => (f.season || 0) > s && f.episode).sort((a, b) => a.season! - b.season! || a.episode! - b.episode!)[0]
+  }
+  const sorted = [...videos].sort((a, b) => (a.path < b.path ? -1 : 1))
+  const i = sorted.findIndex((f) => f.id === cur.id)
+  return i >= 0 ? sorted[i + 1] : undefined
+}
+
+// For a box's player (our Android app hands them on, as Lampa's app does): the torrent's subtitle files of a video and
+// a series' episodes in order
+const subExt = /\.(srt|ass|ssa|vtt)$/i
+const fileName = (p: string) => p.replace(/\\/g, '/').split('/').pop() || p
+const stem = (p: string) => fileName(p).replace(/\.[^.]+$/, '').toLowerCase()
+const episodeIn = (p: string): [number, number] | null => {
+  const m = /s(\d{1,2})[ ._-]*e(\d{1,3})/i.exec(p) || /\b(\d{1,2})x(\d{2,3})\b/i.exec(p)
+  return m ? [Number(m[1]), Number(m[2])] : null
+}
+
+// subsFor: the subtitle files of the video v — named as it is (its name and more: «Film.rus.srt»), else of its episode
+// by the name, else every one when the torrent has this video alone
+export function subsFor(files: TorrentFile[], v: TorrentFile): TorrentFile[] {
+  const subs = files.filter((x) => subExt.test(x.path || x.name))
+  if (!subs.length) return []
+  const vs = stem(v.path || v.name)
+  // the video's name and then a separator or the end («Film.rus.srt», «Film.srt» — not «10.srt» for «1.mkv»)
+  let m = subs.filter((x) => {
+    const ss = stem(x.path || x.name)
+    return ss === vs || (ss.startsWith(vs) && /^[ ._\-\[(]/.test(ss.slice(vs.length)))
+  })
+  if (!m.length && v.episode) {
+    m = subs.filter((x) => {
+      const e = episodeIn(x.path || x.name)
+      return !!e && e[1] === v.episode && (!v.season || e[0] === v.season)
+    })
+  }
+  if (!m.length && files.filter((x) => x.video).length === 1) m = subs
+  return m.slice(0, 30)
+}
+
+// subName: a subtitle file as a player lists it — its path past the video's folder, without the extension
+// («Subs · Rus · Forced»)
+function subName(x: TorrentFile, v: TorrentFile): string {
+  const dir = (v.path || '').replace(/\\/g, '/').split('/').slice(0, -1).join('/')
+  let p = (x.path || x.name).replace(/\\/g, '/')
+  if (dir && p.startsWith(dir + '/')) p = p.slice(dir.length + 1)
+  return p.replace(/\.[^.]+$/, '').split('/').filter(Boolean).join(' · ')
+}
+
+// episodesOf: the videos in the order «next» walks them (nextFile), the whole list (a film's parts by their paths)
+function episodesOf(files: TorrentFile[], v: TorrentFile): TorrentFile[] {
+  const videos = files.filter((f) => f.video)
+  if (v.episode) return videos.filter((f) => f.episode).sort((a, b) => (a.season || 0) - (b.season || 0) || a.episode! - b.episode!)
+  return [...videos].sort((a, b) => (a.path < b.path ? -1 : 1))
+}
+
+export function Player({ launch }: { launch: Launch }) {
+  const { item, release } = launch
+  const video = useRef<HTMLVideoElement>(null)
+  const [phase, setPhase] = useState<Phase>('add')
+  const [error, setError] = useState<unknown>(null) // why the start failed (ui/errors explains it)
+  const [hash, setHash] = useState(launch.hash || '')
+  const [files, setFiles] = useState<TorrentFile[]>([])
+  const [file, setFile] = useState<TorrentFile | null>(null)
+  const [choices, setChoices] = useState<TorrentFile[]>([])
+  const [direct, setDirect] = useState('') // TorrServer stream URL
+  const [tracks, setTracks] = useState<Tracks | null>(null)
+  const [remux, setRemux] = useState(false)
+  const [audio, setAudio] = useState(0)
+  const [offset, setOffset] = useState(0) // remux: the stream starts at this second
+  const [sub, setSub] = useState<Track | null>(null)
+  // the subtitle file's address: the server's (shared TorrServer), or a blob made here (this device's own)
+  const [subSrc, setSubSrc] = useState('')
+  useEffect(() => {
+    if (!sub || !sub.file || !hash) {
+      setSubSrc('')
+      return
+    }
+    let url = ''
+    let alive = true
+    torr.subtitles(hash, sub.n, remux ? offset : 0).then((u) => {
+      url = u
+      if (alive) setSubSrc(u)
+    }, () => alive && setSubSrc(''))
+    return () => {
+      alive = false
+      if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+    }
+  }, [sub, hash, remux, offset])
+  const [paused, setPaused] = useState(false)
+  const [waiting, setWaiting] = useState(true)
+  const [time, setTime] = useState(0) // video.currentTime
+  const [vDuration, setVDuration] = useState(0)
+  const [ahead, setAhead] = useState(0)
+  const [size, setSize] = useState('')
+  const [stat, setStat] = useState<TorrentStat | null>(null)
+  const speeds = useRef<number[]>([])
+  const [pieces, setPieces] = useState<{ done: [number, number][]; loading: [number, number][] }>({ done: [], loading: [] })
+  const [ui, setUi] = useState(true)
+  const [controls, setControls] = useState(-1) // focused control button, -1 = seek mode
+  const [menu, setMenu] = useState<'' | 'audio' | 'subs'>('')
+  const [info, setInfo] = useState(false)
+  const [note, setNote] = useState('')
+  const [failed, setFailed] = useState(false)
+  const [failInfo, setFailInfo] = useState('')
+  const [nexting, setNexting] = useState<number | null>(null)
+  const [volume, setVolume] = useState(() => Number(localStorage.getItem('kg_volume') || '1'))
+  const [muted, setMuted] = useState(false)
+  const [hover, setHover] = useState<{ x: number; t: number } | null>(null) // time under the mouse on the bar
+  const hideTimer = useRef(0)
+  const tapShows = useRef(false) // this tap (touch) only shows the controls
+  const resumeAt = useRef(0)
+  // TorrServer's preload before any player starts: its end, its request and the progress watch
+  const preloadDone = useRef<(() => void) | null>(null)
+  const preloadAbort = useRef<AbortController | null>(null)
+  const preloadSeen = useRef({ bytes: 0, at: 0 })
+  const [box, setBox] = useState(false) // the box's player takes the stream
+  // the file the box's player is playing, while its result is awaited
+  const away = useRef<{ hash: string; file: TorrentFile; stream?: string } | null>(null)
+  const [readyUrl, setReadyUrl] = useState('') // external "copy": the stream's link, copied by the viewer's tap
+  // an external app plays it (a browser's: Infuse, VLC…): which, and the title it gets (its button on an iPhone)
+  const [ext, setExt] = useState<{ kind: External; name: string } | null>(null)
+  const android = (window as any).AndroidJS
+  const prefs = settings.get()
+  // the screen is gone (Back during a launch): a launch under way stops at its next step, opens no player and never
+  // takes away a screen that is not this one
+  const gone = useRef(false)
+  useEffect(() => () => { gone.current = true }, [])
+  const leave = () => {
+    const t = top()
+    if (!gone.current && t.name === 'player' && t.launch === launch) back()
+  }
+
+  const season = file && file.season ? file.season : launch.season
+  const episode = file && file.episode ? file.episode : launch.episode
+  const where = episode ? `${season ? 'Сезон ' + season + ', ' : ''}серия ${episode}` : ''
+  const duration = remux ? (tracks && tracks.duration) || 0 : vDuration
+  const position = (remux ? offset : 0) + time
+  // where it is exactly now (the state follows the video once a second: a seek counts from the video itself)
+  const posNow = () => (remux ? offset : 0) + (video.current ? video.current.currentTime : time)
+  const posRef = useRef({ position, duration })
+  posRef.current = { position, duration }
+  const next = file ? nextFile(files, file) : undefined
+
+  // the intro, recap and end credits (KinoDB): a button to skip the one playing now — OK presses it
+  const [marks, setMarks] = useState<Markers>({})
+  const durKnown = duration > 0
+  useEffect(() => {
+    setMarks({})
+    if (!durKnown || (item.type === 'tv' && !episode)) return
+    let alive = true
+    api.markers(item, season, episode, duration).then((m) => alive && setMarks(m), () => {})
+    if (item.type === 'tv' && season) api.warmMarkers([String(item.id) + ':' + (season + 1)]) // the next season's, ahead
+    return () => { alive = false }
+  }, [item.id, season, episode, durKnown])
+  const skip: { label: string; to: number | 'next' } | null = (() => {
+    const at = position
+    const within = (p?: [number, number]) => !!p && p[1] > p[0] && at >= p[0] && at < p[1] - 1
+    if (within(marks.intro)) return { label: 'Пропустить заставку', to: marks.intro![1] }
+    if (within(marks.recap)) return { label: 'Пропустить пересказ', to: marks.recap![1] }
+    const c = marks.credits
+    if (c && c[0] > 0 && at >= c[0] && (!c[1] || at < c[1] - 1) && (next || c[1])) {
+      return next ? { label: 'Следующая серия', to: 'next' } : { label: 'Пропустить титры', to: c[1] }
+    }
+    return null
+  })()
+  // a TV's remote: Up while the button shows stands on it (lit), OK presses it; Up without it only shows the controls
+  const [skipOn, setSkipOn] = useState(false)
+  const skipShown = !!skip && nexting === null
+  useEffect(() => { if (!skipShown) setSkipOn(false) }, [skipShown])
+  function doSkip() {
+    if (!skip) return
+    if (skip.to === 'next') goNext()
+    else seek(skip.to)
+  }
+  const src = !file || !direct ? '' : remux ? api.remuxUrl(hash, file.id, audio, offset, /^HEVC/i.test(tracks?.video || ''), onBackup()) : direct
+
+  function poke() {
+    setUi(true)
+    clearTimeout(hideTimer.current)
+    hideTimer.current = window.setTimeout(() => { setUi(false); setControls(-1) }, 4000)
+  }
+  function flash(text: string) {
+    setNote(text)
+    window.setTimeout(() => setNote((n) => (n === text ? '' : n)), 1800)
+  }
+
+  // ---- launching ----
+  // preloaded resolves when TorrServer's preload is done: at 95% (from /stat), when its request returns, or after
+  // 30 s without new bytes
+  function preloaded(h: string, fileId: number): Promise<void> {
+    return new Promise((resolve) => {
+      preloadSeen.current = { bytes: 0, at: Date.now() }
+      preloadAbort.current = new AbortController()
+      const done = () => {
+        if (preloadDone.current !== done) return
+        preloadDone.current = null
+        preloadAbort.current?.abort()
+        resolve()
+      }
+      preloadDone.current = done
+      torr.preload(h, fileId, preloadAbort.current.signal).then(done, () => { /* the stat watch decides */ })
+    })
+  }
+
+  async function start(fileId?: number, knownHash?: string) {
+    radio.stop() // a film: the radio stops
+    setFailed(false)
+    setError(null)
+    try {
+      let h = knownHash || hash
+      if (!h) {
+        setPhase('add')
+        h = (await torr.add({ link: release.magnet || release.link, title: item.title + (where ? ' — ' + where : ''), poster: img('w342', item.poster) })).hash
+        if (gone.current) return
+        setHash(h)
+      }
+      setPhase('meta')
+      const p = await torr.play({ hash: h, link: release.magnet || release.link, title: item.title + (where ? ' — ' + where : ''),
+        poster: img('w342', item.poster), season: launch.season, episode: launch.episode, file: fileId })
+      if (p.hash !== h) setHash(p.hash) // added again
+      if (gone.current) return
+      const f = p.files.find((x) => x.id === p.file)!
+      setFiles(p.files)
+      setFile(f)
+      // the history keeps the release and the file: the card's «Продолжить» starts the same one again
+      const remember = (outside = false) => {
+        if (item.id) history.add(item, f.season || launch.season, f.episode || launch.episode, { release, hash: p.hash, file: f.id, outside })
+      }
+      const name = item.title + (f.episode ? ' — ' + (f.season ? 'S' + f.season + 'E' + f.episode : 'серия ' + f.episode) : '')
+      if (tvShell.has() && prefs.player !== 'inner') {
+        // our Samsung TV app: the TV's own player (AVPlay) plays it over this screen, which waits under it for where it
+        // stopped (like the box's player below)
+        remember(true)
+        torr.remember(p.hash, f.id, f.name, release.ref)
+        setBox(true)
+        let saved = 0
+        if (prefs.resume) try {
+          const s = timecodes.get(p.hash, f.id)
+          if (s && s.t > 30 && s.t < s.d - 60) saved = s.t
+        } catch { /* bad value */ }
+        if (prefs.preload) {
+          setPhase('buffer')
+          await preloaded(p.hash, f.id)
+          if (gone.current) return
+        }
+        // the heading as this player's own: the title, then the episode and the file; the poster at a full address
+        // (the TV app's page is not the server's)
+        const ep = f.episode || launch.episode, se = f.season || launch.season
+        const poster = item.poster ? new URL(img('w185', item.poster), location.href).href : ''
+        tvShell.play(p.stream, item.title, saved, p.alt, {
+          sub: [ep ? `${se ? 'Сезон ' + se + ', ' : ''}серия ${ep}` : '', f.name].filter(Boolean).join(' · '), poster })
+        away.current = { hash: p.hash, file: f, stream: p.stream }
+        setPhase('away')
+        return
+      }
+      if (android && android.openPlayer && prefs.player === 'box') {
+        // our Android wrapper: the box's own player (Zidoo's plays MKV, Dolby Vision, Atmos, switches tracks itself).
+        // TorrServer preloads first while the logo fills; the player opens at 95% or when it is done.
+        remember(true)
+        torr.remember(p.hash, f.id, f.name, release.ref)
+        setBox(true)
+        // where it stopped last time: the box's player starts there (the app hands it on as each player reads it)
+        let saved = 0
+        if (prefs.resume) try {
+          const s = timecodes.get(p.hash, f.id)
+          if (s && s.t > 30 && s.t < s.d - 60) saved = s.t
+        } catch { /* bad value */ }
+        if (prefs.preload) {
+          setPhase('buffer')
+          await preloaded(p.hash, f.id)
+          if (gone.current) return
+        }
+        // the subtitle files of this video and the series' episodes, at the same TorrServer (the app hands them to the
+        // players that take them)
+        const base = p.stream.slice(0, p.stream.lastIndexOf('/stream/'))
+        const urlOf = (x: TorrentFile) => base + '/stream/' + encodeURIComponent(x.name) + '?link=' + p.hash + '&index=' + x.id + '&play'
+        const subs = subsFor(p.files, f).map((x) => ({ url: urlOf(x), name: subName(x, f) }))
+        // the episodes around this one (a long anime: a list of 200 at most, this one always in it)
+        const all = episodesOf(p.files, f)
+        const at = Math.max(0, all.findIndex((x) => x.id === f.id))
+        const eps = all.slice(Math.max(0, at - 99), at + 100)
+        const playlist = eps.length > 1 ? eps.map((x) => ({ url: urlOf(x), name: item.title + (x.episode ? ' — ' + (x.season ? 'S' + x.season + 'E' + x.episode : 'серия ' + x.episode) : '') })) : []
+        android.openPlayer(p.stream, JSON.stringify({ title: name, position: saved, subs, playlist }))
+        // an app that tells when its player closes: this screen waits under it (the next episode, where it stopped)
+        if (typeof android.playerResults === 'function' && android.playerResults()) {
+          away.current = { hash: p.hash, file: f }
+          setPhase('away')
+          return
+        }
+        leave()
+        return
+      }
+      if (!android && prefs.external && prefs.external !== 'none') {
+        // a phone's browser: an app of its own plays it (Infuse, VLC…), after the preload as with a box
+        remember(true)
+        torr.remember(p.hash, f.id, f.name, release.ref)
+        setBox(true)
+        setExt({ kind: prefs.external, name })
+        if (prefs.preload) {
+          setPhase('buffer')
+          await preloaded(p.hash, f.id)
+          if (gone.current) return
+        }
+        if (prefs.external !== 'copy') {
+          // a browser opens another app's link only from the viewer's own tap (Chromium: Chrome, Yandex — a link with
+          // no tap behind it is dropped) or asks first (Safari: «Открыть в …?»): it is tried at once, and this screen
+          // stays with a button for it (leaving at once took Safari's question away: the screen blinked). The app
+          // opened (the page hidden): this screen goes
+          setReadyUrl(p.stream)
+          setPhase('ready')
+          const onHide = () => {
+            if (!document.hidden) return
+            document.removeEventListener('visibilitychange', onHide)
+            if (!gone.current) leave()
+          }
+          document.addEventListener('visibilitychange', onHide)
+          openExternal(prefs.external, p.stream, name)
+          return
+        }
+        // "copy": the link with a button — a clipboard write takes the viewer's own tap
+        setReadyUrl(p.stream)
+        setPhase('ready')
+        return
+      }
+      setPhase('tracks')
+      // what's inside decides how to play: as is, or remuxed with the Russian track
+      const t = await Promise.race([
+        torr.tracks(p.hash, f.id, { ref: release.ref, name: f.name }).catch(() => null),
+        new Promise<null>((r) => setTimeout(() => r(null), 25000)),
+      ])
+      if (gone.current) return
+      setTracks(t)
+      const canRemux = !!t && t.remux && !android
+      const useRemux = canRemux && (prefs.browserAudio === 'remux' || (prefs.browserAudio === 'auto' && !t!.browser))
+      const a = t ? (prefs.audio === 'orig' ? pickOriginal(t.audio) ?? pickAudio(t.audio, release.title) : pickAudio(t.audio, release.title)) : 0
+      setAudio(a)
+      setRemux(useRemux)
+      if (t) setSub(pickSubs(t.subs, prefs.subs))
+      let saved = 0
+      if (prefs.resume) try {
+        const s = timecodes.get(p.hash, f.id)
+        if (s && s.t > 30 && s.t < s.d - 60) saved = s.t
+      } catch { /* bad value */ }
+      resumeAt.current = useRemux ? 0 : saved
+      setOffset(useRemux ? saved : 0)
+      if (saved) flash('Продолжаю с ' + clock(saved))
+      setTime(0)
+      setPhase('buffer')
+      setWaiting(true)
+      if (prefs.preload) await preloaded(p.hash, f.id)
+      if (gone.current) return
+      setDirect(p.stream)
+      remember()
+    } catch (e) {
+      if (gone.current) return
+      const err = e as ApiError
+      if (err.status === 404 && err.body && err.body.files) {
+        // in the order of their names (a season's episodes one after another), numbers as numbers
+        setChoices((err.body.files as TorrentFile[]).filter((f) => f.video)
+          .sort((a, b) => (a.path || a.name).localeCompare(b.path || b.name, 'ru', { numeric: true })))
+        if (err.body.hash) setHash(err.body.hash)
+        setPhase('choose')
+        return
+      }
+      setError(e)
+      setPhase('error')
+    }
+  }
+
+  useEffect(() => {
+    start(launch.file)
+  }, [])
+
+  async function goNext() {
+    if (!next) return
+    setNexting(null)
+    setDirect('')
+    setTracks(null)
+    speeds.current = []
+    await start(next.id, hash)
+  }
+
+  // ---- live numbers ----
+  useEffect(() => {
+    if (!hash) return
+    let stop = false
+    const load = () => torr.stat(hash).then((s) => {
+      if (stop) return
+      setStat(s)
+      speeds.current = [...speeds.current.slice(-39), s.speed]
+    }, () => {})
+    load()
+    if (phase === 'away') return () => { stop = true } // the box's player plays: nothing to show meanwhile
+    const t = setInterval(load, phase === 'play' ? 2000 : 1000)
+    return () => { stop = true; clearInterval(t) }
+  }, [hash, phase === 'play', phase === 'away'])
+
+  // the preload's watch: done at 95%; 30 s without new bytes — go on anyway
+  useEffect(() => {
+    if (!preloadDone.current || !stat) return
+    if (stat.preloaded > preloadSeen.current.bytes) preloadSeen.current = { bytes: stat.preloaded, at: Date.now() }
+    if ((stat.preload_size > 0 && stat.preloaded / stat.preload_size >= 0.95) || Date.now() - preloadSeen.current.at > 30000) preloadDone.current()
+  }, [stat])
+  useEffect(() => () => preloadAbort.current?.abort(), [])
+
+  useEffect(() => {
+    if (!hash || !file) return
+    let stop = false
+    const load = () => torr.pieces(hash, file.id).then((p) => !stop && setPieces(p), () => {})
+    load()
+    const t = setInterval(load, 3000)
+    return () => { stop = true; clearInterval(t) }
+  }, [hash, file && file.id])
+
+  // ---- position memory ----
+  useEffect(() => {
+    if (!hash || !file) return
+    const save = () => {
+      const { position, duration } = posRef.current
+      if (position > 10 && duration) timecodes.set(hash, file.id, position, duration)
+    }
+    const t = setInterval(save, 5000)
+    return () => { clearInterval(t); save() }
+  }, [hash, file && file.id])
+
+  // ---- volume (desktop; on a TV the remote does it) ----
+  useEffect(() => {
+    const v = video.current
+    if (v) {
+      v.volume = volume
+      v.muted = muted
+    }
+    localStorage.setItem('kg_volume', String(volume))
+  }, [volume, muted, src])
+
+  // ---- keys ----
+  const buttons = useRef<HTMLElement[]>([])
+  // the remux's quiet restarts after a broken stream (onError): how many in a row, and where the last one was
+  const glitch = useRef({ n: 0, at: 0 })
+  if (glitch.current.n && position > glitch.current.at + 30) glitch.current = { n: 0, at: 0 } // half a minute fine: again two
+  function seek(to: number) {
+    to = Math.max(0, duration ? Math.min(duration - 1, to) : to)
+    if (remux) {
+      setOffset(to)
+      setTime(0)
+      setWaiting(true)
+    } else if (video.current) video.current.currentTime = to
+  }
+  function toggle() {
+    const v = video.current
+    if (v) v.paused ? v.play() : v.pause()
+  }
+  useEffect(() => {
+    const offBack = pushBack(() => {
+      if (menu) { setMenu(''); return true }
+      if (nexting !== null) { stopNext(); return true } // the countdown stops, the player stays (the box's: back to the card)
+      if (info) { setInfo(false); return true }
+      // the controls on the screen: Back hides them; with them hidden it leaves the film
+      // only while it plays and they are up of themselves (paused, they stay: Back leaves at once)
+      if (phase === 'play' && (controls >= 0 || (ui && !paused))) { setControls(-1); setUi(false); clearTimeout(hideTimer.current); return true }
+      video.current?.pause()
+      return false
+    })
+    const keys = (e: KeyboardEvent) => {
+      if (document.querySelector('.modal') || isBackKey(e)) return // Back: its handler above (it hides the controls)
+      poke()
+      const step = (d: number) => {
+        e.preventDefault()
+        seek(posNow() + d)
+        flash((d > 0 ? '+' : '−') + clock(Math.abs(d)))
+      }
+      if (controls >= 0) {
+        // the control row: ← → between buttons, Enter presses, ↑ back to seeking
+        const list = buttons.current.filter(Boolean)
+        if (e.key === 'ArrowLeft') { e.preventDefault(); setControls(Math.max(0, controls - 1)) }
+        else if (e.key === 'ArrowRight') { e.preventDefault(); setControls(Math.min(list.length - 1, controls + 1)) }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); setControls(-1) }
+        else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); list[controls]?.click() }
+        return
+      }
+      if (skipShown && e.key === 'ArrowUp') { e.preventDefault(); setSkipOn(true); return } // onto the skip button
+      if (skipOn && e.key !== 'Enter') setSkipOn(false) // off it: the key does its own
+      if (e.key === 'Enter' && skip) { e.preventDefault(); setSkipOn(false); doSkip() } // the skip button showing: OK presses it
+      else if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggle() }
+      else if (e.key === 'ArrowRight') step(prefs.rewind)
+      else if (e.key === 'ArrowLeft') step(-prefs.rewind)
+      else if (e.key === 'ArrowUp') e.preventDefault() // the controls come up (poke above); no seek: a minute jumped by mistake
+      else if (e.key === 'ArrowDown') { e.preventDefault(); setControls(0) }
+      else if (/^[nт]$/i.test(e.key)) goNext()
+      else if (/^[iш]$/i.test(e.key)) setInfo((x) => !x)
+      else if (/^[aф]$/i.test(e.key)) setMenu('audio')
+      else if (/^[sы]$/i.test(e.key)) setMenu('subs')
+      else if (/^[fа]$/i.test(e.key)) { e.preventDefault(); fullscreen() }
+      else if (/^[mь]$/i.test(e.key)) setMuted((x) => !x)
+    }
+    document.addEventListener('keydown', keys)
+    return () => { document.removeEventListener('keydown', keys); offBack() }
+  })
+  useEffect(() => { poke(); return () => clearTimeout(hideTimer.current) }, [])
+
+  function fullscreen() {
+    // an iPhone: no full screen for a page — the video itself goes full screen in the system's player
+    const v = video.current as any
+    if (typeof document.documentElement.requestFullscreen !== 'function') {
+      if (v && typeof v.webkitEnterFullscreen === 'function') v.webkitEnterFullscreen()
+      return
+    }
+    document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {})
+  }
+
+  // ---- video events ----
+  function onMeta() {
+    const v = video.current!
+    setVDuration(v.duration)
+    setSize(v.videoWidth ? `${v.videoWidth}×${v.videoHeight}` : '')
+    if (resumeAt.current) {
+      v.currentTime = resumeAt.current
+      resumeAt.current = 0
+    }
+  }
+  // the time and what is buffered ahead, as whole seconds: the screen draws again once a second, not at every
+  // timeupdate and progress event (a TV box redrew the whole player four times a second)
+  function onTime() {
+    const v = video.current!
+    setTime((t) => (Math.floor(t) === Math.floor(v.currentTime) ? t : v.currentTime))
+    let a = 0
+    for (let i = 0; i < v.buffered.length; i++) {
+      if (v.currentTime >= v.buffered.start(i) - 1 && v.currentTime <= v.buffered.end(i)) a = v.buffered.end(i) - v.currentTime
+    }
+    setAhead((x) => (Math.round(x) === Math.round(a) ? x : a))
+  }
+  function onPlaying() {
+    setWaiting(false)
+    setPhase('play')
+  }
+  // boxDone: the box's player closed. Played to the end — the player says so, or stopped in the last minutes, or (a
+  // player that says nothing, as Zidoo's) was open for 90% of the video's length: the episode is watched and the next
+  // one starts after the countdown, in the box's player again; else where it stopped is kept for «Продолжить»
+  const doneRef = useRef<(r: PlayerDone) => void>(() => {})
+  doneRef.current = async (r: PlayerDone) => {
+    const a = away.current
+    if (!a || gone.current) return
+    away.current = null
+    // the TV's player failed: why, in words (its own error says little), on this screen with its «again»
+    if (r.end === 'error' && a.stream) {
+      setPhase('buffer')
+      const why = await streamCheck(a.stream, r.error || 'ошибка')
+      if (gone.current) return
+      setBox(false)
+      setError(new Error(why))
+      setPhase('error')
+      return
+    }
+    // the box's player went on along the episodes (MX with the list): the one it stopped on is this result's, those
+    // it played through on the way are watched, and «Продолжить» points at it
+    let cur = a.file
+    const at = r.url ? /[?&]index=(\d+)/.exec(r.url) : null
+    if (at && Number(at[1]) !== a.file.id) {
+      const nf = files.find((x) => x.id === Number(at[1]))
+      if (nf) {
+        // only those before it, when it went forward («previous» in the player: none are watched by that)
+        const order = episodesOf(files, a.file)
+        const from = order.findIndex((x) => x.id === a.file.id), to = order.findIndex((x) => x.id === nf.id)
+        if (from >= 0 && to > from) for (const x of order.slice(from, to)) timecodes.remove(a.hash, x.id)
+        cur = nf
+        setFile(nf)
+        if (item.id) history.add(item, nf.season || launch.season, nf.episode || launch.episode, { release, hash: a.hash, file: nf.id, outside: true })
+      }
+    }
+    const nx = nextFile(files, cur)
+    // «Следующая серия» pressed in the TV's player (its credits): this one is watched, the next starts at once
+    if (r.end === 'next') {
+      timecodes.remove(a.hash, cur.id)
+      if (item.id) history.finished(item)
+      if (nx) goNext()
+      else leave()
+      return
+    }
+    let d = r.duration || 0
+    if (!d) {
+      d = await Promise.race([
+        torr.tracks(a.hash, cur.id).then((t) => t.duration || 0, () => 0),
+        new Promise<number>((res) => setTimeout(() => res(0), 10000)),
+      ])
+    }
+    if (gone.current) return
+    const pos = r.position || 0
+    // «played to the end» said within a minute and with no position: the player failed at once (it opened nothing) —
+    // trusted, it went through a whole season, wiping its resume points
+    const said = r.end === 'playback_completion' && (pos > 0 || r.elapsed >= 60)
+    const ended = said
+      || (pos > 0 && d > 0 && pos >= d - Math.max(90, d * 0.04))
+      || (!pos && d > 0 && r.elapsed >= d * 0.9)
+    if (!ended) {
+      if (pos > 30 && d > 0) timecodes.set(a.hash, cur.id, pos, d)
+      leave()
+      return
+    }
+    timecodes.remove(a.hash, cur.id)
+    if (item.id) history.finished(item)
+    if (nx) setNexting(10)
+    else leave()
+  }
+  // lengthRef: our Samsung TV app's player has the video open and says its length — the markers for it go back to it,
+  // and it shows the skip button itself (this screen is hidden under it meanwhile)
+  const lengthRef = useRef<(d: number) => void>(() => {})
+  lengthRef.current = (d: number) => {
+    const a = away.current
+    if (!a || gone.current || !(d > 0)) return
+    const s = a.file.season || launch.season, ep = a.file.episode || launch.episode
+    if (item.type === 'tv' && !ep) return
+    api.markers(item, s, ep, d).then((m) => { if (away.current === a) tvShell.marks(m, !!next) }, () => {})
+    // the file's tracks in words (the server's look into it): the TV's player knows only numbers for subtitles
+    torr.tracks(a.hash, a.file.id).then((t) => {
+      if (away.current !== a) return
+      const named = (x: Track) => ({ name: trackName(x), codec: x.codec || '' })
+      tvShell.tracks(t.audio.map(named), t.subs.filter((x) => !x.file).map(named))
+    }, () => {})
+  }
+  useEffect(() => {
+    const w = window as any
+    w.kgPlayerDone = (r: PlayerDone) => doneRef.current(r)
+    w.kgPlayerLength = (d: number) => lengthRef.current(d)
+    return () => {
+      if (w.kgPlayerDone) delete w.kgPlayerDone
+      if (w.kgPlayerLength) delete w.kgPlayerLength
+    }
+  }, [])
+  // no next episode after all: the box's countdown ends at the card
+  const stopNext = () => {
+    setNexting(null)
+    if (box) setTimeout(leave, 0)
+  }
+
+  function onEnded() {
+    if (hash && file) timecodes.remove(hash, file.id)
+    if (item.id) history.finished(item) // the card offers the next episode then
+    if (next) setNexting(10)
+  }
+  useEffect(() => {
+    if (nexting === null) return
+    if (nexting <= 0) { goNext(); return }
+    const t = setTimeout(() => setNexting(nexting - 1), 1000)
+    return () => clearTimeout(t)
+  }, [nexting])
+
+  function onBar(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    if (duration) seek(((e.clientX - r.left) / r.width) * duration)
+  }
+
+  // ---- launch progress ----
+  const peers = stat ? stat.peers : 0
+  const preload = stat && stat.preload_size > 0 ? stat.preloaded / stat.preload_size : 0
+  const progress = phase === 'add' ? 0.03
+    : phase === 'meta' ? 0.05 + Math.min(peers, 20) / 20 * 0.1
+      : phase === 'tracks' ? 0.18
+        : phase === 'buffer' ? 0.2 + 0.8 * Math.min(1, Math.max(preload, ahead / 6))
+          : 1
+  const launching = phase !== 'play'
+  const pct = (x: number) => Math.max(0, Math.min(100, x * 100)) + '%'
+  const now = new Date()
+  const hm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0')
+  const bitrate = duration && file && file.size ? (file.size * 8 / duration / 1e6).toFixed(1) + ' Мбит/с' : ''
+
+  const controlButtons: { title: string; icon: ComponentChildren; onClick: () => void }[] = [
+    { title: paused ? 'Смотреть' : 'Пауза', icon: paused ? <IconPlay /> : <IconPause />, onClick: toggle },
+    { title: '−10 с', icon: <IconBack10 />, onClick: () => seek(posNow() - 10) },
+    { title: '+10 с', icon: <IconFwd10 />, onClick: () => seek(posNow() + 10) },
+    ...(next ? [{ title: 'Следующая серия', icon: <IconNext />, onClick: goNext }] : []),
+    { title: 'Аудио', icon: <IconAudio />, onClick: () => setMenu('audio') },
+    { title: 'Субтитры', icon: <IconSubs />, onClick: () => setMenu('subs') },
+    { title: 'Информация', icon: <IconInfo />, onClick: () => setInfo((x) => !x) },
+    ...(isTV ? [] : [
+      { title: muted ? 'Включить звук' : 'Выключить звук', icon: muted || volume === 0 ? <IconMute /> : <IconVolume />, onClick: () => setMuted((x) => !x) },
+      { title: 'Во весь экран', icon: <IconFull />, onClick: fullscreen },
+    ]),
+  ]
+  const curAudio = tracks ? tracks.audio.find((t) => t.n === audio) : undefined
+  // the audio track switches only by the server's remux, and only in a browser (the app's WebView plays the file's
+  // default track; the box's player switches its own)
+  const canSwitch = !!tracks && tracks.remux && !android
+  const shown = ui || paused || controls >= 0
+
+  return (
+    <div class={'player' + (shown ? ' player--ui' : '')} onMouseMove={poke}
+      onWheel={isTV ? undefined : (e) => {
+        // the mouse wheel: volume (the computer view; on a TV the remote does it)
+        e.preventDefault()
+        const next = Math.round(Math.min(1, Math.max(0, (muted ? 0 : volume) - Math.sign(e.deltaY) * 0.05)) * 100) / 100
+        setVolume(next)
+        setMuted(false)
+        flash('Громкость ' + Math.round(next * 100) + '%')
+      }}>
+      {src ? (
+        // a touch screen: a tap on hidden controls only shows them, a tap while they show plays or pauses (taken at
+        // the touch's start: the mouse events a tap brings show the controls before the click comes)
+        <video ref={video} key={src} src={src} poster={noPoster} autoPlay preload="auto" onDblClick={isTV ? undefined : fullscreen}
+          onPointerDown={(e) => { tapShows.current = e.pointerType === 'touch' && !shown }}
+          onClick={() => { if (tapShows.current) { tapShows.current = false; poke() } else toggle() }}
+          onLoadedMetadata={onMeta} onTimeUpdate={onTime} onProgress={onTime}
+          onPlay={() => setPaused(false)} onPause={() => setPaused(true)}
+          onWaiting={() => setWaiting(true)} onPlaying={onPlaying} onEnded={onEnded}
+          onError={() => {
+            const err = video.current && video.current.error
+            // the remux broken midway (TorrServer handed bytes not there yet, right after a seek): started again a
+            // little further on, twice, before the error shows
+            if (remux && err && err.code >= 2 && glitch.current.n < 2) {
+              const at = posNow()
+              glitch.current = { n: glitch.current.n + 1, at }
+              flash('Сбой потока, продолжаю…')
+              seek(at + 2)
+              return
+            }
+            const codes = ['', 'прервано', 'сеть', 'декодирование', 'формат не поддерживается']
+            setFailInfo((remux ? 'пересборка, ' : 'напрямую, ') + (err ? codes[err.code] || 'код ' + err.code : '') + (err && err.message ? ' — ' + err.message : ''))
+            setFailed(true); setWaiting(false); setPhase('play')
+          }}>
+          {sub && sub.file && hash && subSrc ? <track kind="subtitles" src={subSrc} srcLang={sub.lang || 'ru'} label={trackName(sub)} default /> : null}
+        </video>
+      ) : null}
+
+      {launching ? (
+        <Launcher item={item} release={release} where={where} phase={phase} progress={progress} stat={stat}
+          speeds={speeds.current} error={error} choices={choices} remux={remux} audio={curAudio} box={box} ext={ext} readyUrl={readyUrl}
+          onChoose={(id) => start(id)} onRetry={() => start(launch.file)} onLeave={leave} />
+      ) : null}
+
+      <div class="player__top">
+        {/* with a mouse or a finger: the way out (the remote has Back) */}
+        <button class="backbtn" title="Назад" onClick={leave}><IconArrowBack /></button>
+        {item.poster ? <img class="player__poster" src={img('w185', item.poster)} alt="" /> : null}
+        <div class="player__heading">
+          <div class="player__title">{item.title}</div>
+          <div class="player__sub">{[where, file && file.name].filter(Boolean).join(' · ')}</div>
+          <Badges list={release.badges} />
+        </div>
+        <div class="player__clock">{hm}</div>
+      </div>
+
+      {info ? (
+        <div class="player__info">
+          <div class="player__info-title">Информация</div>
+          <table><tbody>
+            <tr><td>Пиры</td><td><span class={'dot dot--' + (peers ? 'ok' : 'warn')} /> {stat ? `${stat.peers} из ${stat.total_peers}, сидов ${stat.seeders}` : '…'}</td></tr>
+            <tr><td>Загрузка</td><td>{stat ? '▼ ' + speedText(stat.speed) + (stat.upload ? ' · ▲ ' + speedText(stat.upload) : '') : '…'}</td></tr>
+            <tr><td>Буфер</td><td>{Math.round(ahead)} с впереди{stat && stat.preload_size ? ` · кеш ${sizeText(stat.preloaded)} из ${sizeText(stat.preload_size)}` : ''}</td></tr>
+            <tr><td>Видео</td><td>{[tracks && tracks.video, size, bitrate].filter(Boolean).join(' · ') || '…'}</td></tr>
+            <tr><td>Аудио</td><td>{curAudio ? trackName(curAudio) + ' · ' + trackInfo(curAudio) : '…'}{remux ? ' → AAC (пересборка)' : ''}</td></tr>
+            <tr><td>Файл</td><td>{file ? file.name + ' · ' + sizeText(file.size) : '…'}</td></tr>
+            <tr><td>Раздача</td><td>{trackers[release.source] || release.source}{stat && stat.size ? ' · ' + sizeText(stat.size) : ''}</td></tr>
+          </tbody></table>
+          <div class="player__info-release">{release.title}</div>
+        </div>
+      ) : null}
+
+      {!launching && waiting && !failed ? (
+        <div class="player__center">
+          <div class="spinner__ring player__ring" />
+          <div class="player__buffering">Буферизация{stat ? <span class="muted"> · ▼ {speedText(stat.speed)} · {stat.peers} пиров</span> : null}</div>
+        </div>
+      ) : !launching && paused && !failed ? <div class="player__center player__bigicon"><IconPause /></div> : null}
+
+      {note ? <div class="player__note">{note}</div> : null}
+
+      {skip && nexting === null ? (
+        <button class={'player__skip' + (skipOn ? ' player__skip--on' : '')} onClick={doSkip}>{skip.label}{isTV ? <span class="muted"> · OK</span> : null}</button>
+      ) : null}
+
+      {nexting !== null && next ? (
+        // a window: the remote moves between its buttons (the player's arrows and OK yield to it); Back cancels
+        <Modal title={'Следующая серия через ' + nexting + ' с'} onClose={stopNext}>
+          <div>{next.episode ? (next.season ? 'Сезон ' + next.season + ', серия ' : 'Серия ') + next.episode : next.name}</div>
+          <div class="player__actions">
+            <Button primary autofocus onClick={goNext}>Смотреть сейчас</Button>
+            <Button onClick={stopNext}>Отмена</Button>
+          </div>
+        </Modal>
+      ) : null}
+
+      <div class="player__bottom">
+        <div class="player__bar" onClick={onBar}
+          onMouseMove={(e) => {
+            const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+            if (duration) setHover({ x: e.clientX - r.left, t: ((e.clientX - r.left) / r.width) * duration })
+          }}
+          onMouseLeave={() => setHover(null)}>
+          {hover ? <div class="player__hover" style={{ left: hover.x + 'px' }}>{clock(hover.t)}</div> : null}
+          {pieces.done.map(([a, b], i) => <div key={'d' + i} class="player__piece" style={{ left: pct(a), width: pct(b - a) }} />)}
+          {pieces.loading.map(([a, b], i) => <div key={'l' + i} class="player__piece player__piece--loading" style={{ left: pct(a), width: pct(b - a) }} />)}
+          <div class="player__played" style={{ width: pct(duration ? position / duration : 0) }} />
+          <div class="player__knob" style={{ left: pct(duration ? position / duration : 0) }} />
+        </div>
+        <div class="player__times">
+          <span>{clock(position)}</span>
+          <span class="muted">{duration ? '−' + clock(duration - position) + ' · ' + clock(duration) : ''}</span>
+        </div>
+        <div class="player__controls">
+          {controlButtons.map((b, i) => (
+            <button key={b.title} ref={(el) => { if (el) buttons.current[i] = el }} title={b.title}
+              class={'pbtn' + (controls === i ? ' focused' : '')} onClick={() => { b.onClick(); poke() }}>
+              {b.icon}
+              {controls === i ? <span class="pbtn__label">{b.title}</span> : null}
+            </button>
+          ))}
+          {isTV ? null : (
+            <input class="player__volume" type="range" min="0" max="1" step="0.05" value={muted ? 0 : volume}
+              onInput={(e) => { setVolume(Number((e.target as HTMLInputElement).value)); setMuted(false) }} />
+          )}
+          <span class="player__track muted">{curAudio ? trackName(curAudio) : ''}{sub ? ' · субтитры: ' + trackName(sub) : ''}</span>
+        </div>
+      </div>
+
+      {menu === 'audio' ? (
+        <Modal title="Аудиодорожка" onClose={() => setMenu('')}>
+          {tracks && tracks.audio.length ? tracks.audio.map((t) => (
+            <button key={t.n} class={'file' + (t.n === audio ? ' file--on' : '') + (canSwitch || t.n === audio ? '' : ' file--off')} data-f tabIndex={-1}
+              data-autofocus={t.n === audio ? '' : undefined}
+              onClick={() => {
+                if (t.n === audio) return setMenu('')
+                if (!canSwitch) return flash(android ? 'Дорожки переключает плеер приставки' : 'Переключение недоступно: на сервере нет ffmpeg')
+                setMenu('')
+                setAudio(t.n)
+                setOffset(posNow()); setTime(0); setRemux(true); setWaiting(true)
+                flash(trackName(t))
+              }}>
+              <span>{trackName(t)}</span><span class="muted">{trackInfo(t)}</span>
+            </button>
+          )) : <div class="muted">Дорожки ещё не прочитаны</div>}
+          {android ? <div class="muted">Встроенный плеер приложения играет дорожку файла по умолчанию; выбрать другую — в плеере приставки (Настройки → Плеер).</div>
+            : tracks && !tracks.remux ? <div class="muted">Переключение в браузере недоступно (на сервере нет ffmpeg).</div> : null}
+        </Modal>
+      ) : null}
+
+      {menu === 'subs' ? (
+        <Modal title="Субтитры" onClose={() => setMenu('')}>
+          <button class={'file' + (!sub ? ' file--on' : '')} data-f tabIndex={-1} data-autofocus={!sub ? '' : undefined}
+            onClick={() => { setSub(null); setMenu('') }}>Выключены</button>
+          {tracks ? tracks.subs.map((t) => (
+            <button key={(t.file ? 'f' : 'e') + t.n} class={'file' + (sub === t ? ' file--on' : '') + (t.file ? '' : ' file--off')} data-f tabIndex={-1}
+              onClick={() => { if (t.file) { setSub(t); setMenu('') } else flash('Встроенные субтитры — в плеере ТВ') }}>
+              <span>{trackName(t)}</span><span class="muted">{t.file ? 'файл' : 'встроенные'} · {(t.codec || '').toUpperCase()}</span>
+            </button>
+          )) : null}
+          <div class="muted">Встроенные в MKV субтитры браузер показать не может — их покажет плеер ТВ.</div>
+        </Modal>
+      ) : null}
+
+      {failed ? (
+        // a window: the remote moves between its buttons; Back leaves the player, as «Назад»
+        <Modal title="Браузер не может воспроизвести этот поток" onClose={leave}>
+          <div class="errview__text">{/декодирование|формат/.test(failInfo)
+            ? 'Браузер не умеет этот формат видео или звука (часто HEVC, 10 бит, DTS или TrueHD).'
+            : /сеть/.test(failInfo) ? 'Поток оборвался: TorrServer перестал отдавать файл или пропала сеть.'
+              : 'Браузер не смог воспроизвести этот файл.'}</div>
+          <div class="errview__hint">{canSwitch && !remux ? 'Пересоберите для браузера или откройте ссылку в VLC или другом плеере:' : 'Откройте ссылку в VLC или другом плеере:'}</div>
+          {failInfo ? <div class="errview__detail">Подробности: {failInfo}</div> : null}
+          <div class="player__url">{direct}</div>
+          <div class="player__actions">
+            <Button autofocus onClick={() => copyText(direct).then((ok) => flash(ok ? 'Ссылка скопирована' : 'Браузер не дал скопировать — выделите ссылку'))}>Копировать ссылку</Button>
+            {canSwitch && !remux ? <Button onClick={() => { setFailed(false); setRemux(true); setOffset(posNow()); setWaiting(true) }}>Пересобрать для браузера</Button> : null}
+            {remux ? <Button onClick={() => { setFailed(false); setRemux(false); setWaiting(true) }}>Попробовать напрямую</Button> : null}
+            <Button onClick={leave}>Назад</Button>
+          </div>
+        </Modal>
+      ) : null}
+    </div>
+  )
+}
+
+// ---- the launch screen ----
+// LogoMark: the logo (or the title) twice, one over the other — faint, and bright clipped to the filled share of
+// its own width, so the logo is filled exactly as far as the percentage says
+function LogoMark({ logo, title, fill, onLoad }: { logo: string; title: string; fill: number; onLoad?: (e: Event) => void }) {
+  // the logo in its own colours: what is loaded (the left part, as the buffer fills) bright, the rest dimmed
+  const clip = { clipPath: `inset(0 ${Math.round((1 - Math.min(1, Math.max(0, fill))) * 1000) / 10}% 0 0)` }
+  return (
+    <div class="launch__logo-stack">
+      {logo ? (
+        <>
+          <img class="launch__logo-back" src={img('w500', logo)} alt={title} onLoad={onLoad} />
+          <img class="launch__logo-fill" src={img('w500', logo)} alt="" style={clip} />
+        </>
+      ) : (
+        <>
+          <div class="launch__logo-title launch__logo-back">{title}</div>
+          <div class="launch__logo-title launch__logo-fill" style={clip}>{title}</div>
+        </>
+      )}
+    </div>
+  )
+}
+
+// isDark: the logo's visible pixels are dark on average (a dark logo vanishes on our dark screen: a light glow round it)
+function isDark(image: HTMLImageElement): boolean {
+  try {
+    const c = document.createElement('canvas')
+    c.width = 64
+    c.height = Math.max(1, Math.round((64 * image.naturalHeight) / Math.max(1, image.naturalWidth)))
+    const ctx = c.getContext('2d')!
+    ctx.drawImage(image, 0, 0, c.width, c.height)
+    const d = ctx.getImageData(0, 0, c.width, c.height).data
+    let sum = 0, n = 0
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] < 128) continue
+      sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]
+      n++
+    }
+    return n > 0 && sum / n < 80
+  } catch {
+    return false // a tainted canvas: leave the logo as it is
+  }
+}
+
+function Launcher({ item, release, where, phase, progress, stat, speeds, error, choices, remux, audio, box, ext, readyUrl, onChoose, onRetry, onLeave }: {
+  item: Launch['item']; release: Launch['release']; where: string; phase: Phase; progress: number; stat: TorrentStat | null
+  speeds: number[]; error: unknown; choices: TorrentFile[]; remux: boolean; audio?: Track; box?: boolean
+  ext: { kind: External; name: string } | null; readyUrl: string
+  onChoose: (id: number) => void; onRetry: () => void; onLeave: () => void
+}) {
+  const [copied, setCopied] = useState<'' | 'ok' | 'no'>('')
+  // the title's logo from TMDB (Russian first): the card has it; launched without the card — ask for it
+  const [logo, setLogo] = useState((item as Card).logo || '')
+  const [dark, setDark] = useState(false)
+  useEffect(() => {
+    if (!logo && item.id) api.card(item.type, item.id).then((c) => c.logo && setLogo(c.logo), () => {})
+  }, [])
+  const steps: { id: Phase[]; done: string; doing: string }[] = [
+    { id: ['add'], done: 'Раздача добавлена', doing: 'Добавляю раздачу' },
+    { id: ['meta'], done: `Найдено пиров: ${stat ? stat.peers : 0}`, doing: stat && stat.peers ? `Пиров: ${stat.peers}, получаю список файлов` : 'Ищу пиров' },
+    { id: ['tracks'], done: box ? (ext ? 'Откроется во внешнем плеере' : 'Откроется в плеере приставки') : remux ? `Пересобираю для браузера${audio ? ': ' + trackName(audio) : ''}` : 'Дорожки прочитаны', doing: 'Читаю дорожки' },
+    { id: ['buffer'], done: 'Готово', doing: `Буферизация ${Math.round(progress * 100)}%` },
+  ]
+  const order: Phase[] = ['add', 'meta', 'tracks', 'buffer', 'play']
+  const at = order.indexOf(phase === 'choose' || phase === 'error' ? 'meta' : phase === 'ready' || phase === 'away' ? 'play' : phase)
+  const maxSpeed = Math.max(1, ...speeds)
+  const line = speeds.map((s, i) => `${(i / 39) * 100},${30 - (s / maxSpeed) * 28}`).join(' ')
+
+  return (
+    <div class="launch">
+      <button class="backbtn launch__back" title="Назад" onClick={onLeave}><IconArrowBack /></button>
+      {item.backdrop ? <img class="launch__bg" src={img(sized('backdrop', 'w1280'), item.backdrop)} alt="" /> : null}
+      <div class="launch__shade" />
+      <div class="launch__body">
+        {/* the logo twice — faint underneath, and bright in a box as wide as the progress */}
+        <div class={'launch__logo' + (dark ? ' launch__logo--dark' : '')}>
+          <LogoMark logo={logo} title={item.title} fill={progress} onLoad={(e) => setDark(isDark(e.target as HTMLImageElement))} />
+        </div>
+        <div class="launch__pct">{Math.round(progress * 100)}%</div>
+        {where ? <div class="launch__where">{where}</div> : null}
+        {phase === 'away' ? <div class="launch__where muted">Идёт в плеере приставки</div> : null}
+        <Badges list={release.badges} />
+
+        {phase === 'ready' && ext && ext.kind !== 'copy' ? (
+          // no window of ours over Safari's own question: the buttons on the screen, for a «Cancel» there
+          <div class="launch__ext">
+            <div class="launch__where">Открывается в {externalName(ext.kind) || 'плеере'}</div>
+            {copied ? <div class={copied === 'no' ? 'error' : 'muted'}>{copied === 'ok' ? 'Ссылка скопирована — вставьте в плеер' : 'Браузер не дал скопировать'}</div> : null}
+            <div class="player__actions">
+              <Button primary onClick={() => openExternal(ext.kind, readyUrl, ext.name)}>Открыть в {externalName(ext.kind) || 'плеере'}</Button>
+              <Button onClick={() => copyText(readyUrl).then((ok) => setCopied(ok ? 'ok' : 'no'))}>Скопировать ссылку</Button>
+              <Button onClick={onLeave}>Назад</Button>
+            </div>
+          </div>
+        ) : phase === 'ready' ? (
+          <Modal title="Ссылка на поток готова" onClose={onLeave}>
+            <div class="muted">Скопируйте её и откройте в любом плеере (VLC, Infuse, mpv…).</div>
+            <div class="player__url">{readyUrl}</div>
+            {copied ? <div class={copied === 'no' ? 'error' : ''}>{copied === 'ok' ? 'Скопировано — вставьте в плеер' : 'Браузер не дал скопировать — выделите ссылку и скопируйте сами'}</div> : null}
+            <div class="player__actions">
+              <Button primary autofocus onClick={() => copyText(readyUrl).then((ok) => setCopied(ok ? 'ok' : 'no'))}>Скопировать</Button>
+              <Button onClick={onLeave}>Назад</Button>
+            </div>
+          </Modal>
+        ) : phase === 'error' ? (
+          <Modal title={explain(error).title} onClose={onLeave}>
+            <ErrorView e={error} title={false} />
+            <div class="player__actions">
+              {explain(error).settings ? (
+                <Button autofocus onClick={() => go({ name: 'settings', section: 'torrserver' })}>Настройки → TorrServer</Button>
+              ) : null}
+              <Button autofocus={!explain(error).settings} onClick={onLeave}>Выбрать другую раздачу</Button>
+              <Button onClick={onRetry}>Ещё раз</Button>
+            </div>
+          </Modal>
+        ) : phase === 'choose' ? (
+          <Modal title="Выберите файл" onClose={onLeave}>
+            <div class="muted">{where ? 'Не нашёл нужную серию по именам файлов.' : 'В раздаче несколько видео — выберите, какое смотреть.'}</div>
+            <div class="files">
+              {choices.map((f, i) => (
+                <button key={f.id} class="file" data-f tabIndex={-1} data-autofocus={i === 0 ? '' : undefined} onClick={() => onChoose(f.id)}>
+                  <span>{f.name}</span><span class="muted">{sizeText(f.size)}</span>
+                </button>
+              ))}
+            </div>
+          </Modal>
+        ) : (
+          <>
+            <div class="launch__steps">
+              {steps.map((s, i) => (
+                <div key={i} class={'launch__step' + (i < at ? ' launch__step--done' : i === at ? ' launch__step--now' : '')}>
+                  <span class="launch__mark">{i < at ? '✓' : i === at ? '•' : ''}</span>{i < at ? s.done : s.doing}
+                </div>
+              ))}
+            </div>
+            <div class="launch__stats">
+              <span><span class={'dot dot--' + (stat && stat.peers ? 'ok' : 'warn')} /> {stat ? stat.peers : 0} пиров · {stat ? stat.seeders : 0} сидов</span>
+              <span>▼ {speedText(stat ? stat.speed : 0)}</span>
+              <span>{sizeText(stat ? stat.loaded || stat.preloaded : 0)} загружено</span>
+            </div>
+            <svg class="launch__spark" viewBox="0 0 100 32" preserveAspectRatio="none">
+              {speeds.length > 1 ? <polyline points={line} /> : null}
+            </svg>
+            <div class="launch__release">{trackers[release.source] || release.source} · {release.title}</div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}

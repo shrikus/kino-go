@@ -1,0 +1,746 @@
+// KinoGo server API: one small answer per screen (the server trims TMDB and caches everything).
+import { framed } from './shell'
+import type { Settings } from './store'
+
+export type Kind = 'movie' | 'tv'
+
+export interface Item {
+  id: ItemId
+  type: Kind
+  title: string
+  original?: string
+  year?: string
+  poster?: string
+  backdrop?: string
+  rating?: number
+  role?: string // a person's filmography: whom they played, what they did there
+}
+
+// ItemId: a title's id — TMDB's a number; another catalog's a string with its prefix ("kp-123": Kinopoisk, a title
+// TMDB does not know)
+export type ItemId = number | string
+
+// catalogs: where a prefixed id's card and seasons come from (the prefix → the server's path)
+const catalogs: Record<string, string> = { kp: '/m/ratings/kp' }
+// catalogOf: the catalog's path and its own id of a prefixed id (null: TMDB's)
+export function catalogOf(id: ItemId): { base: string; id: string } | null {
+  if (typeof id === 'number') return null
+  const m = /^([a-z]+)-(.+)$/.exec(id)
+  return m && catalogs[m[1]] ? { base: catalogs[m[1]], id: m[2] } : null
+}
+
+export interface Row {
+  id: string
+  title: string
+  icon?: 'fire' | 'top' | 'star' // a round icon before the title
+  photo?: string // a person's row: their photo
+  wide?: boolean // wide cards
+  items: Item[]
+}
+
+export interface Season {
+  n: number
+  name: string
+  episodes: number
+  year?: string
+  poster?: string
+}
+
+export interface Card extends Item {
+  overview?: string
+  tagline?: string
+  genres?: string[]
+  countries?: string[]
+  runtime?: number
+  votes?: number
+  imdb?: string
+  status?: string
+  seasons?: Season[]
+  trailers?: { key: string; name: string; lang?: string }[] // lang: the trailer's (ru, en)
+  cast?: string[]
+  actors?: { id: number; name: string; photo?: string; role?: string }[] // with photos and roles
+  makers?: { id: number; name: string; photo?: string; role?: string }[] // directors, a series' creators
+  directors?: string[]
+  logo?: string
+  related?: Item[]
+  shots?: string[] // KinoDB: the release's screenshots (an episode without a frame of its own takes one)
+  more?: boolean // KinoDB's card, TMDB's not in the server's cache yet: api.cardMore brings what it lacks
+}
+
+// fillCard: what KinoDB's card lacks, from TMDB's (as the server's Card.fill)
+export function fillCard(c: Card, t: Card): Card {
+  const out: Card = { ...c, related: t.related, more: false }
+  if (t.trailers && t.trailers.length) out.trailers = t.trailers
+  if (!out.logo) out.logo = t.logo
+  if (!out.runtime) out.runtime = t.runtime
+  if (!out.backdrop) out.backdrop = t.backdrop
+  if (!out.poster) out.poster = t.poster
+  if (!out.overview) out.overview = t.overview
+  if (!(out.actors && out.actors.length) && !(out.makers && out.makers.length)) {
+    Object.assign(out, { cast: t.cast, actors: t.actors, makers: t.makers, directors: t.directors })
+  }
+  return out
+}
+
+// Markers: a film's or an episode's parts in seconds (credits' end 0: to the end)
+// Fact: one of Kinopoisk's facts of a title, plain text
+export interface Fact {
+  text: string
+  blooper?: boolean // «Ошибки в фильме»
+  spoiler?: boolean
+}
+
+export interface Markers {
+  intro?: [number, number]
+  recap?: [number, number]
+  credits?: [number, number]
+}
+
+export interface Episode {
+  n: number
+  name: string
+  overview?: string
+  still?: string
+  date?: string
+  runtime?: number
+  rating?: number
+}
+
+export interface Features {
+  res: number
+  hdr?: string
+  audio?: string
+  source?: string
+  voice?: string
+  '3d'?: string
+  seasons: [number, number]
+  episodes: [number, number]
+  ep_total?: number
+  name?: string // the names alone ("Гангстерленд / MobLand"): what the list shows
+  editions?: string[] // IMAX, Режиссёрская, Open Matte…
+  tracks?: TitleTrack[] // every voice-over the title lists
+  voices?: string[] // who voiced it: studios and authors the title names
+}
+
+// TitleTrack: an audio kind the release's title lists (rank's parse): dub | mvo | dvo | avo | vo | orig | sub
+export interface TitleTrack {
+  kind: string
+  lang?: string
+  n: number
+}
+
+// Probe: a release's real tracks, read from a TorrServer by some client and kept on the server for everybody
+export interface Probe {
+  hash: string
+  file?: string
+  duration?: number
+  video?: string
+  audio: Track[]
+  subs: Track[]
+  at: number
+  // from the release's file list: video files, seasons and episodes in their names
+  videos?: number
+  seasons?: [number, number]
+  episodes?: [number, number]
+  ep_count?: number
+}
+
+export interface Release {
+  match?: { ok: boolean; reason?: string }
+  freeleech?: 'gold' | 'silver' // the tracker does not count the download (gold) or counts half (silver)
+  source: string
+  title: string
+  link: string
+  magnet?: string
+  hash?: string // the info hash when the tracker lists it
+  ref: string // "<source>|<path>": the same release for everybody
+  details?: string
+  size: number
+  seeders: number
+  leechers: number
+  date?: string
+  score: number
+  badges: string[]
+  features: Features
+}
+
+export interface WatchResult {
+  items: Release[]
+  found: number
+  took_ms: number
+  sources: { id: string; results: number; error?: string }[]
+}
+
+export interface TorrentFile {
+  id: number
+  name: string
+  path: string
+  size: number
+  video: boolean
+  season?: number
+  episode?: number
+}
+
+export interface PlayResult {
+  hash: string
+  files: TorrentFile[]
+  file: number
+  stream: string
+  alt?: string // the same at the home address (torr.ts Target.alt)
+  peers: number
+  seeders: number
+}
+
+export interface Track {
+  n: number
+  lang?: string
+  title?: string
+  voice?: string // the studio or author the title stands for ("Jaskier", "Дубляж")
+  codec?: string
+  channels?: number
+  kbps?: number // the bit rate, when the file says it
+  profile?: string
+  default?: boolean
+  file?: boolean
+  forced?: boolean // forced subtitles: only the signs and foreign speech
+}
+
+export interface Tracks {
+  duration: number
+  video?: string
+  audio: Track[]
+  subs: Track[]
+  browser: boolean
+  remux: boolean
+}
+
+export interface TorrentStat {
+  status: string
+  peers: number
+  total_peers: number
+  seeders: number
+  speed: number
+  upload: number
+  preloaded: number
+  preload_size: number
+  loaded: number
+  size: number
+}
+
+export interface Person {
+  id: number
+  name: string
+  photo?: string
+  known?: string
+}
+
+export interface PersonPage {
+  id: number
+  name: string
+  photo?: string
+  bio?: string
+  born?: string
+  died?: string
+  place?: string
+  gender?: number // 1 a woman, 2 a man
+  rows: Row[]
+  roles?: { id: string; title: string; items: Item[] }[] // the filmography by role: Актёр, Режиссёр, Сценарист…
+}
+
+export interface Genre {
+  id: string
+  title: string
+  backdrop?: string
+}
+
+// TrackerAccount: a tracker's account as the server shows it (the password never comes back)
+// RadioStation: a station of the server's radio (modules/radio): logo and stream as this page asks for them
+export interface RadioStation {
+  id: string
+  title: string
+  tooltip?: string
+  genres?: string[]
+  logo?: string
+  stream: string
+}
+
+export interface TrackerAccount {
+  id: string
+  name: string
+  private: boolean
+  login: boolean // KinoGo logs in itself; else a session cookie from a browser
+  enabled: boolean
+  adult?: boolean
+  username?: string
+  password_set: boolean
+  cookie_set: boolean
+  user_agent?: string // the browser's the cookie goes with
+  browser?: boolean // the server has a browser to log in with by hand (BrowserLogin)
+  freeleech?: boolean // the site marks freeleech releases
+  fl_only?: boolean // this user takes only those
+  healthy: boolean
+  error?: string
+  own?: boolean // a private tracker an admin has not opened to this user: their account alone, live searches, no shared cache
+  lent?: boolean // worked with the server's account an admin lent (none of the user's own)
+  site: string // the address it is asked at now
+  mirrors?: string[] // the addresses it is known to answer at
+}
+
+// TsTorrent: a torrent TorrServer holds
+export interface TsTorrent {
+  hash: string
+  title: string
+  poster?: string
+  size: number
+  status: string
+  active: boolean
+  peers: number
+  seeders: number
+  speed: number
+}
+
+// FoundTS: a TorrServer found in a network (by the browser, or the box's through AndroidJS)
+export interface FoundTS {
+  url: string
+  version: string
+  login: boolean
+}
+
+// TsSettings: the shared TorrServer as the server keeps it (where it is, its login); TorrServer's own settings the
+// client reads from TorrServer itself (torr.ts)
+export interface TsSettings {
+  url: string
+  default_url: string
+  public_url?: string
+  default_public_url?: string
+  backup_url?: string // the backup TorrServer, taken when the first does not answer
+  backup_public_url?: string
+  backup_user?: string
+  backup_has_password?: boolean
+  user?: string
+  has_password?: boolean
+  save_db: boolean
+  error?: string
+}
+
+export class ApiError extends Error {
+  constructor(message: string, public status: number, public body: any) {
+    super(message)
+  }
+}
+
+const memo = new Map<string, Promise<unknown>>()
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  // in our Samsung TV app's frame: said, so the server sets its cookies for a frame (SameSite=None)
+  if (framed) init = { ...init, headers: { ...(init?.headers as Record<string, string>), 'X-KinoGo-Frame': '1' } }
+  const r = await fetch(url, init)
+  const body = await r.json().catch(() => ({}))
+  // the session is gone (or never was): the app shows the login
+  if (r.status === 401 && !url.startsWith('/api/auth')) window.dispatchEvent(new Event('kg-auth'))
+  if (!r.ok) throw new ApiError((body && body.error) || r.statusText, r.status, body)
+  return body as T
+}
+
+const post = <T,>(url: string, body: unknown) =>
+  request<T>(url, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } })
+
+// get caches successful answers for the session (screens come back instantly)
+function get<T>(url: string, cache = true): Promise<T> {
+  if (cache && memo.has(url)) return memo.get(url) as Promise<T>
+  const p = request<T>(url)
+  if (cache) {
+    memo.set(url, p)
+    p.catch(() => memo.delete(url))
+  }
+  return p
+}
+
+const q = encodeURIComponent
+
+// AuthState: what the server says about this device's access
+export interface AuthState {
+  setup: boolean // no user yet
+  ip?: string // this device's address as the server sees it (a home one tells the network to look for TorrServer in)
+  setup_allowed: boolean // and this device may set it (home network)
+  authed: boolean // the API is open to this device
+  session: boolean // logged in with the password (not only let in as the home network)
+  lan: boolean
+  lan_trusted: boolean
+  guest: boolean // the guest login is on
+  accounts: string[] // the users logged in on this device: switching needs no password
+  user?: { name: string; admin: boolean; key: string /* "" when let in by the home pass (no session of their own) */; guest: boolean; avatar?: string; kids?: boolean; age?: number } // who this device is now
+  pin?: boolean // the parents' PIN is set (leaving a children's profile takes it)
+  avatars?: Record<string, string> // the pictures of the users above ("style:seed")
+}
+
+// TrackerAccess: a tracker as an admin sees it for a user — open to them, switched on by them
+export interface TrackerAccess {
+  id: string
+  name: string
+  private: boolean
+  adult?: boolean
+  allowed: boolean
+  enabled: boolean
+  locked?: boolean // can never be opened to this user (a children's profile: private and 18+ ones)
+}
+
+// UserEntry: a user in the admins' list
+export interface UserEntry {
+  name: string
+  admin: boolean
+  created: number
+  me: boolean
+  owner?: boolean // the oldest admin: the server's own tracker accounts, the config's TorrServer and the home pass act as them
+  avatar?: string
+  kids?: boolean // a children's profile
+  age?: number // its age limit: 0, 6, 12, 16
+}
+
+// TrackersIndex: the index here (what searches and the master database brought) and this user's switch
+export interface TrackersIndex {
+  releases: number
+  mine: boolean
+}
+
+// ReplicaSettings: the master database this server reads (admins): its account there; password — set or not
+export interface ReplicaSettings {
+  url: string
+  anon_key: boolean
+  login: string
+  password: boolean
+  on: boolean
+  status: { at?: number; error?: string }
+}
+
+// KinoDBCounts: KinoDB's parts here
+export interface KinoDBCounts {
+  titles: number
+  persons: number
+  credits: number // titles with their people
+  seasons: number // seasons with their episodes
+  episodes: number
+  marks: number // films and episodes with the intro's and credits' markers
+  tmdb?: number // titles with TMDB's card kept (their related, trailers, logo)
+  calendar?: number
+  bytes?: number
+}
+
+// DeviceInfo: one of the user's devices (settings: its own document — see store.ts; somebody else's come without)
+export interface DeviceInfo {
+  id: string
+  name: string
+  auto: string
+  kind?: 'phone' | 'tablet' | 'tv' | 'computer'
+  ip: string
+  seen: number
+  users: string[]
+  current: boolean
+  settings?: Record<string, any> | null
+}
+
+// TvSource: a playlist as the server has it loaded
+export interface TvSource {
+  key: string
+  channels: number
+  groups: number
+  error?: string
+  loaded?: number
+  loading?: boolean
+}
+
+export interface TvChannel {
+  id: string
+  name: string
+  logo?: string
+  group: string
+  archive?: number
+}
+
+export interface TvProg {
+  start: number // unix seconds
+  stop: number
+  title: string
+  desc?: string
+}
+
+export const api = {
+  auth: () => request<AuthState>('/api/auth'),
+  devices: (all = false) => get<DeviceInfo[]>('/api/devices' + (all ? '?all=1' : ''), false),
+  setDevice: (id: string, body: { name?: string; settings?: Record<string, any>; copy_from?: string }) => post<DeviceInfo>('/api/devices/' + id, body),
+  unlinkDevice: (id: string, user?: string, pin?: string) => post<{}>(`/api/devices/${id}/unlink`, { user, pin }),
+  pairStart: (pin?: string) => post<{ code: string; token: string; expires: number }>('/api/auth/pair', pin ? { pin } : {}),
+  pairPoll: (token: string) => get<{ state: 'wait' | 'ok' | 'gone' }>('/api/auth/pair/' + token, false),
+  pairConfirm: (code: string, from: string, as = '') => post<{}>('/api/pair', { code, from, as }),
+  pairInfo: (code: string) => get<{ auto: string; kind: string; ip: string; age: number }>('/api/pair/' + code, false),
+  tvOpen: (url: string, epg: string) => post<TvSource>('/m/iptv/open', { url, epg }),
+  tvRefresh: (key: string) => post<TvSource>('/m/iptv/refresh', { key }),
+  tvLegacy: () => get<{ id: string; name?: string; url: string; epg?: string; on: boolean }[]>('/m/iptv/legacy', false),
+  tvChannels: (keys: string[]) => get<{ groups: string[]; channels: TvChannel[] }>('/m/iptv/channels?keys=' + keys.join(','), false),
+  tvNow: (keys: string[]) => get<Record<string, { now?: TvProg; next?: TvProg }>>('/m/iptv/now?keys=' + keys.join(','), false),
+  tvGuide: (id: string) => get<TvProg[]>('/m/iptv/guide/' + encodeURIComponent(id), false),
+  tvPlay: (id: string) => get<{ url: string; direct: string }>('/m/iptv/play/' + encodeURIComponent(id), false),
+  // shared playlists (an admin's, marked «общий»): an admin gets them with their addresses, a user they are shared
+  // with their keys only (opened on the server), anybody else none
+  tvShared: () => get<{ key: string; name: string; url?: string; epg?: string }[]>('/m/iptv/shared', false),
+  setTvShared: (url: string, epg: string, name: string, on: boolean) => post<{ key: string; on: boolean }>('/m/iptv/shared', { url, epg, name, on }),
+  tvShare: (user: string) => get<{ on: boolean }>(`/m/iptv/share?user=${encodeURIComponent(user)}`, false),
+  setTvShare: (user: string, on: boolean) => post<{ on: boolean }>('/m/iptv/share', { user, on }),
+  health: () => get<{ version: string }>('/api/health', false),
+  authSetup: (name: string, password: string, guest: boolean) => post<{}>('/api/auth/setup', { name, password, guest }),
+  authLogin: (name: string, password: string) => post<{}>('/api/auth/login', { name, password }),
+  authGuest: (pin?: string) => post<{}>('/api/auth/guest', pin ? { pin } : {}),
+  authSwitch: (name: string, pin?: string) => post<{}>('/api/auth/switch', { name, pin }),
+  users: () => get<{ guest: boolean; pin: boolean; owner?: string; users: UserEntry[] }>('/api/users', false),
+  addUser: (name: string, password: string, admin: boolean, kids = false) => post<{ name: string }>('/api/users', { name, password, admin, kids }),
+  setPin: (pin: string) => post<{}>('/api/users/pin', { pin }),
+  tunables: () => get<Tunable[]>('/api/tunables', false),
+  setTunable: (key: string, value: string) => post<{ key: string; value: string }>('/api/tunables', { key, value }),
+  restart: () => post<{ ok: boolean }>('/api/restart', {}),
+  trackersIndex: () => get<TrackersIndex>('/m/trackers/index', false),
+  replicaSettings: () => get<ReplicaSettings>('/m/replica/settings', false),
+  setReplica: (body: Partial<{ url: string; anon_key: string; login: string; password: string }>) => post<ReplicaSettings>('/m/replica/settings', body),
+  setMyTrackersIndex: (on: boolean) => post<TrackersIndex>('/m/trackers/index/mine', { on }),
+  // runSync: take from every source now, or from one (id)
+  setAvatar: (avatar: string) => post<{}>('/api/auth/avatar', { avatar }),
+  setUser: (name: string, body: { name?: string; password?: string; admin?: boolean; kids?: boolean; age?: number; avatar?: string }) => post<{}>('/api/users/' + encodeURIComponent(name), body),
+  removeUser: (name: string) => request<{}>('/api/users/' + encodeURIComponent(name), { method: 'DELETE' }),
+  setGuest: (on: boolean) => post<{ guest: boolean }>('/api/users/guest', { on }),
+  trackerAccess: (user: string) => get<TrackerAccess[]>(`/m/trackers/access?user=${encodeURIComponent(user)}`, false),
+  setTrackerAccess: (user: string, id: string, allowed: boolean) => post<{}>('/m/trackers/access', { user, id, allowed }),
+  // the server's accounts lent to a user: private trackers opened to them through the owner's logins (admins)
+  trackerLend: (user: string) => get<{ on: boolean }>(`/m/trackers/lend?user=${encodeURIComponent(user)}`, false),
+  setTrackerLend: (user: string, on: boolean) => post<{ on: boolean }>('/m/trackers/lend', { user, on }),
+  authLogout: (pin?: string) => post<{}>('/api/auth/logout', { pin }),
+  authPassword: (old: string, next: string) => post<{}>('/api/auth/password', { old, new: next }),
+  authLan: (trusted: boolean) => post<{ lan_trusted: boolean }>('/api/auth/lan', { trusted }),
+  home: (cat = '', page = 0, genre = '') => get<{ rows: Row[]; more: boolean }>(`/m/tmdb/home?cat=${cat}&page=${page}${genre ? '&genre=' + genre : ''}`),
+  discover: (kind: Kind, params: Record<string, string>, page: number) =>
+    get<{ items: Item[]; more: boolean }>(`/m/tmdb/discover/${kind}?page=${page}&` + new URLSearchParams(params).toString()),
+  persons: (page: number) => get<{ persons: Person[]; more: boolean }>(`/m/tmdb/persons?page=${page}`),
+  person: (id: number) => get<PersonPage>(`/m/tmdb/person/${id}`),
+  genres: () => get<Record<Kind, Genre[]>>('/m/tmdb/genres'),
+  card(type: Kind, id: ItemId) {
+    const c = catalogOf(id)
+    // ?v: another catalog's card changes its shape now and then (v2: people with photos) — a browser keeps the old an hour
+    return get<Card>(c ? `${c.base}/card/${c.id}?v=2` : `/m/tmdb/card/${type}/${id}`)
+  },
+  // probeWalk: the server's tracks walk through the owner's TorrServer (an admin's): its settings and where it stands
+  probeWalk: () => get<ProbeWalk>('/m/torrserver/probewalk', false),
+  setProbeWalk: (s: Partial<ProbeWalk['settings']>) => post<ProbeWalk>('/m/torrserver/probewalk', s),
+  // cardMore: TMDB's card of a title whose card came from KinoDB (more): its related, trailers, logo
+  cardMore: (type: Kind, id: ItemId) => get<Card>(`/m/tmdb/card/${type}/${id}?src=tmdb`),
+  // nextEpisodes: each series' next episode from KinoDB (TMDB's and Kinopoisk's series); KinoDB off — TMDB's alone
+  nextEpisodes: (ids: ItemId[]) => {
+    type Next = Record<string, { date?: string; s?: number; e?: number; name?: string; ended?: boolean }>
+    const list = ids.filter((i) => (typeof i === 'number' && i > 0) || (typeof i === 'string' && i.startsWith('kp-')))
+    return get<Next>('/m/kinodb/next?ids=' + list.join(','), false).catch(() => get<Next>('/m/tmdb/next?ids=' +
+      list.filter((i) => typeof i === 'number').join(','), false))
+  },
+  // calendar: the films and series coming out in the next days (KinoDB; known: the ones with a Russian name and a poster)
+  calendar: (days = 30, known = true) => get<(Item & { date: string })[]>(`/m/kinodb/calendar?days=${days}${known ? '&known=1' : ''}`, false),
+  // trailerFor: of a card's trailers the first YouTube shows wide and lets be embedded ("" — none: no Shorts, no
+  // error); a screen held upright (a phone) — a tall one (Shorts) first
+  trailerFor: (keys: string[], tall: boolean) =>
+    get<{ key: string; tall: boolean }>('/m/tmdb/trailer?keys=' + keys.map(encodeURIComponent).join(',') + (tall ? '&tall=1' : ''), false),
+  // kpTrailers: a title's Russian-voiced trailers on Kinopoisk (by its Kinopoisk id) — asked when TMDB has none; one
+  // plays from /m/ratings/kp/trailer/{id}/index.m3u8 (through the server)
+  kpTrailers: (kp: number) => get<{ trailers: { id: number; name: string }[] }>('/m/ratings/kp/trailers/' + kp, false),
+  // KinoDB (the server's own catalog): its state and its aggregator's key (admins)
+  kinodbStatus: () => get<{ key_set: boolean; blocked_until?: number; counts?: KinoDBCounts; calendar?: { day: string; done: number }; titles: number; persons?: number; with_credits?: number; with_seasons?: number; episodes?: number; films: number; series: number; deleted?: number; merged?: number
+    conflicts?: number; error?: string; fill?: { page: number; started: number; done: number; taken: number; kind?: string; year?: number; sweep?: boolean; swept?: number }
+    feed?: { at: number; taken: number }
+    check?: { at: number; orphans: number; loops: number; tmdb_dups: number; db: string; fixed: number } }>('/m/kinodb/status', false),
+  season(id: ItemId, n: number) {
+    const c = catalogOf(id)
+    return get<{ n: number; name: string; episodes: Episode[] }>(c ? `${c.base}/season/${c.id}/${n}` : `/m/tmdb/season/${id}/${n}`)
+  },
+  // reactionAdd: the viewer's CUB reaction, sent by the server (CUB is blocked where many viewers are)
+  reactionAdd: (kind: string, id: number | string, type: string, uid: string) => post<{ ok: boolean }>(`/m/reactions/${kind}/${id}/${type}`, { uid }),
+  // kinodbSearch: KinoDB's titles by name (the server's own catalog: TMDB's, Kinopoisk's and IMDb's in one, the most
+  // voted first) as the client's items — a title opens by TMDB's id, else Kinopoisk's ("kp-…"), as cards do now
+  // kinodbPeople: KinoDB's people by name (two words at least), those in the most titles first
+  kinodbPeople: (text: string) => get<{ tmdb: number; ru: string; en: string; photo: string; titles: number }[]>(`/m/kinodb/people?q=${q(text)}`)
+    .then((rows) => rows.map((r): Person => ({ id: r.tmdb, name: r.ru || r.en, photo: r.photo || undefined }))),
+  kinodbSearch: (text: string) => get<{ uid: string; kind: Kind; ru: string; en: string; orig: string; year: number; poster: string
+    rating: number; ids: { tmdb?: number; kp?: number } }[]>(`/m/kinodb/search?limit=60&q=${q(text)}`).then((rows) => ({
+    items: rows.filter((r) => r.ids.tmdb || r.ids.kp).map((r): Item => {
+      const title = r.ru || r.en || r.orig
+      return {
+        id: r.ids.tmdb || 'kp-' + r.ids.kp, type: r.kind, title, original: r.orig && r.orig !== title ? r.orig : undefined,
+        year: r.year ? String(r.year) : undefined, poster: r.poster || undefined, rating: r.rating || undefined,
+      }
+    }),
+  })),
+
+  // markers: where a film's or an episode's intro, recap and end credits are (KinoDB; seconds) — the player's skip
+  markers(item: Item, season?: number, episode?: number, duration?: number) {
+    const p = [`kind=${item.type === 'tv' ? 'tv' : 'movie'}`, `season=${season || 0}`, `episode=${episode || 0}`,
+      `duration=${Math.round(duration || 0)}`]
+    if (typeof item.id === 'number') p.push(`tmdb=${item.id}`)
+    else if (item.id.startsWith('kp-')) p.push(`kp=${item.id.slice(3)}`)
+    else return Promise.resolve({} as Markers)
+    return get<Markers>('/m/kinodb/markers?' + p.join('&'), false)
+  },
+
+  // facts: Kinopoisk's «Знаете ли вы, что…» and «Ошибки в фильме» of a title (kino-db answers, through the server) —
+  // by its TMDB id or Kinopoisk's, and the Kinopoisk and IMDb ids the card knows
+  facts(item: Item, kp?: number, imdb?: string) {
+    const p = [`kind=${item.type === 'tv' ? 'tv' : 'movie'}`]
+    if (typeof item.id === 'number') p.push(`tmdb=${item.id}`)
+    else if (item.id.startsWith('kp-')) p.push(`kp=${item.id.slice(3)}`)
+    if (kp && !p.some((x) => x.startsWith('kp='))) p.push(`kp=${kp}`)
+    if (imdb) p.push(`imdb=${q(imdb)}`)
+    return get<{ facts: Fact[] }>('/m/ratings/facts?' + p.join('&'), false).then((r) => r.facts || [])
+  },
+  // personFacts: Kinopoisk's «Знаете ли вы, что…» of a person (found there by the name and the birthday; kino-db answers)
+  personFacts: (id: number, name: string, born?: string) =>
+    get<{ facts: Fact[] }>('/m/ratings/person-facts?' + new URLSearchParams({ tmdb: String(id), name, born: born || '' }).toString(), false)
+      .then((r) => r.facts || []),
+
+  // warmMarkers: series' seasons ("1399:2", "kp-123:1") whose markers the server asks ahead, behind (KinoDB)
+  warmMarkers: (items: string[]) => items.length
+    ? get<{ asked: number }>('/m/kinodb/markers/warm?items=' + encodeURIComponent(items.slice(0, 40).join(',')), false).catch(() => ({ asked: 0 }))
+    : Promise.resolve({ asked: 0 }),
+
+  watch(item: Item, season?: number, episode?: number, prefs?: Settings, all = false) {
+    const p = [`title=${q(item.title)}`, `original_title=${q(item.original || '')}`, `year=${item.year || ''}`,
+      `serial=${item.type === 'tv' ? 1 : 0}`]
+    if (season) p.push(`season=${season}`)
+    if (episode) p.push(`episode=${episode}`)
+    // the card's ids: KinoDB's names of it count as the card's (a release named in English, say)
+    if (typeof item.id === 'number') p.push(`tmdb=${item.id}`)
+    else if (item.id.startsWith('kp-')) p.push(`kp=${item.id.slice(3)}`)
+    const imdb = (item as Card).imdb
+    if (imdb) p.push(`imdb=${q(imdb)}`)
+    if (prefs && prefs.watchFrom === 'live') p.push('from=live')
+    if (prefs) {
+      p.push(`max_res=${prefs.maxRes}`, `min_seeders=${prefs.minSeeders}`)
+      if (prefs.original) p.push('original=1')
+      if (prefs.threeD) p.push('3d=1')
+    }
+    if (all) p.push('all=1')
+    return get<WatchResult>('/m/watch/search?' + p.join('&'), false)
+  },
+
+  // the shared TorrServer's file remuxed by the server for a browser (hevc: the video is HEVC — the client knows it)
+  remuxUrl: (hash: string, file: number, audio: number, t: number, hevc: boolean, backup?: boolean) =>
+    `/m/torrserver/remux/${hash}/${file}?audio=${audio}&t=${Math.floor(t)}${hevc ? '&hevc=1' : ''}${backup ? '&ts=backup' : ''}`,
+
+  trackers: () => get<any[]>('/m/trackers/status', false),
+  radioStations: () => get<{ stations: RadioStation[]; genres: string[]; off?: boolean }>('/m/radio/stations', false),
+  // the radio switched on or off for a user (admins; the guest login: "guest")
+  radioShare: (user: string) => get<{ on: boolean }>(`/m/radio/share?user=${encodeURIComponent(user)}`, false),
+  setRadioShare: (user: string, on: boolean) => post<{ on: boolean }>('/m/radio/share', { user, on }),
+  radioLoad: (text: string) => request<{ count: number }>('/m/radio/stations', { method: 'POST', body: text, headers: { 'Content-Type': 'application/json' } }),
+  radioClear: () => request<{ count: number }>('/m/radio/stations', { method: 'DELETE' }),
+  tsWhere: () => get<{ url: string; stream: string; auth?: string; save_db?: boolean; public?: string
+    backup?: { url: string; stream: string; auth?: string; public?: string } }>('/m/torrserver/where', false),
+  // ask: a play — several big videos and no season or episode named: the viewer chooses (404 with the files)
+  pick: (body: { files: unknown[]; season?: number; episode?: number; file?: number; ask?: boolean }) => post<{ files: TorrentFile[]; file: number }>('/m/torrserver/pick', body),
+  tracksFrom: (body: { probe: unknown; files: unknown[]; shared: boolean }) => post<Tracks>('/m/torrserver/tracks', body),
+  probeSave: (body: { hash: string; ref?: string; file?: string; probe: unknown; files: unknown[]; clpi?: string }) => post<Probe>('/m/torrserver/probe', body),
+  probes: (body: { hashes: string[]; refs: string[] }) => post<{ hash: Record<string, Probe>; ref: Record<string, Probe> }>('/m/torrserver/probes', body),
+  cache: () => get<any>('/api/cache/stats', false),
+  probesCount: () => get<{ probes: number; audio?: number; subs?: number; master?: { probes: number; audio: number; subs: number } }>('/m/torrserver/probes/count', false),
+  accounts: () => get<TrackerAccount[]>('/m/trackers/accounts', false),
+  setEnabled: (id: string, on: boolean) => post<TrackerAccount>('/m/trackers/enabled', { id, on }),
+  setFLOnly: (id: string, on: boolean) => post<TrackerAccount>('/m/trackers/freeleech', { id, on }),
+  setTrackerSite: (id: string, site: string) => post<TrackerAccount>('/m/trackers/' + id + '/site', { site }),
+  trackerSites: (id: string) => get<{ site: string; state: 'ok' | 'cloudflare' | 'down'; ms?: number; status?: number }[]>('/m/trackers/' + id + '/sites', false),
+  setAccount: (body: { id: string; username?: string; password?: string; cookie?: string; user_agent?: string }) =>
+    post<TrackerAccount>('/m/trackers/accounts', body),
+  // the server's browser on a tracker's login page (ui/browserlogin.tsx)
+  remoteStart: (id: string) => post<{ token: string; width: number; height: number }>('/m/trackers/' + id + '/browser', {}),
+  remoteState: (id: string, token: string) => get<{ logged_in: boolean; url: string }>('/m/trackers/' + id + '/browser/state?token=' + token, false),
+  remoteInput: (id: string, body: Record<string, unknown>) => post<{}>('/m/trackers/' + id + '/browser/input', body),
+  remoteDone: (id: string, token: string, force?: boolean) => post<TrackerAccount>('/m/trackers/' + id + '/browser/done', { token, force }),
+  remoteClose: (id: string, token: string) => post<{}>('/m/trackers/' + id + '/browser/close', { token }),
+  tsSettings: () => get<TsSettings>('/m/torrserver/settings', false),
+  setTsSettings(body: { url?: string; public_url?: string; user?: string; password?: string; save_db?: boolean; ts?: Record<string, number | boolean>
+    backup_url?: string; backup_public_url?: string; backup_user?: string; backup_password?: string }) {
+    return request<TsSettings>('/m/torrserver/settings', {
+      method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' },
+    })
+  },
+}
+
+// imgWay: this device's picture quality (Settings → Картинки), read again at most every 3 s. The pictures come through
+// the server (its cache; it takes them from the master database's side)
+let imgWay: { step: number; at: number } | null = null
+function imgMode() {
+  if (!imgWay || Date.now() - imgWay.at > 3000) {
+    let s: { imgQuality?: string } = {}
+    try { s = JSON.parse(localStorage.getItem('kg_device') || '{}') } catch { /* defaults */ }
+    imgWay = { step: imgStep(s.imgQuality), at: Date.now() }
+  }
+  return imgWay
+}
+
+// imgStep: the quality as a step — unset: high on a computer or a phone, the screen's own on a TV (its graphics
+// decode big posters slowly, row after row)
+function imgStep(q?: string): number {
+  if (q === 'low') return -1
+  if (q === 'mid') return 0
+  if (q === 'high') return 1
+  return document.documentElement.classList.contains('mode-tv') ? 0 : 1
+}
+
+// sized: a picture's TMDB size moved a step along its own kind's sizes by the device's picture quality (Настройки →
+// Каталог и рейтинги → Качество картинок: низкое — a step smaller, среднее — the screen's own, высокое (the default) — a step bigger)
+const ladders = { poster: ['w185', 'w342', 'w500', 'w780', 'original'], backdrop: ['w300', 'w500', 'w780', 'w1280', 'original'] }
+export function sized(kind: keyof typeof ladders, base: string): string {
+  const l = ladders[kind], i = l.indexOf(base), step = imgMode().step
+  return i < 0 || !step ? base : l[Math.max(0, Math.min(l.length - 1, i + step))]
+}
+// posterSize: the poster size for a picture shown h CSS pixels tall on this screen (its pixel density counted) — no
+// bigger than the screen shows (a poster is 1.5 times as tall as its width: w500 750 px, w780 1170 px)
+export function posterSize(h: number): string {
+  const px = h * (window.devicePixelRatio || 1)
+  return sized('poster', px <= 513 ? 'w342' : px <= 750 ? 'w500' : px <= 1170 ? 'w780' : 'original')
+}
+
+// rowPoster: the size of a row's poster (the card's first picture reuses it: it is already loaded). On a TV w185 at the
+// screen's own quality: a box decodes a poster as its row slides in and holds the frame until it is done — w342 took
+// 20 ms each on a Zidoo and stalled a step down 150–330 ms; w185 (a quarter of the pixels) all stay decoded.
+// «Качество картинок → высокое» brings w342 back
+export const rowPoster = () => sized('poster', document.documentElement.classList.contains('mode-tv') ? 'w185' : 'w342')
+
+export const img = (size: string, path?: string) => {
+  if (!path) return ''
+  // the server's own picture (another catalog's: Kinopoisk's poster) — two sizes, a row's and the rest
+  if (path.startsWith('/m/')) return /^w(92|154|185|342)$/.test(size) && path.includes('/poster/') ? path + '?small=1' : path
+  return `/img/${size}${path}`
+}
+
+// imgFallback: a picture that did not come is hidden — a browser draws a broken one's sign in its place (Safari: a
+// «?» in a frame)
+export function imgFallback() {
+  document.addEventListener('error', (e) => {
+    const el = e.target as HTMLImageElement
+    if (el && el.tagName === 'IMG') el.style.visibility = 'hidden'
+  }, true)
+}
+
+export function sizeText(bytes: number) {
+  if (bytes >= 1 << 30) return (bytes / (1 << 30)).toFixed(1) + ' ГБ'
+  if (bytes >= 10 << 20) return Math.round(bytes / (1 << 20)) + ' МБ'
+  if (bytes >= 1 << 20) return (bytes / (1 << 20)).toFixed(1) + ' МБ'
+  return Math.round(bytes / (1 << 10)) + ' КБ'
+}
+
+// needsPin: the server refused for the parents' PIN — the request comes from a children's profile and leaves it
+// (switching, logging out, a guest, a pairing code, unlinking a device): ask for the PIN, then send it again with it
+export const needsPin = (e: unknown) => e instanceof ApiError && e.status === 403 && /PIN/.test(e.message)
+
+// Tunable: a timeout or a limit an admin sets (Settings → Таймауты); value — what is in force after a restart
+export type Tunable = {
+  key: string; group: string; name: string; hint?: string; kind: 'duration' | 'int'
+  default: string; config?: string; value: string; set: boolean
+}
+
+// ProbeWalk: the tracks walk (modules/torrserver/probewalk.go)
+export interface ProbeWalk {
+  settings: { on: boolean; per_hour: number; from: number; to: number; day_gb: number; timeout: number }
+  state: { today: number; bytes: number; done: number; failed: number; rounds: number; last?: string; err?: string; err_at?: number; next?: number }
+}

@@ -1,0 +1,10 @@
+.git
+.cache
+bin
+client/node_modules
+client/dist
+secrets
+deploy
+reference
+.agents
+assets/build

@@ -1,0 +1,526 @@
+// The user's state: settings, bookmarks, history, resume points. It lives on the server, per user (/api/me), the
+// same on every device they log in from; this device keeps a copy in localStorage (the app reads it synchronously)
+// and writes changes back a moment later. A guest's stays on the device only (the server keeps nothing for guests).
+// The device's own settings live on the server too, with the device (/api/device), whoever uses it: its TorrServer
+// (deviceTS), its IPTV playlists (tvPlaylists), whether it syncs what is watched (deviceSync), and the settings in
+// deviceKeys (which player a box opens, the interface size, animation, background pictures) — they depend on the
+// screen, the box and the home it stands in, not on the person; a user can change them from another device. With
+// syncing off, the history and resume points stay on the device. The TV/desktop view and the volume stay local.
+import type { Item, Release } from './api'
+import type { External } from './external'
+
+// With syncing off, the history and the resume points stay on the device, per user (kg_history@anna): one who
+// switches to a child's profile here must not leave their history to it. The plain key is the copy of the account's
+// document (syncing on) — always the current user's: it goes away when another user comes (sync).
+const perUser = ['history', 'timecodes', 'searches']
+let me = localStorage.getItem('kg_user') || ''
+const scoped = (key: string) => (perUser.includes(key) && me && !deviceSync.on() ? 'kg_' + key + '@' + me : '')
+
+// parsed: the last value read per key, with the text it came from — a screen reads the history and the resume points
+// for every poster it draws, and parsing them again each time was most of a TV's work on the home screen. Read again
+// only when the stored text changed (a write, another tab, a sync).
+const parsed = new Map<string, { raw: string; v: unknown }>()
+
+function read<T>(key: string, def: T): T {
+  try {
+    const sk = scoped(key)
+    // not kept here yet: what the device had before (the account's copy, or older builds' shared one) is this user's
+    const v = (sk && localStorage.getItem(sk)) || localStorage.getItem('kg_' + key)
+    if (!v) return def
+    const hit = parsed.get(key)
+    if (hit && hit.raw === v) return hit.v as T
+    const out = JSON.parse(v) as T
+    parsed.set(key, { raw: v, v: out })
+    return out
+  } catch {
+    return def
+  }
+}
+
+function write(key: string, v: unknown) {
+  try {
+    localStorage.setItem(scoped(key) || 'kg_' + key, JSON.stringify(v))
+  } catch {
+    /* storage full or disabled */
+  }
+  const kind = kindOf[key]
+  if (kind) dirty(kind)
+  if (deviceParts.includes(key)) deviceDirty()
+}
+
+const strip = (i: Item): Item => ({
+  id: i.id, type: i.type, title: i.title, original: i.original, year: i.year, poster: i.poster, backdrop: i.backdrop, rating: i.rating,
+})
+const same = (a: Item, b: Item) => a.id === b.id && a.type === b.type
+
+// searches: the user's recent searches (newest first), the same on their devices — the Search screen offers them
+export const searches = {
+  list: () => read<string[]>('searches', []),
+  add(q: string) {
+    q = q.trim().replace(/\s+/g, ' ')
+    if (q.length < 2) return
+    const low = q.toLowerCase()
+    const list = searches.list()
+    if (list[0] === q) return
+    write('searches', [q, ...list.filter((x) => x.toLowerCase() !== low)].slice(0, 20))
+  },
+  remove(q: string) {
+    write('searches', searches.list().filter((x) => x !== q))
+  },
+  clear() {
+    write('searches', [])
+  },
+}
+
+export const bookmarks = {
+  list: () => read<Item[]>('bookmarks', []),
+  has: (i: Item) => bookmarks.list().some((b) => same(b, i)),
+  toggle(i: Item): boolean {
+    const list = bookmarks.list()
+    const on = !list.some((b) => same(b, i))
+    write('bookmarks', on ? [strip(i), ...list] : list.filter((b) => !same(b, i)))
+    return on
+  },
+}
+
+// WatchedRelease: the release a title was last started from — enough to start it again («Продолжить»)
+export interface WatchedRelease {
+  source: string
+  title: string
+  link: string
+  magnet?: string
+  badges: string[]
+  seasons?: [number, number] // what the release holds (a season pack: the next episode is in it too)
+  episodes?: [number, number]
+}
+
+export interface Watched {
+  item: Item
+  season?: number
+  episode?: number
+  at: number
+  release?: WatchedRelease
+  hash?: string // the torrent and its file: the resume point's key (timecodes)
+  file?: number
+  done?: boolean // played to the end (a series: the next episode is what comes)
+  hidden?: boolean // taken out of «Продолжить просмотр» by the viewer (stays in the history; a new start brings it back)
+  outside?: boolean // played in the box's player or an app: no resume point to tell how far
+}
+
+// asRelease: a stored release as the player takes it
+export const asRelease = (r: WatchedRelease): Release => ({
+  source: r.source, title: r.title, link: r.link, magnet: r.magnet, ref: r.source + '|' + r.link, badges: r.badges || [], size: 0, seeders: 0, leechers: 0, score: 0,
+  features: { res: 0, seasons: r.seasons || [0, 0], episodes: r.episodes || [0, 0] },
+})
+
+export const history = {
+  list: () => read<Watched[]>('history', []),
+  last: (i: Item) => history.list().find((w) => same(w.item, i)),
+  add(i: Item, season?: number, episode?: number, from?: { release: Release; hash: string; file: number; outside?: boolean }) {
+    const list = history.list().filter((w) => !same(w.item, i))
+    const r = from && from.release
+    const release: WatchedRelease | undefined = r && (r.link || r.magnet) ? {
+      source: r.source, title: r.title, link: r.link, magnet: r.magnet, badges: r.badges,
+      seasons: r.features && r.features.seasons, episodes: r.features && r.features.episodes,
+    } : undefined
+    write('history', [{ item: strip(i), season, episode, at: Date.now(), release, hash: from && from.hash, file: from && from.file, outside: from && from.outside }, ...list].slice(0, 200))
+  },
+  // hide: out of «Продолжить просмотр», kept in the history
+  hide(i: Item) {
+    const list = history.list()
+    const w = list.find((x) => same(x.item, i))
+    if (!w) return
+    w.hidden = true
+    write('history', list)
+  },
+  // seen: marked watched by the viewer — out of «Продолжить просмотр», kept in the history as watched
+  seen(i: Item) {
+    const list = history.list()
+    const w = list.find((x) => same(x.item, i))
+    if (!w) return
+    w.done = true
+    w.hidden = true
+    write('history', list)
+  },
+  // remove: out of the history altogether
+  remove(i: Item) {
+    write('history', history.list().filter((w) => !same(w.item, i)))
+  },
+  // finished: the title's last entry was played to the end
+  finished(i: Item) {
+    const list = history.list()
+    const w = list.find((x) => same(x.item, i))
+    if (!w || w.done) return
+    w.done = true
+    write('history', list)
+  },
+}
+
+// Resume points: where a file was stopped (by torrent hash and file), the latest 500
+export interface Timecode {
+  t: number // seconds
+  d: number // the duration
+  at: number
+}
+
+export const timecodes = {
+  get: (hash: string, file: number): Timecode | undefined => read<Record<string, Timecode>>('timecodes', {})[hash + '_' + file],
+  set(hash: string, file: number, t: number, d: number) {
+    const all = read<Record<string, Timecode>>('timecodes', {})
+    all[hash + '_' + file] = { t, d, at: Date.now() }
+    const keys = Object.keys(all)
+    if (keys.length > 500) {
+      keys.sort((a, b) => all[a].at - all[b].at).slice(0, keys.length - 500).forEach((k) => delete all[k])
+    }
+    write('timecodes', all)
+  },
+  remove(hash: string, file: number) {
+    const all = read<Record<string, Timecode>>('timecodes', {})
+    delete all[hash + '_' + file]
+    write('timecodes', all)
+  },
+}
+
+// Settings (the Settings screen). The shared TorrServer's are on the server: api.tsSettings.
+// TvState: live TV — favourite channels, the last channel and group
+export interface TvState {
+  fav: string[]
+  last?: string
+  group?: string
+}
+
+export const tv = {
+  get: () => read<TvState>('tv', { fav: [] }),
+  set(patch: Partial<TvState>) {
+    write('tv', { ...tv.get(), ...patch })
+  },
+  toggleFav(id: string) {
+    const fav = tv.get().fav || []
+    tv.set({ fav: fav.includes(id) ? fav.filter((x) => x !== id) : [...fav, id] })
+  },
+}
+
+export interface Settings {
+  // interface
+  theme: 'dark' | 'light' | 'auto' // auto: as the system says
+  scale: number // the interface size: 0.9 | 1 | 1.1 (this device's)
+  animation: boolean // (this device's)
+  backdrops: boolean // background pictures, off on a weak box (this device's)
+  cardPoster?: boolean // the poster at the left of a card, OK — full screen (this device's; off on a weak box)
+  episodesNewFirst?: boolean // a series' episodes from the newest (unset: from the first)
+  cardPlot?: boolean | 'button' // a card's plot: under its buttons (unset, true), behind a button «Описание» of its own, or not at all
+  cardPeople?: boolean // a card's «Персоны» (unset: yes)
+  cardFacts?: boolean // a card's «Знаете ли вы, что…» and «Ошибки в фильме» (unset: yes)
+  cardRelated?: boolean // a card's «Похожие» (unset: yes)
+  cardTrailer?: boolean // was: the trailer behind a card on/off — false still means off where cardTrailerDelay is unset
+  cardTrailerDelay?: number // the trailer behind a card left open this many seconds (5 — the default, 10, 15, 30), 0 — none (this device's; off on a weak box)
+  cardTrailerSound?: boolean // the trailer with its sound (the default: silent) (this device's)
+  cardTrailerHidePoster?: boolean // the card's poster fades out while its trailer plays (the default: it stays) (this device's)
+  cardTrailerVoice?: 'ru' | 'orig' // TMDB's Russian-voiced trailers first when there are some (the default), or the original's order (this device's)
+  beauty?: boolean // «Красота»: shades and see-through (the backdrop under the top bar, the card's buttons, the home gradient); off: plain (this device's)
+  ratingsHidden?: string[] // the rating sites not shown on a card: kp, imdb, tmdb, rt, mc, lb (this device's)
+  bgDim?: number // how dark the frame behind the rows is, % of the full shade (the default 100) — its blur stays (this device's)
+  bg?: 'blur' | 'poster' | 'gradient' | 'dark' // behind the home screen and the sections: the focused title's frame blurred (the default), its poster blurred, a still warm gradient, or plain dark (this device's)
+  imgQuality?: 'low' | 'mid' | 'high' // TMDB's pictures a size smaller than the screen asks, its own, or bigger (the default) (this device's)
+  // player
+  player: 'box' | 'inner' // in our Android app: the box's own player or ours (this device's)
+  external: External // in a browser: an app to play in, or the link copied (this device's)
+  preload: boolean // fill TorrServer's preload buffer before playback starts
+  resume: boolean // continue where stopped
+  rewind: number // seconds per Left/Right
+  browserAudio: 'auto' | 'remux' | 'direct' // ours in a browser: remux to AAC when needed / always / never
+  audio: 'rus' | 'orig' // the track to start with
+  subs: 'off' | 'rus' | 'any' | 'forced' // turn subtitles on by themselves (forced: only the signs and foreign speech)
+  // releases ("Watch")
+  watchFrom?: 'index' | 'live' // where «Смотреть» takes releases: the index at once (unset) or every tracker live
+  maxRes: number // 2160 | 1080 | 720
+  minSeeders: number
+  original: boolean // original audio is fine too
+  threeD: boolean // a 3D projector: 3D releases first
+  titles?: 1 | 2 | 3 | 4 // how release titles show (titles.ts): as on the tracker … the names only; 2 when unset
+  releaseFilter?: Record<string, string> // «Смотреть» → Фильтр: a value per group (watch.tsx), the season left out
+  // live TV
+  tvPreviews: boolean // tiles show a frame of what is on
+  // «Проверить дорожки» on a private tracker downloads each release's .torrent — a tracker with a daily limit (Kinozal:
+  // 30) would spend it: the trackers where that is on or off ("probe" overrides the default, probeDefault)
+  probe?: Record<string, boolean>
+  // CUB: this user's id there and the reactions they sent, by "movie_550" (ui/reactions.tsx)
+  cubUid?: string
+  reacted?: Record<string, string>
+  // the side menu: the sections' order and the hidden ones (the user's; menu.ts)
+  menuOrder?: string[]
+  menuHidden?: string[]
+  // the home screen's rows: their order and the hidden ones (the user's; menu.ts homeRows)
+  homeOrder?: string[]
+  homeHidden?: string[]
+}
+
+export const defaults: Settings = {
+  theme: 'dark', scale: 1, animation: true, backdrops: true,
+  player: 'box', external: 'none', preload: true, resume: true, rewind: 10, browserAudio: 'auto', audio: 'rus', subs: 'off',
+  maxRes: 2160, minSeeders: 3, original: false, threeD: false, tvPreviews: false,
+}
+
+// probeDefault: whether «Проверить дорожки» reads a tracker's releases unless the user said otherwise — not where
+// downloads are counted per day
+export const probeDefault = (tracker: string) => tracker !== 'kinozal'
+export const probeOn = (tracker: string) => {
+  const p = settings.get().probe || {}
+  return tracker in p ? !!p[tracker] : probeDefault(tracker)
+}
+
+// the settings that belong to this device, not to the user
+const deviceKeys = ['player', 'external', 'scale', 'animation', 'backdrops', 'cardPoster', 'cardTrailer', 'cardTrailerDelay', 'cardTrailerSound', 'cardTrailerHidePoster', 'cardTrailerVoice', 'beauty', 'ratingsHidden', 'bg', 'bgDim', 'imgQuality'] as const
+type DeviceKey = (typeof deviceKeys)[number]
+
+export const settings = {
+  get: (): Settings => ({ ...defaults, ...read<Partial<Settings>>('settings', {}), ...read<Partial<Settings>>('device', {}) }),
+  set(patch: Partial<Settings>) {
+    const all = { ...settings.get(), ...patch }
+    const dev: Partial<Record<DeviceKey, unknown>> = {}
+    const user: Record<string, unknown> = { ...all }
+    for (const k of deviceKeys) {
+      dev[k] = all[k]
+      delete user[k]
+    }
+    write('device', dev)
+    write('settings', user)
+    window.dispatchEvent(new Event('kg-settings')) // screens kept open under Settings redraw (watch.tsx…)
+  },
+  // both halves back to the defaults
+  reset() {
+    write('device', {})
+    write('settings', {})
+  },
+}
+
+// This device's own TorrServer (Settings → TorrServer → "Свой TorrServer"): a device in another home adds and plays
+// on the TorrServer there, not on the shared one. It belongs to the device (where it stands), not to the user. The
+// client talks to it itself (torr.ts); the server never does — it is often reachable only from that home network.
+export interface DeviceTS {
+  url: string // its API, as this device reaches it
+  user: string
+  password: string
+  player: string // where the players reach it (its home address); "" = url
+}
+
+const emptyTS: DeviceTS = { url: '', user: '', password: '', player: '' }
+
+export const deviceTS = {
+  get: (): DeviceTS => ({ ...emptyTS, ...read<Partial<DeviceTS>>('device_ts', {}) }),
+  set(patch: Partial<DeviceTS>) {
+    const t = { ...deviceTS.get(), ...patch }
+    for (const k of ['url', 'player'] as const) t[k] = t[k].trim().replace(/\/+$/, '')
+    if (t.url && !/^https?:\/\//.test(t.url)) t.url = 'http://' + t.url
+    if (t.player && !/^https?:\/\//.test(t.player)) t.player = 'http://' + t.player
+    if (!t.url) Object.assign(t, emptyTS)
+    write('device_ts', t)
+  },
+}
+
+// IPTV playlists: this device's (a subscription goes with the home and the box). The server loads them when the TV
+// opens (keyed by the address); the channels' ids start with that key.
+export interface TvPlaylist {
+  id: string // the server's key for the address
+  name: string
+  url: string
+  epg: string
+  on: boolean
+}
+
+export const tvPlaylists = {
+  list: () => read<TvPlaylist[]>('tv_playlists', []),
+  set(list: TvPlaylist[]) {
+    write('tv_playlists', list)
+    window.dispatchEvent(new Event('kg-tv'))
+  },
+}
+
+// deviceSync: whether this device's history and resume points go to the user's account ('on') or stay here
+export const deviceSync = {
+  on: () => read<string>('device_sync', 'on') !== 'off',
+  set(on: boolean) {
+    write('device_sync', on ? 'on' : 'off')
+  },
+}
+
+// --- the server's copy of the device's settings
+
+const deviceParts = ['device', 'device_ts', 'tv_playlists', 'device_sync']
+let deviceSyncing = false
+let deviceTimer: ReturnType<typeof setTimeout> | undefined
+
+// deviceDoc: the device's settings as the server keeps them
+export function deviceDoc(): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const key of deviceParts) {
+    const v = localStorage.getItem('kg_' + key)
+    if (v !== null) out[key] = JSON.parse(v)
+  }
+  return out
+}
+
+// applyDevice: the device's settings as changed elsewhere (Settings → Пользователи → Мои устройства), taken here now
+export function applyDevice(settings: Record<string, unknown>) {
+  for (const key of deviceParts) {
+    if (key in settings) localStorage.setItem('kg_' + key, JSON.stringify(settings[key]))
+    else localStorage.removeItem('kg_' + key)
+  }
+  window.dispatchEvent(new Event('kg-tv'))
+}
+
+function putDevice() {
+  return fetch('/api/device', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings: deviceDoc() }) })
+}
+
+function deviceDirty() {
+  if (!deviceSyncing) return
+  clearTimeout(deviceTimer)
+  deviceTimer = setTimeout(() => {
+    deviceTimer = undefined
+    putDevice().catch(() => deviceDirty())
+  }, 1000)
+}
+
+// the device's settings changed elsewhere (an admin set this box up from a laptop) come in while it runs: every two
+// minutes and when the app comes back on screen, unless a change of its own is still on the way
+let deviceSeen = ''
+async function pullDevice() {
+  if (!deviceSyncing || deviceTimer) return
+  const r = await fetch('/api/device', { cache: 'no-store' }).catch(() => null)
+  const d = r && r.ok ? await r.json().catch(() => null) : null
+  if (!d || !d.settings || typeof d.settings !== 'object' || deviceTimer) return
+  const s = JSON.stringify(d.settings)
+  if (s === deviceSeen || s === JSON.stringify(deviceDoc())) { deviceSeen = s; return }
+  deviceSeen = s
+  applyDevice(d.settings)
+  window.dispatchEvent(new Event('kg-device'))
+}
+setInterval(pullDevice, 120_000)
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pullDevice() })
+
+// syncDevice: the server's copy of the device's settings comes in (it may have been changed from another device);
+// a device the server has none for yet sends what it has
+async function syncDevice() {
+  const r = await fetch('/api/device', { cache: 'no-store' }).catch(() => null)
+  const d = r && r.ok ? await r.json().catch(() => null) : null
+  if (d && d.settings && typeof d.settings === 'object') {
+    for (const key of deviceParts) {
+      if (key in d.settings) localStorage.setItem('kg_' + key, JSON.stringify(d.settings[key]))
+      else localStorage.removeItem('kg_' + key)
+    }
+  } else if (d && deviceParts.some((key) => localStorage.getItem('kg_' + key) !== null)) {
+    await putDevice().catch(() => {})
+  }
+  deviceSyncing = true
+}
+
+// --- the server's copy of the user's state
+
+type Kind = 'settings' | 'bookmarks' | 'history' | 'timecodes' | 'tv'
+
+// which local keys make up each of the user's documents on the server
+const parts: Record<Kind, string[]> = {
+  settings: ['settings'],
+  bookmarks: ['bookmarks'],
+  history: ['history', 'searches'], // what they watched and what they looked for: syncing off keeps both on the device
+  timecodes: ['timecodes'],
+  tv: ['tv'],
+}
+const kindOf: Record<string, Kind> = {}
+for (const [k, keys] of Object.entries(parts) as [Kind, string[]][]) for (const key of keys) kindOf[key] = k
+
+let syncing = false // off until the user is known (sync()): nothing is written up for nobody
+const pending = new Set<Kind>()
+let timer: ReturnType<typeof setTimeout> | undefined
+
+// local: a document this device keeps to itself (syncing off: what is watched here stays here)
+const local = (kind: Kind) => (kind === 'history' || kind === 'timecodes') && !deviceSync.on()
+
+function dirty(kind: Kind) {
+  if (!syncing || local(kind)) return
+  pending.add(kind)
+  clearTimeout(timer)
+  timer = setTimeout(flush, 1500)
+}
+
+function doc(kind: Kind): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const key of parts[kind]) {
+    const v = localStorage.getItem('kg_' + key)
+    if (v !== null) out[key] = JSON.parse(v)
+  }
+  return out
+}
+
+async function put(kind: Kind) {
+  await fetch('/api/me/' + kind, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(doc(kind)) })
+}
+
+function flush() {
+  const kinds = [...pending]
+  pending.clear()
+  for (const k of kinds) put(k).catch(() => pending.add(k)) // offline: the next change carries it
+}
+window.addEventListener('pagehide', () => { if (pending.size) flush() })
+
+const hasLocal = (kind: Kind) => parts[kind].some((key) => localStorage.getItem('kg_' + key) !== null)
+
+// sync makes this device's copy the user's: another user's copy goes away, the server's comes in; what this device
+// had from before users (the first one to log in) goes up to the server.
+export async function sync(user: { name: string; guest?: boolean }) {
+  await syncDevice()
+  const prev = localStorage.getItem('kg_user')
+  if (prev !== null && prev !== user.name) {
+    for (const [kind, keys] of Object.entries(parts) as [Kind, string[]][]) {
+      for (const key of keys) {
+        // syncing off: what the device kept under the plain key (older builds) was the previous user's — theirs now
+        const own = 'kg_' + key + '@' + prev
+        const v = localStorage.getItem('kg_' + key)
+        if (local(kind) && prev && v !== null && localStorage.getItem(own) === null) localStorage.setItem(own, v)
+        localStorage.removeItem('kg_' + key)
+      }
+    }
+  }
+  me = user.name
+  // resume points from before they were a document: kg_pos_<hash>_<file>
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const key = localStorage.key(i) || ''
+    const m = /^kg_pos_([0-9a-f]+)_(\d+)$/i.exec(key)
+    if (!m) continue
+    try {
+      const v = JSON.parse(localStorage.getItem(key) || 'null')
+      if (v && v.t && (prev === null || prev === user.name)) {
+        const all = read<Record<string, Timecode>>('timecodes', {})
+        all[m[1] + '_' + m[2]] = { t: v.t, d: v.d, at: Date.now() }
+        localStorage.setItem('kg_timecodes', JSON.stringify(all))
+      }
+    } catch { /* a broken one */ }
+    localStorage.removeItem(key)
+  }
+  if (!user.guest) {
+    await Promise.all((Object.keys(parts) as Kind[]).filter((kind) => !local(kind)).map(async (kind) => {
+      const r = await fetch('/api/me/' + kind, { cache: 'no-store' }).catch(() => null)
+      if (!r || !r.ok) return
+      const server = await r.json().catch(() => null)
+      if (server && typeof server === 'object') {
+        for (const key of parts[kind]) {
+          if (key in server) localStorage.setItem('kg_' + key, JSON.stringify(server[key]))
+          else localStorage.removeItem('kg_' + key)
+        }
+      } else if (hasLocal(kind) && (prev === null || prev === user.name)) {
+        await put(kind).catch(() => {}) // the first time: what this device had becomes the user's
+      }
+    }))
+  }
+  localStorage.setItem('kg_user', user.name)
+  syncing = true
+  window.dispatchEvent(new Event('kg-menu')) // the user's menu came with their settings
+}
+
+// the server no longer reads the device's TorrServer from a cookie: drop the one older builds set
+document.cookie = 'kino_ts=; path=/; max-age=0; samesite=lax' + (location.protocol === 'https:' ? '; secure' : '')
+
+// trailerDelay: after how many seconds of a card left alone its trailer starts behind it (5 unless set), 0 — never
+// (the old switch's «off» kept)
+export const trailerDelay = (s: Settings): number => (s.cardTrailerDelay !== undefined ? s.cardTrailerDelay : s.cardTrailer === false ? 0 : 5)

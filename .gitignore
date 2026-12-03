@@ -1,0 +1,26 @@
+# Build output
+/bin/
+/dist/
+/kino
+
+# Local state, downloads, dumps
+.cache/
+*.db
+*.db-wal
+*.db-shm
+
+# Python (reference tools)
+__pycache__/
+*.pyc
+
+# generated icons (assets/make_icons.py)
+assets/build/
+
+# your own modules wired in (docs/modules.md)
+/cmd/kino/local_*.go
+
+# tizen/build.sh output
+/build/
+
+# saved tracker pages for the driver tests: the sites' own, with their users' names (CONTRIBUTING)
+modules/trackers/testdata/

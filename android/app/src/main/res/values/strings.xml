@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="server_title">Адрес сервера KinoGo</string>
+    <string name="server_hint">Например, http://192.168.1.20:9118 или https://kino.example.com</string>
+    <string name="ok">Открыть</string>
+    <string name="server_checking">Проверяю адрес…</string>
+    <string name="server_bad">Неверный адрес сервера: %1$s</string>
+    <string name="no_server">Сервер не отвечает: %1$s. Долгое «Назад» или «Меню» — сменить адрес.</string>
+    <string name="menu_server">Адрес сервера</string>
+    <string name="menu_reload">Перезагрузить</string>
+    <string name="menu_reset_player">Сбросить выбор плеера</string>
+    <string name="menu_update">Проверить обновления</string>
+    <string name="menu_exit">Выход</string>
+    <string name="update_title">Обновление KinoGo %1$s</string>
+    <string name="update_text">Сейчас установлена %1$s. Скачать новую версию и установить?</string>
+    <string name="update_go">Обновить</string>
+    <string name="update_later">Позже</string>
+    <string name="apk_cancel">Отмена</string>
+    <string name="apk_loading">Загрузка… %1$d%%</string>
+    <string name="update_latest">Установлена последняя версия: %1$s</string>
+    <string name="apk_failed">Не удалось скачать — проверьте интернет и попробуйте ещё раз</string>
+    <string name="apk_wrong">Скачано не то приложение — установка отменена</string>
+    <string name="apk_not_newer">Скачанная версия не новее установленной</string>
+    <string name="apk_signer">Скачанное приложение подписано другим ключом — установка отменена</string>
+    <string name="apk_no_storage">Некуда скачать: нет доступа к памяти устройства</string>
+    <string name="apk_no_installer">Не удалось открыть установщик приложений</string>
+    <string name="apk_allow">Разрешите KinoGo устанавливать приложения — и установка продолжится</string>
+    <string name="apk_allow_where">Разрешите установку приложений из неизвестных источников в настройках Android (Безопасность или Приложения → KinoGo) и попробуйте ещё раз</string>
+    <string name="ts_title">Установка TorrServe %1$s</string>
+    <string name="ts_latest">TorrServe %1$s — уже последний</string>
+    <string name="update_off">Эта сборка не обновляется сама</string>
+    <string name="player_reset">Плеер будет выбран заново</string>
+    <string name="press_again">Нажмите «Назад» ещё раз, чтобы выйти</string>
+    <string name="choose_player">Чем смотреть</string>
+    <string name="no_player">Нет приложения-плеера для видео</string>
+    <string name="no_app">Нет приложения, чтобы открыть %1$s</string>
+</resources>

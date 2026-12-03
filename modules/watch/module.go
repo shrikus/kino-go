@@ -1,0 +1,299 @@
+// Package watch is the "Watch" button: it finds the releases of a title on all torrent sources (not 18+),
+// checks them against the card, ranks them (modules/rank) and serves the client plugin that plays the best
+// one through the viewer's TorrServer, falling back to the next when a torrent doesn't start.
+//
+//	GET /m/watch/search?title=&original_title=&year=&serial=1&season=&episode=&3d=1&max_res=&all=1
+//	                    &from=live         every tracker searched live (waits for the slowest); else from the index
+//	                                       where it has the title's releases, the live search refreshing it behind
+//	                    &tmdb=&kp=&imdb=   the card's ids: KinoDB's names of it (an English one the client lacks)
+//	                                       count as the card's too, its year when the client has none
+package watch
+
+import (
+	"context"
+	_ "embed"
+	"html"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"kino-go/core"
+	"kino-go/core/source"
+	"kino-go/modules/kinodb"
+	"kino-go/modules/rank"
+)
+
+func init() { core.Register("watch", func() core.Module { return &Module{} }) }
+
+type Config struct {
+	Deadline core.Duration `json:"deadline"` // how long a search waits for sources, default 15s
+	Limit    int           `json:"limit"`    // releases in the answer at most, default 300 (the client shows them 20 at a time)
+}
+
+type Module struct {
+	h   *core.Host
+	cfg Config
+}
+
+func (m *Module) Manifest() core.Manifest {
+	return core.Manifest{ID: "watch", Name: "Watch", Version: "1"}
+}
+
+func (m *Module) Init(ctx context.Context, h *core.Host) error {
+	m.h = h
+	if err := h.Config(&m.cfg); err != nil {
+		return err
+	}
+	h.HTTP().HandleFunc("GET /search", m.handleSearch)
+	return nil
+}
+
+// Item is one release in the answer.
+type Item struct {
+	Source   string        `json:"source"`
+	Title    string        `json:"title"`
+	Link     string        `json:"link"`             // absolute: .torrent or a redirect to the magnet
+	Magnet   string        `json:"magnet,omitempty"` // when the tracker lists it
+	Hash     string        `json:"hash,omitempty"`   // the info hash (lower case) when the tracker lists it
+	Ref      string        `json:"ref"`              // the release as "<source>|<path>" (no key): stable across users
+	Details  string        `json:"details,omitempty"`
+	Size     int64         `json:"size"`
+	Seeders  int           `json:"seeders"`
+	Leechers int           `json:"leechers"`
+	Date     string        `json:"date,omitempty"`
+	Score    int           `json:"score"`
+	Badges   []string      `json:"badges"`
+	Reasons  []string      `json:"reasons,omitempty"`
+	Features rank.Features `json:"features"`
+	// Freeleech: "gold" — the tracker does not count the download, "silver" — half
+	Freeleech string     `json:"freeleech,omitempty"`
+	Match     rank.Match `json:"match"`
+
+	cand rank.Candidate
+}
+
+type sourceState struct {
+	ID      string `json:"id"`
+	Results int    `json:"results"`
+	Error   string `json:"error,omitempty"`
+}
+
+func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
+	card := rank.CardFrom(r)
+	prefs := rank.PrefsFrom(r)
+	if len(card.Titles) == 0 {
+		core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "title or original_title is required"})
+		return
+	}
+	start := time.Now()
+	cats := []int{2000}
+	if card.Serial {
+		cats = []int{5000}
+	}
+	// the Russian and the original title are separate searches: trackers name releases differently
+	var texts []string
+	seen := map[string]bool{}
+	for _, t := range card.Titles {
+		if n := rank.Normalize(t); n != "" && !seen[n] {
+			seen[n] = true
+			texts = append(texts, t)
+		}
+	}
+	// KinoDB's names of the card: a release named by one of them is the card's too (not searched for: the ones the
+	// client gave are, as before), its year when the client gave none
+	q := r.URL.Query()
+	tmdb, _ := strconv.Atoi(q.Get("tmdb"))
+	kp, _ := strconv.Atoi(q.Get("kp"))
+	kind := "movie"
+	if card.Serial {
+		kind = "tv"
+	}
+	if n, ok := kinodb.Lookup(r.Context(), kind, tmdb, kp, q.Get("imdb")); ok && (n.Kind == "" || n.Kind == kind) {
+		for _, t := range []string{n.Ru, n.En, n.Orig} {
+			if k := rank.Normalize(t); k != "" && !seen[k] {
+				seen[k] = true
+				card.Titles = append(card.Titles, t)
+			}
+		}
+		if card.Year == 0 {
+			card.Year = n.Year
+		}
+	}
+	indexFirst := q.Get("from") != "live"
+	var sources []source.Source
+	for _, s := range m.h.Sources().All() {
+		if s.Kind() == source.Torrent && !source.HasTag(s, "adult") {
+			sources = append(sources, s)
+		}
+	}
+
+	var (
+		mu     sync.Mutex
+		items  []source.Item
+		states map[string]*sourceState
+	)
+	search := func(indexFirst bool) {
+		ctx, cancel := context.WithTimeout(r.Context(), m.cfg.Deadline.Or(15*time.Second))
+		defer cancel()
+		var wg sync.WaitGroup
+		items, states = nil, map[string]*sourceState{}
+		for _, s := range sources {
+			states[s.ID()] = &sourceState{ID: s.ID()}
+			for _, text := range texts {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					found, err := s.Search(ctx, source.Query{Text: text, Categories: cats, Title: text, Year: card.Year, Serial: card.Serial,
+						Season: card.Season, Episode: card.Episode, IndexFirst: indexFirst})
+					mu.Lock()
+					defer mu.Unlock()
+					st := states[s.ID()]
+					if err != nil {
+						st.Error = err.Error()
+						return
+					}
+					st.Results += len(found)
+					items = append(items, found...)
+				}()
+			}
+		}
+		wg.Wait()
+	}
+
+	base := core.BaseURL(m.h.PublicURL(), r)
+	key := linkKey(r.Context())
+	search(indexFirst)
+	out := m.rankItems(items, card, prefs, base, key)
+	if indexFirst && !anyMatch(out) { // the index knows none of it (a new title): the trackers live
+		search(false)
+		out = m.rankItems(items, card, prefs, base, key)
+	}
+	all := r.URL.Query().Get("all") == "1"
+	var res []Item
+	for _, it := range out {
+		if !all && !it.Match.OK {
+			continue
+		}
+		res = append(res, it)
+	}
+	limit := m.cfg.Limit
+	if limit <= 0 {
+		limit = 300
+	}
+	if len(res) > limit {
+		res = res[:limit]
+	}
+	if res == nil {
+		res = []Item{}
+	}
+	var ss []sourceState
+	for _, s := range sources {
+		ss = append(ss, *states[s.ID()])
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	core.WriteJSON(w, 200, map[string]any{
+		"card": card, "prefs": prefs, "took_ms": time.Since(start).Milliseconds(),
+		"found": len(out), "sources": ss, "items": res,
+	})
+}
+
+// anyMatch: some release is the card's
+func anyMatch(items []Item) bool {
+	for _, it := range items {
+		if it.Match.OK {
+			return true
+		}
+	}
+	return false
+}
+
+// linkKey: the key .torrent links carry — the viewer's own: the tracker hands TorrServer the file with their passkey,
+// not somebody else's. A viewer the core gives no key (a guest; whoever the home network's pass let in without a
+// session of their own) gets none: their links to public trackers carry each file's own signature (the trackers
+// module), and a TorrServer at home gets in by the pass.
+func linkKey(ctx context.Context) string {
+	v, _ := core.ViewerOf(ctx)
+	return v.Key
+}
+
+// rankItems de-duplicates (same release from both searches, same info hash on several trackers — the one
+// with more seeders stays), checks every release against the card and sorts by score.
+func (m *Module) rankItems(items []source.Item, card rank.Card, prefs rank.Prefs, base, key string) []Item {
+	byKey := map[string]int{}
+	var out []Item
+	for _, it := range items {
+		t := it.Torrent
+		if t == nil {
+			continue
+		}
+		dup := it.Source + "|" + t.Link
+		if t.InfoHash != "" {
+			dup = strings.ToUpper(t.InfoHash)
+		}
+		if i, ok := byKey[dup]; ok {
+			if t.Seeders <= out[i].Seeders {
+				continue
+			}
+			out = append(out[:i], out[i+1:]...)
+			for k, v := range byKey {
+				if v > i {
+					byKey[k] = v - 1
+				}
+			}
+		}
+		f := rank.Parse(it.Title)
+		kind := rank.KindOf(t.Categories)
+		match := card.Check(f, kind)
+		sc := rank.Rate(f, match, t.Seeders, t.Size, prefs)
+		// freeleech: a little ahead among equals (an exact name is 30), never over a resolution or a swarm
+		switch t.Freeleech {
+		case "gold":
+			sc.Value += 20
+			sc.Reasons = append(sc.Reasons, "freeleech")
+		case "silver":
+			sc.Value += 10
+			sc.Reasons = append(sc.Reasons, "half freeleech")
+		}
+		link := base + t.Link
+		if key != "" {
+			sep := "?"
+			if strings.Contains(t.Link, "?") {
+				sep = "&"
+			}
+			link += sep + "apikey=" + url.QueryEscape(key)
+		}
+		item := Item{
+			Source: it.Source, Title: html.UnescapeString(it.Title), Link: link, // some trackers leave &amp; in titles Magnet: t.Magnet, Details: t.Details,
+			Hash: strings.ToLower(t.InfoHash), Ref: it.Source + "|" + keyless(t.Link),
+			Size: t.Size, Seeders: t.Seeders, Leechers: t.Leechers,
+			Score: sc.Value, Badges: sc.Badges, Reasons: sc.Reasons, Features: f, Match: match, Freeleech: t.Freeleech,
+			cand: rank.Candidate{Features: f, Match: match, Score: sc, Seeders: t.Seeders},
+		}
+		if !t.Date.IsZero() {
+			item.Date = t.Date.Format(time.RFC3339)
+		}
+		if item.Badges == nil {
+			item.Badges = []string{}
+		}
+		byKey[dup] = len(out)
+		out = append(out, item)
+	}
+	rank.Sort(out, func(i Item) *rank.Candidate { return &i.cand })
+	return out
+}
+
+// keyless: a release link without its access key (a guest's link carries a per-file signature): the same release
+// is the same ref for everybody
+func keyless(link string) string {
+	u, err := url.Parse(link)
+	if err != nil {
+		return link
+	}
+	q := u.Query()
+	q.Del("apikey")
+	u.RawQuery = q.Encode()
+	return u.String()
+}

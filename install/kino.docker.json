@@ -1,0 +1,13 @@
+{
+ "listen": ":9118",
+ "data_dir": "/data",
+ "log_level": "info",
+ "cache": {"memory_mb": 64, "disk_mb": 4096},
+ "modules": {
+  "trackers": {"flaresolverr": "http://127.0.0.1:8191", "trackers": {"rutor": {}, "megapeer": {}, "bitru": {}, "noname-club": {}}},
+  "rank": {},
+  "watch": {},
+  "torrserver": {"url": ""},
+  "web": {}
+ }
+}

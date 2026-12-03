@@ -1,0 +1,91 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+// Signing a release: keystore.properties next to this project (storeFile, storePassword, keyAlias, keyPassword)
+// or the environment (KINO_KEYSTORE, KINO_KEYSTORE_PASSWORD, KINO_KEY_ALIAS, KINO_KEY_PASSWORD). Neither is in git.
+def ks = new Properties()
+def ksFile = rootProject.file('keystore.properties')
+if (ksFile.exists()) ksFile.withInputStream { ks.load(it) }
+def sign = { String prop, String env -> ks.getProperty(prop) ?: System.getenv(env) }
+
+// The version is the release's: the git tag (v0.4.1 → 0.4.1; a build between tags — 0.4.1-3-gabc1234) or
+// -PappVersion=v0.4.1 (the release workflow passes its tag: a shallow checkout has no tags). The code grows with it:
+// 1.2.3 → 10000 + 10203 (above the hand-set codes of 0.4.0 and before, 10005 at most), so a newer release installs
+// over an older one. The limit: minor and patch stay below 100 (0.4.100 would be 0.5.0) — the build refuses more.
+// A prerelease (v0.5.0-rc1) gets its release's code; the app never offers prereleases as updates.
+def appVersion = {
+    def v = project.findProperty('appVersion')
+    if (!v) {
+        try {
+            def p = ['git', 'describe', '--tags', '--match', 'v[0-9]*'].execute(null, rootDir)
+            if (p.waitFor() == 0) v = p.text.trim()
+        } catch (ignored) { }
+    }
+    return (v ?: '0.0.0-dev').toString().replaceFirst(/^v/, '')
+}()
+def appCode = {
+    def m = appVersion =~ /^(\d+)\.(\d+)\.(\d+)/
+    if (!m.find()) return 1
+    def (a, b, c) = [m.group(1), m.group(2), m.group(3)].collect { it.toInteger() }
+    if (b >= 100 || c >= 100) throw new GradleException("version $appVersion: minor and patch must be below 100 (the version code)")
+    return 10000 + a * 10000 + b * 100 + c
+}()
+
+// Where a release build looks for updates: -PupdateRepo=owner/name, else the GitHub repository the workflow runs in;
+// a local build without either never updates itself (tools/android-build.sh --release passes the canonical one)
+def updateRepo = (project.findProperty('updateRepo') ?: System.getenv('GITHUB_REPOSITORY') ?: '').toString()
+if (updateRepo && !(updateRepo ==~ /[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/)) throw new GradleException("updateRepo: owner/name, not $updateRepo")
+
+android {
+    namespace 'tr.shrike.kinogo'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'tr.shrike.kinogo'
+        minSdk 21
+        targetSdk 34
+        versionCode appCode
+        versionName appVersion
+        // the server the app opens on first start; empty = it asks (gradle -PkinoUrl=https://...)
+        buildConfigField 'String', 'DEFAULT_URL', "\"${project.findProperty('kinoUrl') ?: ''}\""
+        // where a release build looks for updates: a GitHub repository whose releases carry kinogo.apk signed with the
+        // same key (updateRepo above); "" — never
+        buildConfigField 'String', 'UPDATE_REPO', "\"$updateRepo\""
+        resValue 'string', 'app_name', 'KinoGo'
+    }
+
+    signingConfigs {
+        release {
+            if (sign('storeFile', 'KINO_KEYSTORE')) {
+                storeFile file(sign('storeFile', 'KINO_KEYSTORE'))
+                storePassword sign('storePassword', 'KINO_KEYSTORE_PASSWORD')
+                keyAlias sign('keyAlias', 'KINO_KEY_ALIAS')
+                keyPassword sign('keyPassword', 'KINO_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (signingConfigs.release.storeFile) signingConfig signingConfigs.release
+        }
+        // a debug build is a separate app beside the real one (installed over adb while debugging): its own package
+        // and name, the standard debug key, no updates
+        debug {
+            applicationIdSuffix '.debug'
+            versionNameSuffix '-debug'
+            resValue 'string', 'app_name', 'KinoGo debug'
+            buildConfigField 'String', 'UPDATE_REPO', '""'
+        }
+    }
+
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    kotlinOptions { jvmTarget = '1.8' }
+}

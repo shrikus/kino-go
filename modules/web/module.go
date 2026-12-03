@@ -1,0 +1,59 @@
+// Package web serves our web client at the site root (client/ built by Vite, compiled into the binary — package
+// kino-go/client).
+package web
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"os"
+
+	"kino-go/client"
+	"kino-go/core"
+)
+
+func init() { core.Register("web", func() core.Module { return &Module{} }) }
+
+type Config struct {
+	// ClientDir: serve our client from this folder instead of the built-in one (development: client/dist as Vite
+	// writes it, no server rebuild). Empty: the client built into the binary.
+	ClientDir string `json:"client_dir"`
+	// Client: the folder the client was installed in before it was built in (/opt/kino/web). Ignored — an old
+	// config's folder would serve an old client after an update.
+	Client string `json:"client"`
+	// Dir, TorrServer, Init: the bundled Lampa's, which is gone — ignored
+	Dir        string `json:"dir"`
+	TorrServer string `json:"torrserver"`
+	Init       int    `json:"init"`
+}
+
+type Module struct {
+	h   *core.Host
+	cfg Config
+}
+
+func (m *Module) Manifest() core.Manifest {
+	return core.Manifest{ID: "web", Name: "Web client", Version: "1"}
+}
+
+func (m *Module) Init(ctx context.Context, h *core.Host) error {
+	m.h = h
+	if err := h.Config(&m.cfg); err != nil {
+		return err
+	}
+	if m.cfg.Client != "" {
+		h.Log().Info("web.client is not used: the client is built into kino (web.client_dir serves a folder instead)",
+			"client", m.cfg.Client)
+	}
+	fsys, from := client.FS(), "built in"
+	if m.cfg.ClientDir != "" {
+		fsys, from = os.DirFS(m.cfg.ClientDir), m.cfg.ClientDir
+	}
+	if _, err := fs.Stat(fsys, "index.html"); err != nil {
+		return fmt.Errorf("no web client (%s): build kino with ./build.sh, which builds the client first: %w", from, err)
+	}
+	h.Log().Info("web client", "from", from)
+	r := h.HTTP()
+	r.HandleRoot("GET /", newStatic(fsys, h.Log()))
+	return nil
+}

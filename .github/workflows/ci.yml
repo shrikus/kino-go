@@ -1,0 +1,54 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions: {contents: read}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - run: test -z "$(gofmt -l cmd core modules client/embed.go)" || (gofmt -l cmd core modules client/embed.go; exit 1)
+      - run: go vet ./...
+      - run: go test ./...
+      - uses: actions/setup-node@v4
+        with: {node-version: 26, cache: npm, cache-dependency-path: client/package-lock.json}
+      # no install scripts: none of the client's dependencies needs one
+      - run: cd client && npm ci --ignore-scripts && npm run build
+  # the image as the release builds it, on each CPU's own runner, started: KinoGo and the FlareSolverr inside it answer
+  docker:
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: build and start the image
+        run: |
+          docker build -t kino-test .
+          docker run -d --name kino-ci -v "$PWD/ci-data:/data" kino-test # a bind mount Docker makes as root
+          ok() { for i in $(seq 1 45); do docker exec kino-ci curl -fsS "$1" >/dev/null 2>&1 && return 0; sleep 2; done; return 1; }
+          ok http://127.0.0.1:9118/api/health && echo "KinoGo answers" || { docker logs kino-ci | tail -40; exit 1; }
+          ok http://127.0.0.1:8191/ && echo "FlareSolverr answers" || { docker logs kino-ci | tail -40; exit 1; }
+          for i in $(seq 1 30); do [ "$(docker inspect -f '{{.State.Health.Status}}' kino-ci)" = healthy ] && break; sleep 2; done
+          docker inspect -f 'health {{.State.Health.Status}}, restarts {{.RestartCount}}' kino-ci
+          [ "$(docker inspect -f '{{.State.Health.Status}}' kino-ci)" = healthy ] || { docker inspect -f '{{json .State.Health}}' kino-ci; exit 1; }
+          docker exec kino-ci sh -c 'ls /opt/kino 2>/dev/null; command -v ffmpeg'
+          docker images kino-test --format 'image size {{.Size}}'
+          ls -ln ci-data | head -5; test -n "$(ls ci-data)" || { echo "nothing written to the bind mount"; exit 1; }
+          docker exec kino-ci sh -c 'ps -o user= -o args= -e 2>/dev/null | grep -E "kino serve|flaresolverr.py" | grep -v grep || true'
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - run: cd android && chmod +x gradlew && ./gradlew --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: {name: kinogo-debug-apk, path: android/app/build/outputs/apk/debug/*.apk}

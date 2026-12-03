@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- KinoGo for Samsung TVs (Tizen): a page that asks once for the KinoGo server's address and opens it full screen;
+     the server's own web client is the app (it knows a Tizen TV: the remote, Back). Built by tizen/build.sh,
+     signed and installed by Apps2Samsung (see tizen/README.md). -->
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="https://github.com/shrikus/kino-go" version="0.0.0" viewmodes="maximized">
+  <tizen:application id="KinoGoTvAp.KinoGo" package="KinoGoTvAp" required_version="3.0"/> <!-- a package id is exactly 10 letters and digits -->
+  <tizen:profile name="tv-samsung"/>
+  <content src="index.html"/>
+  <icon src="icon.png"/>
+  <name>KinoGo</name>
+  <feature name="http://tizen.org/feature/screen.size.all"/>
+  <tizen:privilege name="http://tizen.org/privilege/internet"/>
+  <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+  <tizen:privilege name="http://tizen.org/privilege/application.launch"/>
+  <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable" encryption="disable" install-location="auto" hwkey-event="enable"/>
+  <access origin="*" subdomains="true"/>
+  <tizen:content-security-policy>default-src * data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data:; connect-src *</tizen:content-security-policy>
+  <tizen:allow-navigation>*</tizen:allow-navigation>
+</widget>
