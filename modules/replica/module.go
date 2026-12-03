@@ -16,6 +16,7 @@
 //	POST /m/replica/settings  (admin) {"url"?, "anon_key"?, "login"?, "password"?} — "" clears; checked by
 //	                          signing in
 //	*    /m/ratings/…         kino-db's, for this server's viewer
+//	                          (but Kinopoisk's pictures: fetched here, modules/tmdb/pictures.go)
 package replica
 
 import (

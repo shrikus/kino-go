@@ -1,5 +1,5 @@
-// Package tmdb: the catalog (TMDB's lists, cards, people) for the client, asked of kino-db (master.go), and TMDB's
-// pictures, fetched here (pictures.go); all kept in the core cache: API answers for hours
+// Package tmdb: the catalog (TMDB's lists, cards, people) for the client, asked of kino-db (master.go), and the
+// pictures (TMDB's, Kinopoisk's), fetched here (pictures.go); all kept in the core cache: API answers for hours
 // (stale-while-revalidate), pictures on disk for a long time.
 package tmdb
 
@@ -30,6 +30,7 @@ type Module struct {
 	log    *slog.Logger
 	api    *cache.Namespace
 	img    *cache.Namespace
+	kpImg  *cache.Namespace // Kinopoisk's pictures (pictures.go)
 	hc     *http.Client
 	store  *core.Store
 	apiPol cache.Policy
@@ -47,6 +48,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	m.log = h.Log()
 	m.api = h.Cache("api")
 	m.img = h.Cache("img")
+	m.kpImg = h.Cache("kpimg")
 	m.store = h.Store()
 	m.hc = &http.Client{Timeout: 2 * time.Minute}
 	m.apiPol = cache.Policy{Fresh: m.cfg.APIFresh.Or(6 * time.Hour), Stale: 48 * time.Hour, Keep: 30 * 24 * time.Hour,
@@ -64,6 +66,10 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	r.HandleFunc("GET /person/{id}", m.handlePerson)
 	r.HandleFunc("GET /genres", m.handleGenres)
 	r.HandleRootFunc("GET /img/{size}/{file}", m.handleImage)
+	// Kinopoisk's pictures: here, not through kino-db (the rest of /m/ratings/ goes there: modules/replica)
+	r.HandleRootFunc("GET /m/ratings/kp/poster/{id}", m.handleKPPoster)
+	r.HandleRootFunc("GET /m/ratings/kp/staff/{id}", m.handleKPStaff)
+	r.HandleRootFunc("GET /m/ratings/kp/cover/{id}", m.handleKPCover)
 	return nil
 }
 
