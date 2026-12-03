@@ -155,8 +155,9 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
 
   return (
     <div class="home home--section">
-      {/* the screen's name over the rows (on a TV the top bar says it), the glow of the focused poster behind */}
-      <h1 class="home__section">{title || 'Главная'}</h1>
+      {/* a section's name over its rows (a computer: on a TV only the room under the bar); the home screen's none —
+          its rows say what they are */}
+      <h1 class="home__section">{title || ''}</h1>
       <div class="rows">
         {(layout || ['continue', 'bookmarks', 'mix']).map((id) => {
           const server = (r: RowT) => <Row key={r.id} title={r.title} items={r.items} onFocus={glow} icon={r.icon} photo={r.photo} wide={r.wide} />
