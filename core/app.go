@@ -154,10 +154,7 @@ func (a *App) initModules(ctx context.Context) {
 func (a *App) initModule(ctx context.Context, m Module) (err error) {
 	man := m.Manifest()
 	log := a.log.With("module", man.ID)
-	dir := filepath.Join(a.cfg.DataDir, "modules", man.ID)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
+	dir := filepath.Join(a.cfg.DataDir, "modules", man.ID) // made by a module that keeps files there (its own database, a copy)
 	h := &Host{
 		id:     man.ID,
 		app:    a,

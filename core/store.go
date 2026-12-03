@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS kv (
 }
 
 // Store is a module's share of persistent state: the common SQLite database (module tables are named
-// "<id>_*"), a key-value namespace and a directory for files.
+// "<id>_*"), a key-value namespace and a directory for files (not made beforehand: a module writing there makes it).
 type Store struct {
 	DB  *sql.DB
 	Dir string
