@@ -12,6 +12,27 @@ export interface Explained {
   detail?: string // the technical message, shown small
   settings?: boolean // the fix is in Settings → TorrServer
   other?: boolean // another release is the way out
+  torrServe?: boolean // TorrServe is on this box (our Android app): opening it may start TorrServer
+}
+
+// boxTorrServe: the TorrServe app is installed on this box (our Android app tells)
+function boxTorrServe(): boolean {
+  const a = (window as any).AndroidJS
+  if (!a || typeof a.torrServe !== 'function' || typeof a.openTorrServe !== 'function') return false
+  try {
+    return JSON.parse(a.torrServe()).installed >= 0
+  } catch {
+    return false
+  }
+}
+
+// openTorrServe: the TorrServe app opened (false: it could not be)
+export const openTorrServe = (): boolean => {
+  try {
+    return !!(window as any).AndroidJS.openTorrServe()
+  } catch {
+    return false
+  }
 }
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e || ''))
@@ -30,7 +51,10 @@ export function explain(e: unknown): Explained {
     return { title: 'Браузер не пускает к TorrServer', text: 'Страница открыта по https, а TorrServer — по http: браузер такое запрещает.', hint: 'Задайте TorrServer с адресом https (публичный адрес в Настройках → TorrServer) или смотрите из приложения.', settings: true, detail: m }
   }
   if (status === 0 && /не отвечает/.test(m)) {
-    return { title: 'TorrServer не отвечает', text: 'До TorrServer не достучаться с этого устройства: он выключен, адрес неверный или устройство в другой сети.', hint: 'Проверьте, что TorrServer запущен, и его адрес в Настройках → TorrServer.', settings: true, detail: m }
+    const box = boxTorrServe()
+    return { title: 'TorrServer не отвечает', text: 'До TorrServer не достучаться с этого устройства: он выключен, адрес неверный или устройство в другой сети.',
+      hint: box ? 'Откройте TorrServe на этой приставке — он запустит TorrServer, — вернитесь и нажмите «Ещё раз».' : 'Проверьте, что TorrServer запущен, и его адрес в Настройках → TorrServer.',
+      settings: true, torrServe: box, detail: m }
   }
   if (status === 504 && /peers|пиров/.test(low)) {
     return { title: 'Нет пиров', text: 'За отведённое время не нашлось ни одного раздающего: раздача неживая, или её раздают слишком мало людей.', hint: 'Выберите раздачу с большим числом сидов (▲ справа в списке).', other: true, detail: m }

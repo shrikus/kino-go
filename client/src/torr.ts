@@ -42,8 +42,9 @@ export function local(base: string): RequestInit {
 }
 
 // mixedBlocked: this page may not call that address at all (https page, http address, not a home one Chrome lets
-// through) — said plainly instead of a bare "Load failed"
-export const mixedBlocked = (base: string) => location.protocol === 'https:' && base.startsWith('http:')
+// through) — said plainly instead of a bare "Load failed". Our Android app allows it (its WebView's mixed content
+// on): there an address that does not answer is TorrServer's own doing.
+export const mixedBlocked = (base: string) => !(window as any).AndroidJS && location.protocol === 'https:' && base.startsWith('http:')
 
 const basic = (user: string, password: string) =>
   'Basic ' + btoa(String.fromCharCode(...new TextEncoder().encode(user + ':' + password)))
@@ -69,7 +70,7 @@ type Where = { url: string; stream: string; auth?: string; public?: string }
 function fromWhere(w: Where, saveDB?: boolean, backup?: boolean): Target {
   // a browser page on https and an http home address: browsers refuse it (Safari always) — the https one from
   // outside, when the user has one; our Android app allows the home address
-  if (w.public && mixedBlocked(w.url) && !(window as any).AndroidJS) {
+  if (w.public && mixedBlocked(w.url)) {
     return { url: w.public.replace(/\/$/, ''), stream: w.public.replace(/\/$/, ''), alt: w.stream.replace(/\/$/, ''), device: false, saveDB, backup }
   }
   return { url: w.url.replace(/\/$/, ''), stream: w.stream.replace(/\/$/, ''), auth: w.auth, device: false, saveDB, backup }

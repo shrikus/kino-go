@@ -10,7 +10,7 @@ import { history, settings, timecodes } from '../store'
 import { isTV } from '../platform'
 import { IconArrowBack, IconAudio, IconBack10, IconFull, IconFwd10, IconInfo, IconMute, IconNext, IconPause, IconPlay, IconSubs, IconVolume } from '../ui/icons'
 import { Badges, Button, Modal, noPoster } from '../ui/parts'
-import { ErrorView, explain } from '../ui/errors'
+import { ErrorView, explain, openTorrServe } from '../ui/errors'
 import { radio } from '../radio'
 
 // The player: starts a release itself (TorrServer add -> peers -> files -> tracks -> buffer) behind an animated
@@ -1054,8 +1054,9 @@ function Launcher({ item, release, where, phase, progress, stat, speeds, error, 
           <Modal title={explain(error).title} onClose={onLeave}>
             <ErrorView e={error} title={false} />
             <div class="player__actions">
+              {explain(error).torrServe ? <Button primary autofocus onClick={() => openTorrServe()}>Открыть TorrServe</Button> : null}
               {explain(error).settings ? (
-                <Button autofocus onClick={() => go({ name: 'settings', section: 'torrserver' })}>Настройки → TorrServer</Button>
+                <Button autofocus={!explain(error).torrServe} onClick={() => go({ name: 'settings', section: 'torrserver' })}>Настройки → TorrServer</Button>
               ) : null}
               <Button autofocus={!explain(error).settings} onClick={onLeave}>Выбрать другую раздачу</Button>
               <Button onClick={onRetry}>Ещё раз</Button>
