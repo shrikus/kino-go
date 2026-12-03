@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"kino-go/core"
 )
 
 // Client: the master database at an address, with a key
@@ -72,12 +74,14 @@ func (c *Client) do(ctx context.Context, method, path string, body any, prefer s
 	if prefer != "" {
 		req.Header.Set("Prefer", prefer)
 	}
+	start := time.Now()
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	core.NoteCall("master "+method+" "+strings.SplitN(path, "?", 2)[0], time.Since(start))
 	if err != nil {
 		return err
 	}

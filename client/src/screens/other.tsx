@@ -1,6 +1,6 @@
 import { useAmbient } from '../ui/ambient'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { api, ApiError, sizeText, type Item, type Person, type KinoDBCounts, type ReplicaSettings } from '../api'
+import { api, ApiError, sizeText, type Item, type Person, type KinoDBCounts, type ReplicaSettings, type Timing } from '../api'
 import { torr } from '../torr'
 import { bookmarks, history, searches } from '../store'
 import { IconHistory } from '../ui/icons'
@@ -228,6 +228,20 @@ function CacheTables({ cache }: { cache: any }) {
 
 // CatalogTable: what this server holds of the master database's catalog (KinoDB here: the titles its viewers opened,
 // each with what came with it) as tiles, and under them where it comes from (an admin's)
+// mirrorProc: the master's copying of another database — fresh (a round within 5 minutes), behind, or failing
+function mirrorProc(m: NonNullable<ReplicaSettings['mirror']>) {
+  const age = m.ok ? Date.now() / 1000 - m.ok : Infinity
+  const since = (s: number) => s < 90 ? Math.max(1, Math.round(s)) + ' с назад' : s < 5400 ? Math.round(s / 60) + ' мин назад'
+    : s < 172800 ? Math.round(s / 3600) + ' ч назад' : Math.round(s / 86400) + ' дн назад'
+  const state = m.error ? 'ошибка' : age > 300 ? 'отстаёт' : 'идёт'
+  const note = [
+    'с ' + (m.source || 'другой базы'),
+    m.ok ? 'последний круг ' + since(age) + (m.rows ? ' · ' + n(m.rows) + ' строк за ' + ((m.took_ms || 0) / 1000).toFixed(1).replace('.', ',') + ' с' : '') : 'ещё не было',
+    m.error ? m.error : '',
+  ].filter(Boolean).join(' · ')
+  return { key: 'mirror', label: 'Синхронизация', state, cls: m.error || age > 300 ? 'bad' : 'ok', note }
+}
+
 function CatalogTable({ c, master }: { c: Awaited<ReturnType<typeof api.kinodbStatus>>; master?: ReplicaSettings | null }) {
   const counts = c.counts || ({} as KinoDBCounts)
   const tiles: Tile[] = [
@@ -245,6 +259,7 @@ function CatalogTable({ c, master }: { c: Awaited<ReturnType<typeof api.kinodbSt
       cls: !master || !master.on || master.status.error ? 'bad' : 'ok',
       note: !master || !master.on ? 'Настройки → Мастер-база: адрес, ключ, e-mail и пароль' : master.status.error || master.url.replace(/^https?:[/][/]/, '') + ' · ' + master.login,
       action: { label: 'Настроить', run: () => go({ name: 'settings', section: 'sync' }) } }] : []),
+    ...(master && master.on && master.mirror ? [mirrorProc(master.mirror)] : []),
     { key: 'db', label: 'База', state: counts.bytes ? sizeText(counts.bytes) : '—', cls: '', note: 'kinodb.db · растёт по мере того, что открывают' },
   ]
   return (
@@ -292,6 +307,26 @@ function trackerState(t: any): [string, string] {
   return ['работает', 'ok']
 }
 
+// TimingTable: routes' or calls' times (/api/timings), the 15 that took the most time
+function TimingTable({ title, rows }: { title: string; rows: Timing[] }) {
+  if (!rows.length) return null
+  const t = (x: number) => x >= 1000 ? (x / 1000).toFixed(1).replace('.', ',') + ' с' : Math.round(x) + ' мс'
+  return (
+    <div class="table-scroll"><table class="table">
+      <thead><tr><th>{title}</th><th>Запросов</th><th>Медиана</th><th>95%</th><th>Дольше всех</th><th>Медленных</th></tr></thead>
+      <tbody>
+        {rows.slice(0, 15).map((r) => (
+          <tr key={r.name} data-f tabIndex={-1}>
+            <td>{r.name}</td><td>{n(r.n)}</td><td>{t(r.p50)}</td>
+            <td class={r.p95 >= 2000 ? 'warn' : ''}>{t(r.p95)}</td><td>{t(r.max)}</td>
+            <td class={r.slow ? 'warn' : 'muted'}>{r.slow || '—'}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table></div>
+  )
+}
+
 // Status: the trackers, TorrServer and the cache as they are now — asked again every few seconds while the screen is
 // shown (not when another one covers it or the page is hidden)
 export function Status({ active = true }: { active?: boolean }) {
@@ -299,6 +334,7 @@ export function Status({ active = true }: { active?: boolean }) {
   const [trackers, setTrackers] = useState<any[] | null>(null)
   const [ts, setTs] = useState<any>(null)
   const [cache, setCache] = useState<any>(null)
+  const [timings, setTimings] = useState<Awaited<ReturnType<typeof api.timings>> | null>(null)
   const [probes, setProbes] = useState<Awaited<ReturnType<typeof api.probesCount>> | null>(null)
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof api.kinodbStatus>> | null | undefined>(undefined) // an admin's only; undefined: loading
   const [master, setMaster] = useState<ReplicaSettings | null | undefined>(undefined)
@@ -321,6 +357,7 @@ export function Status({ active = true }: { active?: boolean }) {
           .then(([s, l]) => setTs({ ...s, torrents: l.torrents.filter((t) => t.active) }), () => setTs({ error: 'нет ответа' })),
         ...(admin ? [
           api.cache().then(setCache, () => {}),
+          api.timings().then(setTimings, () => {}),
           api.probesCount().then(setProbes, () => {}),
           // refused — nothing to show (its place goes); failed (the server restarting, a slow answer) — the last one
           // stays, or the placeholder until one comes (a failure measured as nothing took the placeholder away)
@@ -397,6 +434,14 @@ export function Status({ active = true }: { active?: boolean }) {
       <h2>KinoDB</h2>
       {!trackers || catalog === undefined ? <Placeholder name="status.kinodb" kind="tiles" guess={360} tiles={3} then="rows" />
         : <Measured name="status.kinodb">{catalog ? <CatalogTable c={catalog} master={master} /> : null}</Measured>}
+      <h2>Скорость</h2>
+      {!trackers || !timings ? <Placeholder name="status.timings" kind="rows" guess={400} /> : (
+        <Measured name="status.timings">
+          <div class="muted">С запуска сервера ({ago(new Date(timings.since * 1000).toISOString())}), больше всего времени — сверху; медленные — дольше 2 с</div>
+          <TimingTable title="Ответы сервера" rows={timings.routes} />
+          <TimingTable title="Запросы наружу" rows={timings.calls} />
+        </Measured>
+      )}
       </> : null}
     </div>
   )

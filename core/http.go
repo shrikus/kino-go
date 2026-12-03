@@ -127,9 +127,19 @@ func accessLog(h http.Handler, log *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w}
-		h.ServeHTTP(sw, r)
+		h.ServeHTTP(&timedWriter{statusWriter: sw, start: start}, r)
+		d := time.Since(start)
+		// a stream (an event stream, a video) is as long as it is watched: not an answer's time
+		stream := strings.HasPrefix(sw.Header().Get("Content-Type"), "text/event-stream") ||
+			strings.HasPrefix(sw.Header().Get("Content-Type"), "video/")
+		if !stream {
+			routeTimes.note(routeName(r.Method, r.URL.Path), d, d >= slowAnswer)
+			if d >= slowAnswer {
+				log.Info("slow answer", "method", r.Method, "path", r.URL.Path, "status", sw.status, "ms", d.Milliseconds())
+			}
+		}
 		log.Debug("http", "method", r.Method, "path", r.URL.Path, "status", sw.status, "size", sw.size,
-			"ms", time.Since(start).Milliseconds(), "ip", ClientIP(r))
+			"ms", d.Milliseconds(), "ip", ClientIP(r))
 	})
 }
 

@@ -13,6 +13,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"kino-go/core/cache"
@@ -35,6 +36,11 @@ type App struct {
 	raw       []route
 	auth      *Auth
 	modules   []moduleState
+
+	sizesMu    sync.Mutex // dataSizes: the data folder's last walk
+	sizesAt    time.Time
+	sizesData  int64
+	sizesParts map[string]int64
 }
 
 type moduleState struct {
@@ -184,6 +190,7 @@ func (a *App) coreRoutes() {
 	a.auth.routes(a.mux)
 	a.tuneRoutes()
 	a.migrationRoutes() // migrate.go
+	a.timingRoutes()    // timing.go
 	a.mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		WriteJSON(w, 200, map[string]any{"version": Version, "modules": a.modules})
 	})
@@ -202,29 +209,56 @@ func (a *App) coreRoutes() {
 			}
 		}
 		rep.Parts = map[string]int64{"users": rep.DBBytes}
-		filepath.WalkDir(a.cfg.DataDir, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return nil
-			}
-			info, err := d.Info()
-			if err != nil {
-				return nil
-			}
-			rep.DataBytes += info.Size()
-			// what it is part of: the cache's folder, or a module's own database (modules/<id>/*.db*)
-			rel, _ := filepath.Rel(a.cfg.DataDir, p)
-			parts := strings.Split(filepath.ToSlash(rel), "/")
-			switch {
-			case parts[0] == "cache":
-				rep.Parts["cache"] += info.Size()
-			case parts[0] == "modules" && len(parts) == 3 && strings.Contains(parts[2], ".db"):
-				rep.Parts[parts[1]] += info.Size()
-			}
-			return nil
-		})
+		data, parts := a.dataSizes()
+		rep.DataBytes = data
+		for k, v := range parts {
+			rep.Parts[k] += v
+		}
 		rep.FreeBytes = freeSpace(a.cfg.DataDir)
 		WriteJSON(w, 200, rep)
 	})
+}
+
+// dataSizes: the data folder's bytes, and the cache's and each module's database's — walked at most once a minute
+// (Status asks every few seconds), and not into a folder mounted there (a NAS share of pictures: thousands of files
+// over the network, and not this disk's)
+func (a *App) dataSizes() (int64, map[string]int64) {
+	a.sizesMu.Lock()
+	defer a.sizesMu.Unlock()
+	if time.Since(a.sizesAt) < time.Minute {
+		return a.sizesData, a.sizesParts
+	}
+	var total int64
+	parts := map[string]int64{}
+	root, rootOK := device(a.cfg.DataDir)
+	filepath.WalkDir(a.cfg.DataDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if dev, ok := device(p); rootOK && ok && dev != root {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		total += info.Size()
+		// what it is part of: the cache's folder, or a module's own database (modules/<id>/*.db*)
+		rel, _ := filepath.Rel(a.cfg.DataDir, p)
+		ps := strings.Split(filepath.ToSlash(rel), "/")
+		switch {
+		case ps[0] == "cache":
+			parts["cache"] += info.Size()
+		case ps[0] == "modules" && len(ps) == 3 && strings.Contains(ps[2], ".db"):
+			parts[ps[1]] += info.Size()
+		}
+		return nil
+	})
+	a.sizesData, a.sizesParts, a.sizesAt = total, parts, time.Now()
+	return total, parts
 }
 
 // Handler is the full HTTP handler (also used by tests).

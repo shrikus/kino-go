@@ -12,7 +12,8 @@
 // One address: the master database's (https), behind which a proxy sends /tmdb/ and /m/ratings/ to kino-db and
 // the rest to Supabase. Plain http only to a home address (a server next to it, no certificate).
 //
-//	GET  /m/replica/settings  (admin) {"url", "anon_key", "login", "password" (set or not), "on", "status"}
+//	GET  /m/replica/settings  (admin) {"url", "anon_key", "login", "password" (set or not), "on", "status",
+//	                          "mirror"?: the master's own copying of another database (a master that is a copy)}
 //	POST /m/replica/settings  (admin) {"url"?, "anon_key"?, "login"?, "password"?} — "" clears; checked by
 //	                          signing in
 //	*    /m/ratings/…         kino-db's, for this server's viewer
@@ -92,6 +93,11 @@ type Module struct {
 		at  time.Time
 		err string
 	}
+	// the master's own copying from another (a master that is a mirror: kdb_mirror), asked at most every 15 s
+	mirror struct {
+		at  time.Time
+		val json.RawMessage
+	}
 }
 
 func (m *Module) Manifest() core.Manifest {
@@ -157,6 +163,31 @@ func (m *Module) client() (*supa.Client, Config) {
 }
 
 var errOff = errors.New("no master database")
+
+// mirrorStatus: how the master copies another database, when it is a copy (its kdb_mirror: {source, ok, rows,
+// took_ms, error, error_at}); nil — it is not one (no such function), or it did not answer. Status shows it.
+func (m *Module) mirrorStatus(ctx context.Context) json.RawMessage {
+	m.mu.RLock()
+	at, val := m.mirror.at, m.mirror.val
+	m.mu.RUnlock()
+	if time.Since(at) < 15*time.Second {
+		return val
+	}
+	db, _ := m.client()
+	val = nil
+	if db != nil {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		var raw json.RawMessage
+		if db.RPC(ctx, "kdb_mirror", map[string]any{}, &raw) == nil && len(raw) > 0 && string(raw) != "null" {
+			val = raw
+		}
+		cancel()
+	}
+	m.mu.Lock()
+	m.mirror.at, m.mirror.val = time.Now(), val
+	m.mu.Unlock()
+	return val
+}
 
 // note: the last answer of the master (Settings shows it)
 func (m *Module) note(err error) {
@@ -442,9 +473,12 @@ func (m *Module) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	m.mu.RUnlock()
-	core.WriteJSON(w, 200, map[string]any{"url": c.URL, "anon_key": c.AnonKey != "", "login": c.Login,
-		"password": c.Password != "",
-		"on":       c.on(), "status": st})
+	out := map[string]any{"url": c.URL, "anon_key": c.AnonKey != "", "login": c.Login,
+		"password": c.Password != "", "on": c.on(), "status": st}
+	if mv := m.mirrorStatus(r.Context()); mv != nil {
+		out["mirror"] = mv
+	}
+	core.WriteJSON(w, 200, out)
 }
 
 func (m *Module) handleSetSettings(w http.ResponseWriter, r *http.Request) {

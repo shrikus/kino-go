@@ -9,6 +9,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"os"
+	"strings"
 	"time"
 
 	"kino-go/core"
@@ -20,9 +23,10 @@ func init() { core.Register("tmdb", func() core.Module { return &Module{} }) }
 const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 type Config struct {
-	APIFresh   core.Duration `json:"api_fresh"`   // default 6h; then served and refreshed in the background for 2 days
-	ImageFresh core.Duration `json:"image_fresh"` // default 30 days; kept for a year
-	Timeout    core.Duration `json:"timeout"`     // an answer (kino-db's, a picture's), default 8s
+	APIFresh core.Duration `json:"api_fresh"` // default 6h; then served and refreshed in the background for 2 days
+	// PicturesDir: a folder (a disk, a NAS share) TMDB's pictures are kept in for good (picdir.go); "" — the cache
+	PicturesDir string        `json:"pictures_dir"`
+	Timeout     core.Duration `json:"timeout"` // an answer (kino-db's, a picture's), default 8s
 }
 
 type Module struct {
@@ -35,6 +39,7 @@ type Module struct {
 	store  *core.Store
 	apiPol cache.Policy
 	imgPol cache.Policy
+	pics   *picDir // the pictures' folder; nil — the cache
 }
 
 func (m *Module) Manifest() core.Manifest {
@@ -53,8 +58,21 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	m.hc = &http.Client{Timeout: 2 * time.Minute}
 	m.apiPol = cache.Policy{Fresh: m.cfg.APIFresh.Or(6 * time.Hour), Stale: 48 * time.Hour, Keep: 30 * 24 * time.Hour,
 		Negative: 30 * time.Second, Timeout: 25 * time.Second}
-	m.imgPol = cache.Policy{Fresh: m.cfg.ImageFresh.Or(30 * 24 * time.Hour), Keep: 365 * 24 * time.Hour,
+	// a TMDB picture never changes (a new one is a new name): never stale, kept while the cache has room
+	m.imgPol = cache.Policy{Fresh: 100 * 365 * 24 * time.Hour, Keep: 100 * 365 * 24 * time.Hour,
 		Negative: time.Hour, Timeout: 30 * time.Second, File: true}
+	if dir := strings.TrimSpace(m.cfg.PicturesDir); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		m.pics = &picDir{dir: dir}
+		// the pictures kept in the cache before the folder came: the folder holds them now (one copy, not two)
+		go func() {
+			if err := m.img.Drop(); err != nil {
+				m.log.Warn("tmdb: the pictures' cache not dropped", "err", err)
+			}
+		}()
+	}
 	r := h.HTTP()
 	r.HandleFunc("GET /home", m.handleHome)
 	r.HandleFunc("GET /card/{kind}/{id}", m.handleCard)
@@ -111,11 +129,13 @@ func (m *Module) get(ctx context.Context, upstream, token string) (data []byte, 
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
+	start := time.Now()
 	resp, err := m.hc.Do(req)
 	if err != nil {
 		return nil, false, redactErr(err)
 	}
 	defer resp.Body.Close()
+	defer func() { core.NoteCall(callName(upstream), time.Since(start)) }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, false, upstreamError{resp.StatusCode}
 	}
@@ -132,3 +152,18 @@ func (m *Module) get(ctx context.Context, upstream, token string) (data []byte, 
 type upstreamError struct{ status int }
 
 func (e upstreamError) Error() string { return fmt.Sprintf("TMDB: HTTP %d", e.status) }
+
+// callName: where a fetch went, for the timings — the host, and kino-db's TMDB proxy or a picture told apart
+func callName(upstream string) string {
+	u, err := url.Parse(upstream)
+	if err != nil {
+		return "tmdb ?"
+	}
+	switch {
+	case strings.Contains(u.Path, "/tmdb/"):
+		return "tmdb via master " + u.Host
+	case strings.Contains(u.Path, "/t/p/"):
+		return "picture " + u.Host
+	}
+	return "tmdb " + u.Host
+}

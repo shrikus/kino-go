@@ -42,7 +42,6 @@ var tunables = []Tunable{
 	// the catalog (the tmdb module): asked of kino-db through the master database's address, kept here
 	{"tmdb.timeout", "Каталог", "Ожидание мастер-базы", "Сколько ждать ответ мастер-базы на каталог и постеры", "duration", "8s"},
 	{"tmdb.api_fresh", "Каталог", "Каталог свежий", "Столько подборки и карточки отдаются из кеша сервера, не спрашивая мастер-базу", "duration", "6h"},
-	{"tmdb.image_fresh", "Каталог", "Картинки свежие", "Столько постеры и кадры не запрашиваются снова", "duration", "720h"},
 	{"iptv.refresh", "ТВ", "Обновление плейлистов и программы", "Как часто перечитываются плейлисты и программа передач", "duration", "24h"},
 	// the core's own: the cache (laid over the config's "cache" when the server starts, App.New)
 	{"core.cache.disk_mb", "Кеш", "Предел кеша на диске, МБ", "Постеры, каталог и ответы трекеров. Сверх предела удаляется то, что давно не открывали", "int", "4096"},

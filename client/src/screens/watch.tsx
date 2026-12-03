@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { api, img, sizeText, type Card, type Item, type Probe, type Release, type Track, type WatchResult } from '../api'
+import { api, img, mergeLive, sizeText, type Card, type Item, type Probe, type Release, type Track, type WatchResult } from '../api'
 import { go, onRoute, top } from '../router'
 import { probeOn, settings, started } from '../store'
 import { torr } from '../torr'
@@ -222,8 +222,21 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
   }, [])
   const [othersState, setOthersState] = useState('') // «Показать похожие»: '…' while asking, or why it failed
 
+  // the index's releases at once; the live search behind them (every tracker now): the seeders in place as it comes,
+  // the releases the index lacked after the rest — the screen stays as it is while the viewer looks
+  const [live, setLive] = useState<'' | 'asking' | 'done'>('')
   useEffect(() => {
-    api.watch(item, season, episode, settings.get()).then(setRes, setError)
+    const prefs = settings.get()
+    api.watch(item, season, episode, prefs).then((r) => {
+      setRes(r)
+      if (prefs.watchFrom === 'live') return // it was live already
+      setLive('asking')
+      api.watch(item, season, episode, prefs, false, true).then((l) => {
+        if (!alive.current) return
+        setRes((cur) => (cur ? mergeLive(cur, l) : l))
+        setLive('done')
+      }, () => { if (alive.current) setLive('') })
+    }, setError)
   }, [])
   // twins: the releases that are the same torrent as r — the same info hash, or the same size to the byte (the same
   // release posted on several trackers): one reading serves them all
@@ -361,7 +374,8 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
         <div>
           <h1 class="watch__title">{item.title}</h1>
           <div class="watch__sub">{[item.year, where].filter(Boolean).join(' · ')}</div>
-          {res ? <div class="watch__stat">Найдено {res.items.length} подходящих из {res.found} за {(res.took_ms / 1000).toFixed(1)} с</div> : null}
+          {res ? <div class="watch__stat">Найдено {res.items.length} подходящих из {res.found} за {(res.took_ms / 1000).toFixed(1)} с
+            {live === 'asking' ? <span class="muted"> · обновляю сиды на трекерах…</span> : live === 'done' ? <span class="muted"> · сиды свежие</span> : null}</div> : null}
           {res && failed.length && res.items.length ? <div class="watch__stat muted">Не ответили: {failedText.join(' · ')}</div> : null}
         </div>
       </div>

@@ -577,7 +577,7 @@ func (m *Module) handleSeason(w http.ResponseWriter, r *http.Request) {
 var imgSizes = map[string]bool{"w92": true, "w154": true, "w185": true, "w300": true, "w342": true, "w500": true,
 	"w780": true, "w1280": true, "original": true}
 
-// handleImage: /img/{size}/{file} — TMDB images from our disk cache, immutable for clients.
+// handleImage: /img/{size}/{file} — TMDB images from the pictures' folder or our disk cache, immutable for clients.
 func (m *Module) handleImage(w http.ResponseWriter, r *http.Request) {
 	size, file := r.PathValue("size"), r.PathValue("file")
 	if !imgSizes[size] || strings.ContainsAny(file, "/\\") || file == "" {
@@ -585,7 +585,14 @@ func (m *Module) handleImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	upstream := "https://image.tmdb.org/t/p/" + size + "/" + file
-	data, _, err := m.img.Get(r.Context(), upstream, m.imgPol, func(ctx context.Context) ([]byte, error) { return m.fetchPicture(ctx, upstream) })
+	fetch := func(ctx context.Context) ([]byte, error) { return m.fetchPicture(ctx, upstream) }
+	var data []byte
+	var err error
+	if m.pics != nil {
+		data, err = m.pics.get(r.Context(), size, file, fetch) // the pictures' folder (picdir.go)
+	} else {
+		data, _, err = m.img.Get(r.Context(), upstream, m.imgPol, fetch)
+	}
 	if err != nil {
 		http.Error(w, clientErr(err), http.StatusBadGateway)
 		return

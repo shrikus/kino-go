@@ -2,7 +2,7 @@ import { useRatings, votes, type Ratings } from '../ratings'
 import { PersonTile } from './lists'
 import { Reactions } from '../ui/reactions'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { api, catalogOf, fillCard, img, posterSize, rowPoster, sized, type Card as CardT, type Episode, type Fact, type Item, type Release, type Season } from '../api'
+import { api, catalogOf, fillCard, img, posterSize, rowPoster, sized, type Card as CardT, type Episode, type Fact, type Item, type Release, type Season, type WatchResult } from '../api'
 import { enterScreen, focus, focused } from '../nav'
 import { bgDim, isTV } from '../platform'
 import { go } from '../router'
@@ -288,14 +288,23 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
       // a series of another catalog (Kinopoisk, KinoDB: they learn of a new season late, or know no episodes): the
       // seasons its releases name that the catalog lacks join its own
       if (c.type === 'tv' && catalogOf(c.id)) {
-        api.watch(c).then((r) => {
-          const own = c.seasons || []
+        let own = c.seasons || []
+        const add = (r: WatchResult) => {
+          if (!alive) return
           const added = releaseSeasons(r.items).filter((x) => !own.some((o) => o.n === x.n))
           if (!added.length) return
           added.forEach((x) => fromReleases.current.add(x.n))
-          const seasons = [...own, ...added].sort((a, b) => a.n - b.n)
+          const first = !own.length
+          own = [...own, ...added].sort((a, b) => a.n - b.n)
+          const seasons = own
           setCard((prev) => ({ ...(prev || c), seasons }))
-          if (!own.length) pick({ ...c, seasons })
+          if (first) pick({ ...c, seasons })
+        }
+        // the index's releases at once, then the live search's (every tracker now): a season out since the index's
+        // last look joins as it comes
+        api.watch(c).then((r) => {
+          add(r)
+          api.watch(c, undefined, undefined, undefined, false, true).then(add, () => {})
         }, () => {})
       }
       // the screen was entered before the buttons existed

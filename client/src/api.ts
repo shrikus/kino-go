@@ -2,6 +2,9 @@
 import { framed } from './shell'
 import type { Settings } from './store'
 
+// a route's or an outgoing call's times (ms): /api/timings
+export type Timing = { name: string; n: number; avg: number; p50: number; p95: number; max: number; slow: number }
+
 export type Kind = 'movie' | 'tv'
 
 export interface Item {
@@ -162,6 +165,18 @@ export interface Release {
   score: number
   badges: string[]
   features: Features
+}
+
+// mergeLive: the live search's answer over the index's one already shown — the same releases' seeders and leechers
+// now (in place: the order and the remote's focus stay), the ones the index lacked after them
+export function mergeLive(shown: WatchResult, live: WatchResult): WatchResult {
+  const now = new Map(live.items.map((r) => [r.ref, r]))
+  const items = shown.items.map((r) => {
+    const l = now.get(r.ref)
+    return l ? { ...r, seeders: l.seeders, leechers: l.leechers } : r
+  })
+  const have = new Set(shown.items.map((r) => r.ref))
+  return { ...shown, items: [...items, ...live.items.filter((r) => !have.has(r.ref))], found: Math.max(shown.found, live.found), sources: live.sources }
 }
 
 export interface WatchResult {
@@ -411,6 +426,9 @@ export interface ReplicaSettings {
   password: boolean
   on: boolean
   status: { at?: number; error?: string }
+  // the master's own copying of another database (a master that is a copy): the source, the last good round (unix),
+  // its rows and time, the last error while it lasts
+  mirror?: { source?: string; ok?: number; rows?: number; took_ms?: number; error?: string; error_at?: number }
 }
 
 // KinoDBCounts: KinoDB's parts here
@@ -603,7 +621,9 @@ export const api = {
     ? get<{ asked: number }>('/m/kinodb/markers/warm?items=' + encodeURIComponent(items.slice(0, 40).join(',')), false).catch(() => ({ asked: 0 }))
     : Promise.resolve({ asked: 0 }),
 
-  watch(item: Item, season?: number, episode?: number, prefs?: Settings, all = false) {
+  // live: every tracker searched now (fresh seeders, what the index lacks) — the index's answer comes first and this
+  // one behind it (mergeLive), unless the viewer chose live searches only (Settings → Где искать раздачи)
+  watch(item: Item, season?: number, episode?: number, prefs?: Settings, all = false, live = false) {
     const p = [`title=${q(item.title)}`, `original_title=${q(item.original || '')}`, `year=${item.year || ''}`,
       `serial=${item.type === 'tv' ? 1 : 0}`]
     if (season) p.push(`season=${season}`)
@@ -613,7 +633,7 @@ export const api = {
     else if (item.id.startsWith('kp-')) p.push(`kp=${item.id.slice(3)}`)
     const imdb = (item as Card).imdb
     if (imdb) p.push(`imdb=${q(imdb)}`)
-    if (prefs && prefs.watchFrom === 'live') p.push('from=live')
+    if (live || (prefs && prefs.watchFrom === 'live')) p.push('from=live')
     if (prefs) {
       p.push(`max_res=${prefs.maxRes}`, `min_seeders=${prefs.minSeeders}`)
       if (prefs.original) p.push('original=1')
@@ -642,6 +662,7 @@ export const api = {
   probeSave: (body: { hash: string; ref?: string; file?: string; probe: unknown; files: unknown[]; clpi?: string }) => post<Probe>('/m/torrserver/probe', body),
   probes: (body: { hashes: string[]; refs: string[] }) => post<{ hash: Record<string, Probe>; ref: Record<string, Probe> }>('/m/torrserver/probes', body),
   cache: () => get<any>('/api/cache/stats', false),
+  timings: () => get<{ since: number; routes: Timing[]; calls: Timing[] }>('/api/timings', false),
   probesCount: () => get<{ probes: number; audio?: number; subs?: number; master?: { probes: number; audio: number; subs: number } }>('/m/torrserver/probes/count', false),
   accounts: () => get<TrackerAccount[]>('/m/trackers/accounts', false),
   setEnabled: (id: string, on: boolean) => post<TrackerAccount>('/m/trackers/enabled', { id, on }),
