@@ -364,6 +364,11 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   // the card came. Kinopoisk's through the server (/m/…) gives way to TMDB's: it is the smaller and worse one
   const keep = item.poster && !item.poster.startsWith('/m/') ? item.poster : ''
   const c = useMemo(() => (card ? (keep && card.poster !== keep ? { ...card, poster: keep } : card) : (item as CardT)), [card, item, keep])
+  // the backdrop: the first one shown stays — the row's, then the card's, then TMDB's came one after another, each a
+  // new picture fading in
+  const firstBg = useRef('')
+  if (!firstBg.current && c.backdrop) firstBg.current = c.backdrop
+  const backdrop = firstBg.current
   const watch = (s?: number, e?: number) => go({ name: 'watch', item: c, card: card || undefined, season: s, episode: e })
   const cont = card ? continueOf(last, card, watch) : null
   // «Смотреть S2E8» comes once the card and the history are in: the focus the screen put on «Смотреть» meanwhile
@@ -415,7 +420,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
       <Behind>
         {/* no brighter than 20% on average at the full shade (a sunny frame washed the text out), up to as it is at
             none (Settings → Затемнение фона): dimTo, once it is loaded */}
-        {c.backdrop ? <img class="card__bg" src={img(sized('backdrop', 'w1280'), c.backdrop)} alt=""
+        {backdrop ? <img class="card__bg" src={img(sized('backdrop', 'w1280'), backdrop)} alt=""
           onLoad={(e) => dimTo(e.currentTarget, 1 - 0.8 * bgDim())} /> : null}
         {trailer ? <TrailerBg id={trailer} tall={trailerTall} show={trailerShow} sound={!!settings.get().cardTrailerSound} onPlay={() => setTrailerPlays(true)} /> : null}
         <div class={'card__shade' + (deep ? ' card__shade--deep' : '')} />
