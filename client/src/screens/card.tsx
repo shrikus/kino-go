@@ -4,7 +4,7 @@ import { Reactions } from '../ui/reactions'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { api, catalogOf, fillCard, img, posterSize, rowPoster, sized, type Card as CardT, type Episode, type Fact, type Item, type Release, type Season, type WatchResult } from '../api'
 import { enterScreen, focus, focused } from '../nav'
-import { bgDim, isTV } from '../platform'
+import { cardDim, isTV } from '../platform'
 import { go } from '../router'
 import { asRelease, bookmarks, history, settings, timecodes, trailerDelay, type Watched } from '../store'
 import { dimTo } from '../glow'
@@ -428,9 +428,9 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
     <div class={'card' + (c.poster ? ' card--poster' : '') + (trailerShow && trailerPlays && settings.get().cardTrailerHidePoster ? ' card--trailer' : '')}>
       <Behind>
         {/* no brighter than 20% on average at the full shade (a sunny frame washed the text out), up to as it is at
-            none (Settings → Затемнение фона): dimTo, once it is loaded */}
+            none (Settings → Затемнение в карточке): dimTo, once it is loaded */}
         {backdrop ? <img class="card__bg" src={img(sized('backdrop', 'w1280'), backdrop)} alt=""
-          onLoad={(e) => dimTo(e.currentTarget, 1 - 0.8 * bgDim())} /> : null}
+          onLoad={(e) => dimTo(e.currentTarget, 1 - 0.8 * cardDim())} /> : null}
         {trailer ? <TrailerBg id={trailer} tall={trailerTall} show={trailerShow} sound={!!settings.get().cardTrailerSound} onPlay={() => setTrailerPlays(true)} /> : null}
         <div class={'card__shade' + (deep ? ' card__shade--deep' : '')} />
       </Behind>

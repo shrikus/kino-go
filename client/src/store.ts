@@ -266,6 +266,7 @@ export interface Settings {
   cardTrailerVoice?: 'ru' | 'orig' // TMDB's Russian-voiced trailers first when there are some (the default), or the original's order (this device's)
   beauty?: boolean // «Красота»: shades and see-through (the backdrop under the top bar, the card's buttons, the home gradient); off: plain (this device's)
   ratingsHidden?: string[] // the rating sites not shown on a card: kp, imdb, tmdb, rt, mc, lb (this device's)
+  cardDim?: number // how dark the frame and the trailer behind a card are, % of the full shade (the default 100; this device's)
   bgDim?: number // how dark the frame behind the rows is, % of the full shade (the default 100) — its blur stays (this device's)
   bg?: 'blur' | 'poster' | 'gradient' | 'dark' // behind the home screen and the sections: the focused title's frame blurred (the default), its poster blurred, a still warm gradient, or plain dark (this device's)
   imgQuality?: 'low' | 'mid' | 'high' // TMDB's pictures a size smaller than the screen asks, its own, or bigger (the default) (this device's)
@@ -319,7 +320,7 @@ export const probeOn = (tracker: string) => {
 }
 
 // the settings that belong to this device, not to the user
-const deviceKeys = ['player', 'tsClient', 'external', 'scale', 'animation', 'backdrops', 'cardPoster', 'cardTrailer', 'cardTrailerDelay', 'cardTrailerSound', 'cardTrailerHidePoster', 'cardTrailerVoice', 'beauty', 'ratingsHidden', 'bg', 'bgDim', 'imgQuality', 'releaseInfo'] as const
+const deviceKeys = ['player', 'tsClient', 'external', 'scale', 'animation', 'backdrops', 'cardPoster', 'cardTrailer', 'cardTrailerDelay', 'cardTrailerSound', 'cardTrailerHidePoster', 'cardTrailerVoice', 'beauty', 'ratingsHidden', 'bg', 'bgDim', 'cardDim', 'imgQuality', 'releaseInfo'] as const
 type DeviceKey = (typeof deviceKeys)[number]
 
 export const settings = {

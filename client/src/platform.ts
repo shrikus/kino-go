@@ -83,6 +83,7 @@ export function applyLook() {
   html.classList.toggle('bg-poster', s.bg === 'poster')
   html.classList.toggle('bg-gradient', s.bg === 'gradient')
   html.style.setProperty('--bg-dim', String(bgDim()))
+  html.style.setProperty('--card-dim', String(cardDim()))
   fitPosters()
 }
 
@@ -103,10 +104,17 @@ function fitPosters() {
 }
 window.addEventListener('resize', () => fitPosters())
 
-// bgDim: how much of the full shade a frame behind gets, 0..1 (Settings → Затемнение фона): behind the rows the
-// frame's own dimming (main.tsx dim) and the shade over it (style.css .ambient::after); behind a card its backdrop's
-// (card.tsx dimTo), the light shade over it and the trailer's (style.css .card__shade::before, .card__trailer--on)
+// bgDim: how much of the full shade the frame behind the rows gets, 0..1 (Settings → Затемнение фона): the frame's own
+// dimming (main.tsx dim) and the shade over it (style.css .ambient::after) both scaled by it
 export function bgDim() {
   const v = settings.get().bgDim
+  return typeof v === 'number' && v >= 0 && v <= 100 ? v / 100 : 1
+}
+
+// cardDim: the same behind a card (Settings → Затемнение в карточке), on its own — a sharp frame there, not a blurred
+// one: what suits the rows is far too bright behind a card: its backdrop's dimming (card.tsx dimTo), the light shade
+// over it and the trailer's (style.css .card__shade::before, .card__trailer--on: --card-dim)
+export function cardDim() {
+  const v = settings.get().cardDim
   return typeof v === 'number' && v >= 0 && v <= 100 ? v / 100 : 1
 }
