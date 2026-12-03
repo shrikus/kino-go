@@ -212,7 +212,10 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .blogin__type { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 .blogin__type .settings__input { flex: 1 1 14rem; margin: 0; }
 .modal--bare .modal__box { background: none; padding: 0; min-width: 0; max-width: none; max-height: none; border-radius: 0; align-items: center; }
-.posterview__bg { position: fixed; inset: 0; z-index: -1; opacity: 0; transition: opacity 0.4s ease; }
+.posterview__bg { position: fixed; inset: 0; z-index: -1; opacity: 0; transition: opacity 0.4s ease; background: #000; }
+.posterview__bg canvas { display: block; width: 100%; height: 100%; }
+/* dimmed as the frame behind the rows is (Settings → Затемнение фона scales it) */
+.posterview__bg::after { content: ''; position: absolute; inset: 0; background: rgba(0, 0, 0, calc(0.2 + 0.4 * var(--bg-dim, 1))); }
 .posterview__bg--on { opacity: 1; }
 .posterview { display: block; cursor: zoom-out; }
 /* the poster full screen: from the screen's top edge to its bottom one (narrower than tall: the sides stay) */
