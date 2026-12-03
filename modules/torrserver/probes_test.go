@@ -71,7 +71,8 @@ func TestContents(t *testing.T) {
 	}
 }
 
-// TestProbesOutOfKV: tracks kept the old way (JSON in the key-value store) move into the tables and files
+// TestProbesOutOfKV: tracks kept the old way (JSON in the key-value store) move into the tables; TorrServer's
+// answers kept with them go, no file made
 func TestProbesOutOfKV(t *testing.T) {
 	db, err := core.OpenDB(filepath.Join(t.TempDir(), "kino.db"))
 	if err != nil {
@@ -93,8 +94,8 @@ func TestProbesOutOfKV(t *testing.T) {
 	if kv, _ := m.store.KVPrefix(ctx, "probe/"); len(kv) != 0 {
 		t.Fatalf("left in the key-value store: %d", len(kv))
 	}
-	if _, err := os.Stat(filepath.Join(dir, "raw", fmt.Sprintf("%040x", 1)+".json.gz")); err != nil {
-		t.Fatalf("the answer's file: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, "raw")); !os.IsNotExist(err) {
+		t.Fatalf("the answers' files: %v", err)
 	}
 	if p, ok := m.keptProbe(ctx, fmt.Sprintf("%040x", 3)); !ok || p.At != 102 || len(p.Audio) != 1 || p.Audio[0].Lang != "rus" {
 		t.Fatalf("moved: %+v", p)

@@ -113,7 +113,7 @@ func (m *Module) saveProbe(ctx context.Context, hash, ref, file string, raw json
 		Clpi: len(clpi) > 0}
 	p.Videos, p.Seasons, p.Episodes, p.EpCount = contents(files)
 	if keep {
-		if err := m.storeProbe(ctx, p, ref, raw); err != nil {
+		if err := m.storeProbe(ctx, p, ref); err != nil {
 			m.logger().Warn("torrserver: tracks not kept", "hash", hash, "err", err)
 		}
 	}

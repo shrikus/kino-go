@@ -2,20 +2,15 @@ package torrserver
 
 // The tracks kept, in tables of kino.db: a torrent's (torrserver_probes, by the info hash) with its sound and
 // subtitle tracks (torrserver_tracks), and the releases pointing at them (torrserver_refs: sha1 of "<source>|<path>"
-// -> the hash). TorrServer's whole ffprobe answer is kept beside them as a file (raw/<hash>.json.gz in the module's
-// folder): what is read from it later needs no new reading, and it is no row of the database.
+// -> the hash). TorrServer's whole ffprobe answer is not kept: what it holds is parsed when it comes.
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha1"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -117,10 +112,7 @@ func (m *Module) probesOutOfKV(ctx context.Context, q core.Execer) error {
 				strings.TrimPrefix(k, "ref/"), string(r.value)); err != nil {
 				return err
 			}
-		case strings.HasPrefix(k, "raw/"):
-			if hash := strings.TrimPrefix(k, "raw/"); hashRe.MatchString(hash) {
-				m.keepRaw(hash, r.value)
-			}
+		case strings.HasPrefix(k, "raw/"): // TorrServer's answer as it came: not kept
 		case hashRe.MatchString(k):
 			var p Probe
 			if json.Unmarshal(r.value, &p) == nil {
@@ -198,8 +190,8 @@ func refID(ref string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// storeProbe: a torrent's tracks, its release's ref and TorrServer's whole answer, kept
-func (m *Module) storeProbe(ctx context.Context, p Probe, ref string, raw []byte) error {
+// storeProbe: a torrent's tracks and its release's ref, kept
+func (m *Module) storeProbe(ctx context.Context, p Probe, ref string) error {
 	if err := m.ready(ctx); err != nil {
 		return err
 	}
@@ -219,7 +211,6 @@ func (m *Module) storeProbe(ctx context.Context, p Probe, ref string, raw []byte
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	m.keepRaw(p.Hash, raw)
 	return nil
 }
 
@@ -256,23 +247,4 @@ func (m *Module) refHash(ctx context.Context, ref string) string {
 	var h string
 	m.store.DB.QueryRowContext(ctx, `SELECT hash FROM torrserver_refs WHERE ref = ?`, refID(ref)).Scan(&h)
 	return h
-}
-
-// keepRaw: TorrServer's whole answer of a torrent, a file of its own (gzipped)
-func (m *Module) keepRaw(hash string, raw []byte) {
-	if len(raw) == 0 || m.store.Dir == "" {
-		return
-	}
-	dir := filepath.Join(m.store.Dir, "raw")
-	if os.MkdirAll(dir, 0o755) != nil {
-		return
-	}
-	var b bytes.Buffer
-	w, _ := gzip.NewWriterLevel(&b, gzip.BestSpeed)
-	w.Write(raw)
-	w.Close()
-	tmp := filepath.Join(dir, hash+".tmp")
-	if os.WriteFile(tmp, b.Bytes(), 0o644) == nil {
-		os.Rename(tmp, filepath.Join(dir, hash+".json.gz"))
-	}
 }
