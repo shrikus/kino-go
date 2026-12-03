@@ -683,10 +683,8 @@ html:not(.mode-desktop) .table tr.focused td.muted, html:not(.mode-desktop) .tab
 .topbar__title { font-size: 1.7rem; font-weight: 300; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topbar__mouse { display: none; }
 .pointer .topbar__mouse { display: block; }
-/* TV view: the corner empty — the remote never stops on a menu button (Left opens the menu); a mouse in use (a box's
-   air mouse) gets the menu button, with the back one */
-.mode-tv .topbar__menu, .mode-tv .topbar__logo { display: none; }
-.mode-tv.pointer .topbar__menu { display: block; }
+/* TV view: the corner empty, a mouse moving too — the remote never stops on a menu button (Left opens the menu) */
+.mode-tv .topbar__menu, .mode-tv .topbar__logo { display: none !important; }
 /* desktop view (a mouse, or a phone's touch: no mousemove there) — the menu and back buttons are always there */
 .mode-desktop .topbar__mouse { display: block; }
 .topbar__head { pointer-events: auto; }
