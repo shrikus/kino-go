@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -162,21 +163,24 @@ func (m *Module) handleKPCover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := m.kpCoverURL(r.Context(), id)
-	if err != nil {
-		http.Error(w, clientErr(err), http.StatusBadGateway)
+	if errors.Is(err, errNoCover) {
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		http.NotFound(w, r)
 		return
 	}
-	if u == "" {
-		w.Header().Set("Cache-Control", "public, max-age=86400")
-		http.NotFound(w, r)
+	if err != nil {
+		http.Error(w, clientErr(err), http.StatusBadGateway)
 		return
 	}
 	m.kpPicture(w, r, u, 0)
 }
 
-// kpCoverURL: a title's backdrop's address, from kino-db ("" — it has none)
+// errNoCover: Kinopoisk has no backdrop of the title (kept as a negative answer: a minute)
+var errNoCover = errors.New("Кинопоиск: фона нет")
+
+// kpCoverURL: a title's backdrop's address, from kino-db
 func (m *Module) kpCoverURL(ctx context.Context, id int) (string, error) {
-	data, _, err := m.kpImg.Get(ctx, "cover-url/"+strconv.Itoa(id), kpURLPol, func(ctx context.Context) ([]byte, error) {
+	data, _, err := m.kpImg.Get(ctx, "kp-cover/"+strconv.Itoa(id), kpURLPol, func(ctx context.Context) ([]byte, error) {
 		w := theMaster()
 		if w == nil {
 			return nil, errNoMaster
@@ -193,33 +197,34 @@ func (m *Module) kpCoverURL(ctx context.Context, id int) (string, error) {
 		if err != nil {
 			var ue upstreamError
 			if errors.As(err, &ue) && ue.status == http.StatusNotFound {
-				return []byte(`{}`), nil
+				return nil, errNoCover
 			}
 			return nil, redactErr(err)
 		}
-		return data, nil
+		var c struct {
+			URL string `json:"url"`
+		}
+		if json.Unmarshal(data, &c) != nil || !kpPictureHost(c.URL) {
+			m.log.Warn("tmdb: kino-db's answer is no Kinopoisk picture's address", "kp", id, "answer", string(data[:min(len(data), 200)]))
+			return nil, errNoCover
+		}
+		return []byte(c.URL), nil
 	})
 	if err != nil {
 		return "", err
 	}
-	var c struct {
-		URL string `json:"url"`
-	}
-	if json.Unmarshal(data, &c) != nil || !kpPictureHost(c.URL) {
-		return "", nil
-	}
-	return c.URL, nil
+	return string(data), nil
 }
 
-// kpPictureHost: an address a Kinopoisk picture is fetched from — Kinopoisk's own picture hosts only (the address
-// of a backdrop comes from elsewhere)
+// kpPictureHost: an address a Kinopoisk picture is fetched from — https on Yandex's hosts (its picture service, its
+// CDN) or Kinopoisk API Unofficial's pictures only (a backdrop's address comes from elsewhere)
 func kpPictureHost(u string) bool {
-	for _, p := range []string{"https://avatars.mds.yandex.net/", "https://st.kp.yandex.net/", "https://kinopoiskapiunofficial.tech/images/"} {
-		if strings.HasPrefix(u, p) {
-			return true
-		}
+	p, err := url.Parse(u)
+	if err != nil || p.Scheme != "https" || p.User != nil || p.Port() != "" {
+		return false
 	}
-	return false
+	h := p.Hostname()
+	return strings.HasSuffix(h, ".yandex.net") || h == "kinopoiskapiunofficial.tech" && strings.HasPrefix(p.Path, "/images/")
 }
 
 // kpPicture: a Kinopoisk picture through this server's cache; one smaller than least bytes is no picture

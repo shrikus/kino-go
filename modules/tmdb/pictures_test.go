@@ -37,11 +37,14 @@ func TestPictureWays(t *testing.T) {
 
 func TestKPPictureHost(t *testing.T) {
 	for u, ok := range map[string]bool{
-		"https://avatars.mds.yandex.net/get-ott/1/2/1280x720":         true,
-		"https://kinopoiskapiunofficial.tech/images/posters/kp/1.jpg": true,
-		"http://avatars.mds.yandex.net/x":                             false,
-		"https://127.0.0.1/x":                                         false,
-		"https://avatars.mds.yandex.net.evil.example/x":               false,
+		"https://avatars.mds.yandex.net/get-ott/1/2/1280x720":                  true,
+		"https://kinopoiskapiunofficial.tech/images/posters/kp/1.jpg":          true,
+		"https://cdnrrviubnyuntopbez5.svc.cdn.yandex.net/get-ott/1/2/1280x720": true,
+		"https://kinopoiskapiunofficial.tech/api/v2.2/films/1":                 false,
+		"https://avatars.mds.yandex.net:8443/x":                                false,
+		"http://avatars.mds.yandex.net/x":                                      false,
+		"https://127.0.0.1/x":                                                  false,
+		"https://avatars.mds.yandex.net.evil.example/x":                        false,
 	} {
 		if kpPictureHost(u) != ok {
 			t.Errorf("%s: %v", u, !ok)
