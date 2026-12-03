@@ -683,9 +683,10 @@ html:not(.mode-desktop) .table tr.focused td.muted, html:not(.mode-desktop) .tab
 .topbar__title { font-size: 1.7rem; font-weight: 300; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topbar__mouse { display: none; }
 .pointer .topbar__mouse { display: block; }
-/* TV view: the menu button alone, always (the logo is in the menu itself); nothing swaps as the mouse moves */
-.mode-tv .topbar__menu { display: block; }
-.mode-tv .topbar__logo { display: none; }
+/* TV view: the logo, always — the remote never stops on a menu button (Left opens the menu); a mouse's click on the
+   logo opens it too. Nothing swaps as the mouse moves */
+.mode-tv .topbar__menu { display: none; }
+.mode-tv .topbar__logo { display: block; }
 /* desktop view (a mouse, or a phone's touch: no mousemove there) — the menu and back buttons are always there */
 .mode-desktop .topbar__mouse { display: block; }
 .topbar__head { pointer-events: auto; }
