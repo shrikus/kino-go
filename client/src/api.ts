@@ -741,6 +741,6 @@ export type Tunable = {
 
 // ProbeWalk: the tracks walk (modules/torrserver/probewalk.go)
 export interface ProbeWalk {
-  settings: { on: boolean; per_hour: number; from: number; to: number; day_gb: number; timeout: number }
+  settings: { on: boolean; per_hour: number; from: number; to: number; day_gb: number; timeout: number; parallel: number }
   state: { today: number; bytes: number; done: number; failed: number; rounds: number; last?: string; err?: string; err_at?: number; next?: number }
 }

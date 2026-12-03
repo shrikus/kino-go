@@ -1828,8 +1828,10 @@ function ProbeWalkParams({ pick }: { pick: <T,>(title: string, options: { label:
         <>
           <Param name="Когда" value={winLabel} descr="По времени сервера"
             onClick={() => pick('Когда обходить', windows, win, (v) => { const [from, to] = v.split('-').map(Number); save({ from, to }) })} />
-          <Param name="Раздач в час" value={String(s.per_hour)} descr="По одной; чем больше, тем выше нагрузка на TorrServer и сеть"
-            onClick={() => pick('Раздач в час', [10, 20, 30, 60, 120, 240].map((n) => ({ label: String(n), value: n })), s.per_hour, (v) => save({ per_hour: v }))} />
+          <Param name="Раздач в час" value={String(s.per_hour)} descr="Чем больше, тем выше нагрузка на TorrServer и сеть"
+            onClick={() => pick('Раздач в час', [10, 20, 30, 60, 120, 240, 360, 600].map((n) => ({ label: String(n), value: n })), s.per_hour, (v) => save({ per_hour: v }))} />
+          <Param name="Одновременно" value={String(s.parallel || 1)} descr="Сколько раздач TorrServer читает разом: раздача без пиров не держит остальные"
+            onClick={() => pick('Раздач одновременно', [1, 2, 3, 5, 8, 10].map((n) => ({ label: String(n), value: n })), s.parallel || 1, (v) => save({ parallel: v }))} />
           <Param name="Трафик в сутки" value={s.day_gb ? 'до ' + s.day_gb + ' ГБ' : 'без ограничения'}
             descr="Сколько TorrServer скачает для обхода за сутки (начало файла и его буфер, обычно 10–50 МБ на раздачу); дальше — до завтра"
             onClick={() => pick('Трафик в сутки', [5, 10, 20, 50, 100, 0].map((n) => ({ label: n ? n + ' ГБ' : 'Без ограничения', value: n })), s.day_gb, (v) => save({ day_gb: v }))} />
