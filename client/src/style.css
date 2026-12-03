@@ -1053,7 +1053,7 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
   .mode-desktop .person-page__name { font-size: 1.8rem; }
 }
 /* a TV's cut biography, the remote on it: lit, and OK opens it whole in a window (bio-full) */
-.person-page__bio--stop { position: relative; border-radius: var(--radius); outline: none; }
+.person-page__bio--stop { position: relative; border-radius: var(--radius); outline: none; margin-top: 1.4rem; } /* room for its lit edge (0.6rem) under the dates and place: it covered their line */
 .person-page__bio--stop.focused { color: var(--text); background: rgba(255, 255, 255, 0.08); box-shadow: 0 0 0 0.6rem rgba(255, 255, 255, 0.08); }
 /* the biography whole: a paragraph a stop, the window scrolling to it */
 .bio-full { display: flex; flex-direction: column; gap: 0.2rem; }
