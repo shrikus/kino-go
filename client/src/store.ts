@@ -124,6 +124,7 @@ export const history = {
       seasons: r.features && r.features.seasons, episodes: r.features && r.features.episodes,
     } : undefined
     write('history', [{ item: strip(i), season, episode, at: Date.now(), release, hash: from && from.hash, file: from && from.file, outside: from && from.outside }, ...list].slice(0, 200))
+    if (from) started.note(r && r.ref, from.hash)
   },
   // hide: out of «Продолжить просмотр», kept in the history
   hide(i: Item) {
@@ -153,6 +154,47 @@ export const history = {
     if (!w || w.done) return
     w.done = true
     write('history', list)
+  },
+}
+
+// started: the releases this viewer started — by the list's ref and by the torrent's hash, the latest 500 — so a release
+// list marks those (an eye); the older starts are known by the history's releases and the resume points' hashes too
+export const started = {
+  note(ref: string | undefined, hash: string | undefined) {
+    const all = read<Record<string, number>>('started', {})
+    const now = Date.now()
+    if (ref) all['r:' + ref] = now
+    if (hash) all['h:' + hash.toLowerCase()] = now
+    const keys = Object.keys(all)
+    if (keys.length > 500) keys.sort((a, b) => all[a] - all[b]).slice(0, keys.length - 500).forEach((k) => delete all[k])
+    write('started', all)
+  },
+  // index: what was started, asked of a release (ref, hash): how far its file last played (0..1; 0 — not known), or
+  // undefined — never started
+  index(): (r: { ref: string; hash?: string }) => number | undefined {
+    const all = read<Record<string, number>>('started', {})
+    const refs = new Set<string>(), hashes = new Map<string, number>()
+    for (const k of Object.keys(all)) {
+      if (k.startsWith('r:')) refs.add(k.slice(2))
+      else if (k.startsWith('h:')) hashes.set(k.slice(2), 0)
+    }
+    for (const w of history.list()) {
+      if (w.release) refs.add(w.release.source + '|' + w.release.link)
+      if (w.hash) hashes.set(w.hash.toLowerCase(), 0)
+    }
+    // a torrent's latest resume point: how far it went
+    const last = new Map<string, Timecode>()
+    for (const [k, t] of Object.entries(read<Record<string, Timecode>>('timecodes', {}))) {
+      const h = k.slice(0, k.lastIndexOf('_')).toLowerCase()
+      const was = last.get(h)
+      if (!was || t.at > was.at) last.set(h, t)
+    }
+    for (const [h, t] of last) hashes.set(h, t.d > 0 ? Math.min(1, t.t / t.d) : 0)
+    return (r) => {
+      const h = r.hash ? hashes.get(r.hash.toLowerCase()) : undefined
+      if (h !== undefined) return h
+      return refs.has(r.ref) ? 0 : undefined
+    }
   },
 }
 
@@ -423,7 +465,7 @@ type Kind = 'settings' | 'bookmarks' | 'history' | 'timecodes' | 'tv'
 const parts: Record<Kind, string[]> = {
   settings: ['settings'],
   bookmarks: ['bookmarks'],
-  history: ['history', 'searches'], // what they watched and what they looked for: syncing off keeps both on the device
+  history: ['history', 'searches', 'started'], // what they watched, started and looked for: syncing off keeps them on the device
   timecodes: ['timecodes'],
   tv: ['tv'],
 }

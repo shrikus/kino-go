@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { api, img, sizeText, type Card, type Item, type Probe, type Release, type Track, type WatchResult } from '../api'
 import { go, onRoute, top } from '../router'
-import { probeOn, settings } from '../store'
+import { probeOn, settings, started } from '../store'
 import { torr } from '../torr'
 import { showTitle } from '../titles'
 import { Badges, Button, Modal, Spinner } from '../ui/parts'
@@ -192,6 +192,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
   }
   const [sorting, setSorting] = useState(false) // the sort menu is open
   const [probes, setProbes] = useState<Record<string, Probe>>({}) // by ref
+  const startedOf = useMemo(() => started.index(), []) // the releases this viewer started (an eye on them)
   const probesNow = useRef(probes) // the same, for a batch running across renders
   probesNow.current = probes
   const [probing, setProbing] = useState<Record<string, string>>({}) // ref -> '' while reading, else why it failed
@@ -468,6 +469,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
             <div class="release__q">
               <span class={'release__res' + (resOf(r, probes[r.ref]) >= 2160 ? ' release__res--uhd' : '')}>{resText(resOf(r, probes[r.ref]))}</span>
               <span class="release__src">{srcNames[r.features.source || ''] || ''}</span>
+              <Started part={startedOf(r)} />
             </div>
             <div class="release__main">
               <Badges list={[...r.badges.filter((b) => !shownLeft.has(b)), ...seasonBadge(r, probes[r.ref]), ...(r.features.editions || [])]} />
@@ -490,6 +492,18 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
       <div ref={end} />
 
     </div>
+  )
+}
+
+// Started: an eye on a release this viewer started, with how far its file last played
+function Started({ part }: { part: number | undefined }) {
+  if (part === undefined) return null
+  const pct = Math.round(part * 100)
+  return (
+    <span class={'release__seen' + (pct >= 90 ? ' release__seen--done' : '')} title={pct ? 'Вы смотрели: ' + pct + '%' : 'Вы запускали эту раздачу'}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5C6.5 5 2.7 9.3 1.5 12c1.2 2.7 5 7 10.5 7s9.3-4.3 10.5-7C21.3 9.3 17.5 5 12 5zm0 11.5A4.5 4.5 0 1 1 12 7.5a4.5 4.5 0 0 1 0 9zm0-7a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z" /></svg>
+      {pct ? <span>{pct}%</span> : null}
+    </span>
   )
 }
 
