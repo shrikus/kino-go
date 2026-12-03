@@ -82,6 +82,8 @@ export function applyLook() {
   html.classList.toggle('bg-blur', !s.bg || s.bg === 'blur' || s.bg === 'poster')
   html.classList.toggle('bg-poster', s.bg === 'poster')
   html.classList.toggle('bg-gradient', s.bg === 'gradient')
+  html.classList.toggle('side-glass', s.sideBg === 'glass') // a TV's side menu: see-through
+  html.classList.toggle('side-blur', s.sideBg === 'blur') // see-through and blurred
   html.style.setProperty('--bg-dim', String(bgDim()))
   html.style.setProperty('--card-dim', String(cardDim()))
   fitPosters()

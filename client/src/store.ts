@@ -286,6 +286,7 @@ export interface Settings {
   minSeeders: number
   original: boolean // original audio is fine too
   threeD: boolean // a 3D projector: 3D releases first
+  sideBg?: 'dark' | 'glass' | 'blur' // a TV's side menu: solid dark (unset), see-through, or see-through and blurred (this device's)
   releaseInfo?: 'both' | 'left' // a release's numbers and quality: either side of its name (unset), or both before it
   titles?: 1 | 2 | 3 | 4 // how release titles show (titles.ts): as on the tracker … the names only; 2 when unset
   releaseFilter?: Record<string, string> // «Смотреть» → Фильтр: a value per group (watch.tsx), the season left out
@@ -320,7 +321,7 @@ export const probeOn = (tracker: string) => {
 }
 
 // the settings that belong to this device, not to the user
-const deviceKeys = ['player', 'tsClient', 'external', 'scale', 'animation', 'backdrops', 'cardPoster', 'cardTrailer', 'cardTrailerDelay', 'cardTrailerSound', 'cardTrailerHidePoster', 'cardTrailerVoice', 'beauty', 'ratingsHidden', 'bg', 'bgDim', 'cardDim', 'imgQuality', 'releaseInfo'] as const
+const deviceKeys = ['player', 'tsClient', 'external', 'scale', 'animation', 'backdrops', 'cardPoster', 'cardTrailer', 'cardTrailerDelay', 'cardTrailerSound', 'cardTrailerHidePoster', 'cardTrailerVoice', 'beauty', 'ratingsHidden', 'bg', 'bgDim', 'cardDim', 'imgQuality', 'releaseInfo', 'sideBg'] as const
 type DeviceKey = (typeof deviceKeys)[number]
 
 export const settings = {

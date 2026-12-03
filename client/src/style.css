@@ -86,7 +86,7 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .page__title { font-size: 2.2rem; margin-bottom: 1.4rem; }
 /* a section of the menu (Фильмы, Сериалы…): no hero — its name, the rows right under it */
 .home__section { padding: 5.6rem 3rem 0.4rem; font-size: 2rem; font-weight: 800; letter-spacing: -0.02em; }
-.mode-tv .home__section { font-size: 0; padding-bottom: 0; } /* the top bar says it: just the room under the bar */
+.mode-tv .home__section, .home__section:empty { font-size: 0; padding-bottom: 0; } /* no name: just the room under the bar */
 .home--section .rows { margin-top: 0; }
 .settings h2 { margin-top: 1rem; }
 .settings__hint { margin: 0.4rem 0 1rem; }
@@ -847,6 +847,13 @@ html.mode-desktop { font-size: calc(clamp(13px, 0.42vw + 8px, 19px) * var(--ui-s
    graphics redrew the whole screen (its posters, its mask) on every step through the menu otherwise */
 .mode-tv .side { width: 21rem; padding-right: 3.9rem; background: linear-gradient(90deg, var(--bg) calc(100% - 3rem), rgba(var(--bg-rgb), 0.75) calc(100% - 1.8rem), rgba(var(--bg-rgb), 0)); }
 .mode-tv.side-open .side { box-shadow: none; } /* the edge: a fade in the menu's own background, drawn once */
+/* as wide as its longest item (Мультфильмы) and the fade at its edge — no empty band after the labels */
+.mode-tv .side { width: max-content; min-width: 15rem; }
+.mode-tv .side__item { padding-right: 1.6rem; }
+/* Settings → Фон меню: see-through (the screen behind dimmed), or see-through and blurred; the head the same */
+.mode-tv.side-glass .side, .mode-tv.side-blur .side { background: linear-gradient(90deg, rgba(var(--bg-rgb), 0.86) calc(100% - 3rem), rgba(var(--bg-rgb), 0.5) calc(100% - 1.8rem), rgba(var(--bg-rgb), 0)); }
+.mode-tv.side-blur .side { background: rgba(var(--bg-rgb), 0.5); padding-right: 0.9rem; -webkit-backdrop-filter: blur(1.6rem); backdrop-filter: blur(1.6rem); }
+.mode-tv.side-glass .side__logo, .mode-tv.side-blur .side__logo { background: none; }
 
 /* settings: parameter rows — name, value on the right, a description under it */
 .param-row { display: flex; gap: 0.35rem; align-items: stretch; }
@@ -941,7 +948,7 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 .no-beauty .card__buttons .btn:not(.focused) { background: var(--surface2); }
 .no-beauty .card .tab:not(.tab--on) { background: var(--surface); }
 .no-beauty .card__buttons .btn--primary:not(.focused) { background: rgba(242, 194, 48, 0.18); }
-.no-beauty.mode-tv .side { width: 18rem; padding-right: 0.9rem; background: var(--bg); }
+.no-beauty.mode-tv .side { width: max-content; padding-right: 0.9rem; background: var(--bg); }
 .no-beauty.mode-desktop .row__arrow { background: rgba(var(--bg-rgb), 0.85); }
 
 /* behind the home screen and the sections (Settings → Интерфейс → Фон главной): the focused title's frame blurred

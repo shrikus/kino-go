@@ -16,6 +16,7 @@ import { arrange, arrangeBy, FIXED, homeRows, menuItems } from '../menu'
 import { titleLevels } from '../titles'
 
 // where a release's numbers and quality stand in the list (Settings → Раздачи → Сведения о раздаче)
+const sideBgs: { label: string; value: 'dark' | 'glass' | 'blur' }[] = [{ label: 'Тёмный', value: 'dark' }, { label: 'Полупрозрачный', value: 'glass' }, { label: 'Размытый', value: 'blur' }]
 const infoSides: { label: string; value: 'both' | 'left' }[] = [{ label: 'С обеих сторон', value: 'both' }, { label: 'Слева', value: 'left' }]
 import { trackersDot, useHealth } from '../health'
 import { go, type SettingsSection } from '../router'
@@ -545,6 +546,11 @@ export function Settings({ section, active = true }: { section?: SettingsSection
           <Param name="Затемнение фона" value={(s.bgDim ?? 100) + '%'}
             descr="Насколько притемнять кадр или постер под рядами главной и разделов: 100% — как задумано, меньше — фон ярче. Размытие остаётся · на этом устройстве"
             onClick={() => pick('Затемнение фона', dims, s.bgDim ?? 100, (v) => set({ bgDim: v }))} />
+        ) : null}
+        {mode === 'tv' ? (
+          <Param name="Фон меню" value={label(sideBgs, s.sideBg || 'dark')}
+            descr="Боковое меню поверх экрана: тёмное, полупрозрачное (экран просвечивает) или размытое (просвечивает размытым; тяжелее для слабой приставки) · на этом устройстве"
+            onClick={() => pick('Фон меню', sideBgs, s.sideBg || 'dark', (v) => set({ sideBg: v }))} />
         ) : null}
         <Param name="Затемнение в карточке" value={(s.cardDim ?? 100) + '%'}
           descr="Насколько притемнять кадр и трейлер за карточкой фильма или сериала: 100% — как задумано, меньше — ярче. Текст ниже шапки остаётся на тёмном · на этом устройстве"
