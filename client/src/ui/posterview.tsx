@@ -3,6 +3,7 @@
 // loaded (lo), the size the screen wants (hi) fading in over it once it comes.
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { img } from '../api'
+import { blurFrame } from './blurframe'
 import { Modal } from './parts'
 
 export function Progressive({ path, lo, hi, alt = '' }: { path: string; lo: string; hi: string; alt?: string }) {
@@ -15,9 +16,8 @@ export function Progressive({ path, lo, hi, alt = '' }: { path: string; lo: stri
   )
 }
 
-// PosterBlur: under the full-screen picture, the same picture blurred and dimmed across the screen, as behind the
-// rows (the small size, already loaded): drawn into a tiny canvas and stretched up smoothed — soft in every browser,
-// and cheap on a TV box (no CSS blur over the whole screen)
+// PosterBlur: under the full-screen picture, the same picture as the frame behind the rows is drawn (blurframe.ts:
+// blurred and dimmed small), then up to the screen's size once, smoothed; with the rows' shade over it (style.css)
 function PosterBlur({ src }: { src: string }) {
   const [on, setOn] = useState(false)
   const ref = useRef<HTMLCanvasElement>(null)
@@ -25,14 +25,17 @@ function PosterBlur({ src }: { src: string }) {
     let live = true
     const im = new Image()
     im.onload = () => {
-      const c = ref.current
-      const x = c && c.getContext('2d')
-      if (!live || !c || !x) return
-      const w = c.width, h = c.height
-      const k = Math.max(w / im.width, h / im.height) // cover: the middle of the poster across the screen
-      x.imageSmoothingEnabled = true
-      x.imageSmoothingQuality = 'high'
-      x.drawImage(im, (w - im.width * k) / 2, (h - im.height * k) / 2, im.width * k, im.height * k)
+      const big = ref.current
+      if (!live || !big) return
+      const sw = Math.max(1, window.innerWidth), sh = Math.max(1, window.innerHeight)
+      const c = blurFrame(im, sw, sh)
+      const bx = big.getContext('2d')
+      if (!c || !bx) return
+      big.width = sw
+      big.height = sh
+      bx.imageSmoothingEnabled = true
+      bx.imageSmoothingQuality = 'high'
+      bx.drawImage(c, 0, 0, sw, sh)
       setOn(true)
     }
     im.src = src
@@ -40,7 +43,7 @@ function PosterBlur({ src }: { src: string }) {
   }, [src])
   return (
     <div class={'posterview__bg' + (on ? ' posterview__bg--on' : '')}>
-      <canvas ref={ref} width={24} height={14} />
+      <canvas ref={ref} />
     </div>
   )
 }
