@@ -49,7 +49,14 @@ let stack: Entry[] = [{ key: seq++, route: { name: 'home' } }]
 const listeners = new Set<() => void>()
 const emit = () => listeners.forEach((l) => l())
 
+// beforeGo: a route taken elsewhere instead of being opened (main.tsx: a release handed to the TorrServe app)
+let beforeGo: ((route: Route) => boolean) | null = null
+export function onGo(f: (route: Route) => boolean) {
+  beforeGo = f
+}
+
 export function go(route: Route) {
+  if (beforeGo && beforeGo(route)) return
   stack = [...stack, { key: seq++, route }]
   emit()
 }

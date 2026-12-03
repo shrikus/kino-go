@@ -13,7 +13,8 @@ import { PairConfirm } from './ui/pair'
 ;(window as any).__torr = torr // for checking from a browser's console
 import { enterScreen, enterSide, installNav } from './nav'
 import { applyLook, applyMode, askMode, bgDim, isTV, mode, modeAnswered, setMode } from './platform'
-import { back, go, openSettings, section, top, useStack, type Route } from './router'
+import { back, go, onGo, openSettings, section, top, useStack, type Route } from './router'
+import { handOff } from './handoff'
 import { Button, Modal } from './ui/parts'
 import { Card } from './screens/card'
 import { Home } from './screens/home'
@@ -408,6 +409,7 @@ document.addEventListener('click', (e) => {
 }, true)
 imgFallback()
 window.addEventListener('kg-device', applyLook) // the device's settings changed elsewhere: size, animation, pictures
+onGo((r) => r.name === 'player' && handOff(r.launch)) // «Клиент TorrServer» — the TorrServe app: our player not opened
 render(<Gate />, document.getElementById('app')!)
 
 // Ambient: behind the home screen and the sections (Settings → Интерфейс → Фон главной): the focused title's frame,

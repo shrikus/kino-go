@@ -10,8 +10,9 @@ import { history, settings, timecodes } from '../store'
 import { isTV } from '../platform'
 import { IconArrowBack, IconAudio, IconBack10, IconFull, IconFwd10, IconInfo, IconMute, IconNext, IconPause, IconPlay, IconSubs, IconVolume } from '../ui/icons'
 import { Badges, Button, Modal, noPoster } from '../ui/parts'
-import { boxTorrServe, ErrorView, explain, openTorrServe } from '../ui/errors'
+import { ErrorView, explain, openTorrServe } from '../ui/errors'
 import { radio } from '../radio'
+import { handOff } from '../handoff'
 
 // The player: starts a release itself (TorrServer add -> peers -> files -> tracks -> buffer) behind an animated
 // launch screen, then plays it in <video> — directly when the browser can, else remuxed by the server (ffmpeg:
@@ -285,14 +286,8 @@ export function Player({ launch }: { launch: Launch }) {
     radio.stop() // a film: the radio stops
     setFailed(false)
     setError(null)
-    // the viewer's choice in our Android app: the release handed to the TorrServe app, as Lampa did — its own window
-    // (seeds, speed, preload), its file list, its player; this page does not talk to TorrServer at all
-    if (prefs.tsClient === 'app' && boxTorrServe()) {
-      const title = item.title + (where ? ' — ' + where : '')
-      const link = release.magnet || release.link
-      if (item.id) history.add(item, launch.season, launch.episode, { release, hash: release.hash || '', file: 0, outside: true })
-      location.href = 'intent:' + link + '#Intent;' + (release.magnet ? '' : 'type=application/x-bittorrent;') +
-        'package=ru.yourok.torrserve;S.title=' + encodeURIComponent(title) + ';S.poster=' + encodeURIComponent(img('w342', item.poster)) + ';end'
+    // the TorrServe app as «Клиент TorrServer» (set while this page was open, «Повторить»): it plays, not this page
+    if (handOff(launch)) {
       leave()
       return
     }
