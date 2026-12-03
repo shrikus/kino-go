@@ -15,7 +15,8 @@ const touch = !isTV && typeof matchMedia === 'function' && matchMedia('(hover: n
 // once, not after a step away and back. In a browser only the arrows: a screen opened with the mouse stays on its
 // ground (the first title's frame came up by itself, nobody chose it); a mouse over the posters changes nothing
 
-export function useAmbient(active: boolean): (i: Item) => void {
+// keep: a screen with no frames of its own (Settings) keeps the one behind it — not faded to the ground
+export function useAmbient(active: boolean, keep = false): (i: Item) => void {
   const shown = useRef(active)
   shown.current = active
   const last = useRef<Item | null>(null) // the poster the focus rests on (the frame to come back to)
@@ -26,7 +27,7 @@ export function useAmbient(active: boolean): (i: Item) => void {
     window.dispatchEvent(new CustomEvent('kg-ambient', { detail: poster || !i.backdrop ? img(rowPoster(), i.poster) : img('w300', i.backdrop) }))
   }
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent('kg-ambient-on', { detail: active }))
+    window.dispatchEvent(new CustomEvent('kg-ambient-on', { detail: active && keep ? 'keep' : active }))
     first.current = true
     // back on the screen: the frame of the poster it was left on, at once
     if (active && !touch && last.current) {

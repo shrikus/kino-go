@@ -345,7 +345,7 @@ const sectionHints: Record<SettingsSection, string> = {
 }
 
 export function Settings({ section, active = true }: { section?: SettingsSection; active?: boolean }) {
-  useAmbient(active) // the backgrounds' warm ground
+  useAmbient(active, true) // the frame behind stays (the screen it was opened from); none — the warm ground
   const [s, setS] = useState<S>(settings.get())
   const health = useHealth()
   const [menuOpen, setMenuOpen] = useState(false)

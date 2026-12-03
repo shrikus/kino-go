@@ -487,9 +487,11 @@ function Ambient() {
       box.current?.classList.remove('ambient--frame')
     }
     const on = (e: Event) => {
-      const v = !!(e as CustomEvent<boolean>).detail
+      const d = (e as CustomEvent<boolean | 'keep'>).detail
+      const v = !!d
       setShown(v)
       if (!v) return
+      if (d === 'keep') { clearTimeout(timer); clearTimeout(idle); return } // Settings: the frame behind stays as it is
       last = ''
       framed = false
       clearTimeout(timer)
