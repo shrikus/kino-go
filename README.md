@@ -22,8 +22,11 @@ KinoGo бесплатен. Каталог (общедоступные данны
 </p>
 
 <p align="center">
-  <img src="docs/images/screen-card.jpg" width="440" alt="Карточка сериала: рейтинги Кинопоиска, IMDb, TMDB, Rotten Tomatoes и Metacritic">
-  <img src="docs/images/screen-releases.jpg" width="440" alt="Раздачи с дорожками, прочитанными из файла: видео, озвучки, звук и субтитры">
+  <img src="docs/images/screen-card.jpg" width="900" alt="Карточка сериала: рейтинги Кинопоиска, IMDb, TMDB, Rotten Tomatoes и Metacritic">
+</p>
+
+<p align="center">
+  <img src="docs/images/screen-releases.jpg" width="900" alt="Раздачи с дорожками, прочитанными из файла: видео, озвучки, звук и субтитры">
 </p>
 
 Главная, карточка с рейтингами и список раздач. У прочитанных раздач видны дорожки из самого файла: видео, озвучки,
