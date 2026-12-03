@@ -514,7 +514,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
 // (90% and more): a whole green ring with a check; started but not watched (no point kept, under 1%): nothing
 function Started({ part }: { part: number | undefined }) {
   if (part === undefined) return null
-  const pct = Math.round(part * 100)
+  const pct = part > 0 ? Math.max(1, Math.round(part * 100)) : 0 // a glance is 1%, not nothing
   if (!pct) return null
   const done = pct >= 90
   return (

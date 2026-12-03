@@ -165,6 +165,7 @@ export const started = {
     const now = Date.now()
     if (ref) all['r:' + ref] = now
     if (hash) all['h:' + hash.toLowerCase()] = now
+    if (ref && hash) all['x:' + hash.toLowerCase() + ':' + ref] = now // the release ↔ its torrent: the list may not know the hash
     const keys = Object.keys(all)
     if (keys.length > 500) keys.sort((a, b) => all[a] - all[b]).slice(0, keys.length - 500).forEach((k) => delete all[k])
     write('started', all)
@@ -174,13 +175,16 @@ export const started = {
   index(): (r: { ref: string; hash?: string }) => number | undefined {
     const all = read<Record<string, number>>('started', {})
     const refs = new Set<string>(), hashes = new Map<string, number>()
+    const refHash = new Map<string, string>() // a release (ref) → its torrent, as the history knows: the list often has no hash
     for (const k of Object.keys(all)) {
       if (k.startsWith('r:')) refs.add(k.slice(2))
       else if (k.startsWith('h:')) hashes.set(k.slice(2), 0)
+      else if (k.startsWith('x:')) { const i = k.indexOf(':', 2); refHash.set(k.slice(i + 1), k.slice(2, i)) }
     }
     for (const w of history.list()) {
       if (w.release) refs.add(w.release.source + '|' + w.release.link)
       if (w.hash) hashes.set(w.hash.toLowerCase(), 0)
+      if (w.release && w.hash) refHash.set(w.release.source + '|' + w.release.link, w.hash.toLowerCase())
     }
     // a torrent's latest resume point: how far it went
     const last = new Map<string, Timecode>()
@@ -191,7 +195,8 @@ export const started = {
     }
     for (const [h, t] of last) hashes.set(h, t.d > 0 ? Math.min(1, t.t / t.d) : 0)
     return (r) => {
-      const h = r.hash ? hashes.get(r.hash.toLowerCase()) : undefined
+      const hash = (r.hash && r.hash.toLowerCase()) || refHash.get(r.ref)
+      const h = hash ? hashes.get(hash) : undefined
       if (h !== undefined) return h
       return refs.has(r.ref) ? 0 : undefined
     }
