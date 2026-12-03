@@ -683,10 +683,10 @@ html:not(.mode-desktop) .table tr.focused td.muted, html:not(.mode-desktop) .tab
 .topbar__title { font-size: 1.7rem; font-weight: 300; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topbar__mouse { display: none; }
 .pointer .topbar__mouse { display: block; }
-/* TV view: the logo, always — the remote never stops on a menu button (Left opens the menu); a mouse's click on the
-   logo opens it too. Nothing swaps as the mouse moves */
-.mode-tv .topbar__menu { display: none; }
-.mode-tv .topbar__logo { display: block; }
+/* TV view: the corner empty — the remote never stops on a menu button (Left opens the menu); a mouse in use (a box's
+   air mouse) gets the menu button, with the back one */
+.mode-tv .topbar__menu, .mode-tv .topbar__logo { display: none; }
+.mode-tv.pointer .topbar__menu { display: block; }
 /* desktop view (a mouse, or a phone's touch: no mousemove there) — the menu and back buttons are always there */
 .mode-desktop .topbar__mouse { display: block; }
 .topbar__head { pointer-events: auto; }
@@ -983,6 +983,17 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 .screen__view:has(> .screen__body > .person-page), .screen__view:has(> .screen__body > .card) {
   -webkit-mask-image: linear-gradient(to bottom, transparent 3.8rem, #000 6.5rem);
   mask-image: linear-gradient(to bottom, transparent 3.8rem, #000 6.5rem);
+}
+/* a person's photo starts at 5.6rem (4.6rem on a low screen): its fade ends above it, or the photo's top came dimmed */
+.screen__view:has(> .screen__body > .person-page) {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 3.6rem, #000 5.4rem);
+  mask-image: linear-gradient(to bottom, transparent 3.6rem, #000 5.4rem);
+}
+@media (max-height: 640px) {
+  .screen__view:has(> .screen__body > .person-page) {
+    -webkit-mask-image: linear-gradient(to bottom, transparent 3.4rem, #000 4.5rem);
+    mask-image: linear-gradient(to bottom, transparent 3.4rem, #000 4.5rem);
+  }
 }
 /* a window opened on a screen covers everything, the top bar and the side menu too: its screen comes up over them,
    unmasked (the mask would fade the window's top and keep it under the bar) */
