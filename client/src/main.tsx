@@ -288,13 +288,13 @@ function App({ user }: { user?: AuthState['user'] }) {
           onClick={() => (top.route.name === 'search' ? null : go({ name: 'search' }))} title="Поиск">
           <IconSearch />
         </button>
-        <Who me={user} />
-        {/* over the stack, as the avatar: Back returns to where the viewer was */}
+        {/* over the stack, as the avatar: Back returns to where the viewer was; next to the search (one step from it) */}
         <button class={'topbar__icon topbar__gear' + (top.route.name === 'settings' ? ' topbar__icon--on' : '')} data-f tabIndex={-1}
           onClick={() => openSettings()} title="Настройки">
           <IconSettings />
           {healthRed(health) ? <span class="topbar__alert" /> : null}
         </button>
+        <Who me={user} />
         {(window as any).AndroidJS ? null : (
           // in a browser: preview the other interface (remembered, as the switch in Settings)
           <button class="topbar__icon topbar__view" data-f tabIndex={-1} onClick={() => setMode(isTV ? 'desktop' : 'tv')}
