@@ -251,6 +251,7 @@ func (t *Tracker) fetch(ctx context.Context, a *acct, q Query, shared bool) ([]R
 			t.log.Warn("index upsert", "err", err)
 		}
 	}
+	noteSeeds(t.info.ID, rels, t.log) // the seeders now, to the master's index (seeds.go)
 	if rels == nil {
 		rels = []Release{}
 	}

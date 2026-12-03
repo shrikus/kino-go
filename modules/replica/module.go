@@ -282,6 +282,12 @@ func (r releases) Counts(ctx context.Context) (map[string]int, error) {
 	return out, err
 }
 
+func (r releases) Seeds(ctx context.Context, rows []trackers.SeedRow) (int, error) {
+	var n int
+	err := r.m.rpc(ctx, "submit_seeds", map[string]any{"p_rows": rows}, &n)
+	return n, err
+}
+
 // --- torrserver.Master
 
 func (m *Module) Probes(ctx context.Context, hashes, refs []string) (map[string]json.RawMessage, map[string]json.RawMessage, error) {
