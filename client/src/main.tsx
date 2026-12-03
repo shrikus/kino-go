@@ -82,11 +82,6 @@ function useHasTv() {
   return on
 }
 
-// title names a root screen in the top bar
-function title(r: Route) {
-  return menu.find((m) => m.match(r))?.title || ''
-}
-
 // Frame: a screen of the stack — its content (on a TV it slides up and down: nav.ts) and its layer for windows
 // (ui/layer.tsx) beside it. The player's and the TV channels' screens do not slide: their video is fixed full screen.
 function Frame({ route, active }: { route: Route; active: boolean }) {
@@ -275,14 +270,13 @@ function App({ user }: { user?: AuthState['user'] }) {
         ))}
       </nav>
       <header class="topbar">
-        {/* with the remote — the logo and where we are; with a pointer (and in the desktop view, a phone's
-            too) — menu and back buttons instead (not focusable: the remote has Left and Back for them) */}
+        {/* with the remote — nothing (Left opens the menu, Back goes back); with a pointer (and in the desktop view,
+            a phone's too) — the menu and back buttons (not focusable) */}
         <div class="topbar__head">
           {/* the logo stays (with the remote or a mouse alike); a click on it opens the menu */}
           <button class="topbar__logo" tabIndex={-1} onClick={enterSide} title="Меню"><img class="side__mark" src="/icon-192.png" alt="" /></button>
           <button class="topbar__icon topbar__mouse topbar__menu" onClick={enterSide} title="Меню"><IconMenu /></button>
           {stack.length > 1 ? <button class="topbar__icon topbar__mouse" onClick={back} title="Назад"><IconArrowBack /></button> : null}
-          {stack.length === 1 && isTV ? <span class="topbar__title">{title(root)}</span> : null}
         </div>
         {/* search over the stack (Back returns); Up from a screen's first line comes here, as in Lampa */}
         <button class={'topbar__icon topbar__search' + (top.route.name === 'search' ? ' topbar__icon--on' : '')} data-f tabIndex={-1}
