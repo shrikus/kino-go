@@ -14,6 +14,9 @@ import { openAll, renameChannels } from '../tvlist'
 import { canOpenLinks, externals, openLink } from '../external'
 import { arrange, arrangeBy, FIXED, homeRows, menuItems } from '../menu'
 import { titleLevels } from '../titles'
+
+// where a release's numbers and quality stand in the list (Settings → Раздачи → Сведения о раздаче)
+const infoSides: { label: string; value: 'both' | 'left' }[] = [{ label: 'С обеих сторон', value: 'both' }, { label: 'Слева', value: 'left' }]
 import { trackersDot, useHealth } from '../health'
 import { go, type SettingsSection } from '../router'
 import { Button, Measured, Modal, PinAsk, Placeholder, SecretInput, Spinner } from '../ui/parts'
@@ -656,6 +659,9 @@ export function Settings({ section, active = true }: { section?: SettingsSection
         <Param name="Названия раздач" value={label(titleLevels, s.titles || 2)}
           descr="Как на трекере, без озвучек (они плашками), без лишнего (ещё без режиссёров, стран, жанров и форматов: качество и звук видны отдельно) или только название"
           onClick={() => pick('Названия раздач', titleLevels, s.titles || 2, (v) => set({ titles: v }))} />
+        <Param name="Сведения о раздаче" value={label(infoSides, s.releaseInfo || 'both')}
+          descr="Размер, сиды, трекер и качество: по обе стороны от названия или обе колонки слева, перед ним · на этом устройстве"
+          onClick={() => pick('Сведения о раздаче', infoSides, s.releaseInfo || 'both', (v) => set({ releaseInfo: v }))} />
       </div>
 
         </>

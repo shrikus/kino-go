@@ -464,7 +464,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
           ))}
         </Modal>
       ) : null}
-      <div class="releases">
+      <div class={'releases' + (settings.get().releaseInfo === 'left' ? ' releases--left' : '')}>
         {list.slice(0, shown).map((r, i) => (
           <div key={r.source + r.link} class="release" data-f tabIndex={-1} data-autofocus={i === 0 ? '' : undefined} onClick={() => start(r)}
             ref={(el) => {
@@ -496,7 +496,8 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
               <span class="release__peers"><span class={'release__seeds' + (r.seeders < 3 ? ' release__seeds--low' : '')}>▲ {r.seeders}</span> ▼ {r.leechers}</span>
               <span class="release__tracker">{trackerNames[r.source] || r.source}</span>
               <span class="release__date">{dateText(r.date)}</span>
-              {probes[r.ref] ? <span class="release__tracks-mark">из файла</span>
+              {/* the tracks read from the file need no mark (they are shown as they are); reading them, or failing, does */}
+              {probes[r.ref] ? null
                 : probing[r.ref] === '' ? <span class="release__tracks-mark release__tracks-mark--wait">читаю файл…</span>
                   : probing[r.ref] ? <span class="release__tracks-mark release__tracks-mark--bad">не прочитать</span> : null}
             </div>
