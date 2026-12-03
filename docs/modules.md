@@ -2,7 +2,7 @@
 
 KinoGo's core (`core/`) is almost empty: config, log, storage (SQLite), cache, HTTP, background jobs, login.
 Everything else is a module in `modules/`: the master database (`replica`, over `supa`, the PostgREST client), the
-catalog database (`kinodb`), TMDB's lists and pictures through kino-db (`tmdb`), trackers (`trackers`), release
+catalog database (`kinodb`), TMDB's lists through kino-db and the pictures fetched by the server itself (`tmdb`), trackers (`trackers`), release
 scoring (`rank`), "Watch" (`watch`), TorrServer (`torrserver`), live TV (`iptv`), `radio`, `reactions`, the web
 client (`web`). A module is compiled into the binary and registers itself.
 

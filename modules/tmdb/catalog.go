@@ -585,7 +585,7 @@ func (m *Module) handleImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	upstream := "https://image.tmdb.org/t/p/" + size + "/" + file
-	data, _, err := m.img.Get(r.Context(), upstream, m.imgPol, func(ctx context.Context) ([]byte, error) { return m.fetch(ctx, upstream) })
+	data, _, err := m.img.Get(r.Context(), upstream, m.imgPol, func(ctx context.Context) ([]byte, error) { return m.fetchPicture(ctx, upstream) })
 	if err != nil {
 		http.Error(w, clientErr(err), http.StatusBadGateway)
 		return

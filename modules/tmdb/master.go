@@ -1,8 +1,9 @@
 package tmdb
 
-// TMDB through kino-db: a KinoGo holds no TMDB key — the catalog's API and the pictures go through kino-db's
+// TMDB through kino-db: a KinoGo holds no TMDB key — the catalog's API goes through kino-db's
 // /tmdb/ proxy at the master database's address (modules/replica sets it), with this server's token there, and
-// kino-db puts its own key in (masterKey stands for it in the addresses).
+// kino-db puts its own key in (masterKey stands for it in the addresses). The pictures need no key: this server
+// fetches them itself (pictures.go).
 
 import (
 	"context"

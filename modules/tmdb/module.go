@@ -1,5 +1,6 @@
-// Package tmdb: the catalog (TMDB's lists, cards, people, pictures) for the client, asked of kino-db (master.go)
-// and kept in the core cache: API answers for hours (stale-while-revalidate), pictures on disk for a long time.
+// Package tmdb: the catalog (TMDB's lists, cards, people) for the client, asked of kino-db (master.go), and TMDB's
+// pictures, fetched here (pictures.go); all kept in the core cache: API answers for hours
+// (stale-while-revalidate), pictures on disk for a long time.
 package tmdb
 
 import (
@@ -21,7 +22,7 @@ const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 type Config struct {
 	APIFresh   core.Duration `json:"api_fresh"`   // default 6h; then served and refreshed in the background for 2 days
 	ImageFresh core.Duration `json:"image_fresh"` // default 30 days; kept for a year
-	Timeout    core.Duration `json:"timeout"`     // an answer of kino-db, default 8s
+	Timeout    core.Duration `json:"timeout"`     // an answer (kino-db's, a picture's), default 8s
 }
 
 type Module struct {
