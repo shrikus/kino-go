@@ -12,7 +12,7 @@ import { PersonTile } from './lists'
 const refused = (e: unknown) => e instanceof ApiError && (e.status === 401 || e.status === 403 || e.status === 404)
 
 export function Search({ initial = '', active }: { initial?: string; active: boolean }) {
-  const glow = useAmbient(active) // the focused title's frame behind, as on the home screen
+  const glow = useAmbient(active, true) // the focused title's frame behind, as on the home screen; till a result has the focus the frame it was opened over stays
   const [text, setText] = useState(initial)
   // KinoDB's titles (the master database's catalog): the only search there is
   const [items, setItems] = useState<Item[] | null>([])
