@@ -416,7 +416,7 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .release__tracks-mark { padding: 0.05rem 0.45rem; border-radius: 0.35rem; background: rgba(80, 200, 120, 0.16); color: var(--ok); font-size: 0.8rem; font-weight: 700; }
 .release__tracks-mark--bad { background: rgba(255, 90, 78, 0.14); color: var(--bad); }
 .release__tracks-mark--wait { background: rgba(255, 255, 255, 0.08); color: var(--soft); }
-.release__seen { position: relative; justify-self: center; width: 2.7rem; height: 2.7rem; margin-top: 0.5rem; color: var(--text); }
+.release__seen { position: relative; width: 2.7rem; height: 2.7rem; margin-top: 0.5rem; color: var(--text); }
 .release__seen > svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
 .release__seen-track, .release__seen-arc { fill: none; stroke-width: 3.5; }
 .release__seen-track { stroke: rgba(255, 255, 255, 0.15); }

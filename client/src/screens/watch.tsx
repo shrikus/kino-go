@@ -495,21 +495,22 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
   )
 }
 
-// Started: a ring on a release this viewer started — how far its file last played, the share in it; watched through
-// (90% and more): a whole green ring with a check; started, no point kept: an empty ring with a play mark
+// Started: a ring on a release this viewer watched — how far its file last played, the share in it; watched through
+// (90% and more): a whole green ring with a check; started but not watched (no point kept, under 1%): nothing
 function Started({ part }: { part: number | undefined }) {
   if (part === undefined) return null
   const pct = Math.round(part * 100)
+  if (!pct) return null
   const done = pct >= 90
   return (
-    <span class={'release__seen' + (done ? ' release__seen--done' : '')} title={pct ? 'Вы смотрели: ' + pct + '%' : 'Вы запускали эту раздачу'}>
+    <span class={'release__seen' + (done ? ' release__seen--done' : '')} title={'Вы смотрели: ' + pct + '%'}>
       <svg viewBox="0 0 36 36" aria-hidden="true">
         <circle class="release__seen-track" cx="18" cy="18" r="15.5" />
-        {pct ? <circle class="release__seen-arc" cx="18" cy="18" r="15.5" pathLength="100" stroke-dasharray={(done ? 100 : pct) + ' 100'} /> : null}
+        <circle class="release__seen-arc" cx="18" cy="18" r="15.5" pathLength="100" stroke-dasharray={(done ? 100 : pct) + ' 100'} />
       </svg>
       <b>{done
         ? <svg viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z" /></svg>
-        : pct ? pct + '%' : <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>}</b>
+        : pct + '%'}</b>
     </span>
   )
 }
