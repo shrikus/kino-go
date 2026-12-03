@@ -10,10 +10,12 @@ package torrserver
 // (rel_unprobed), else this index's (trackers' probecand.go). A release read
 // already (by a client, the master or the walk) is passed by; one that gave nothing (no peers, no file) is not tried again
 // for a month. How much: so many releases an hour, only in a window of the day (the night by default), no more than
-// so much traffic a day — what TorrServer took for it (its preload included).
+// so much traffic a day — what TorrServer took for it (its preload included); so many read at once (a step takes that
+// many, side by side).
 //
 //	GET  /m/torrserver/probewalk   (an admin) {"settings", "state"}
-//	POST /m/torrserver/probewalk   (an admin) {"on"?, "per_hour"?, "from"?, "to"?, "day_gb"?, "timeout"?} -> the same
+//	POST /m/torrserver/probewalk   (an admin) {"on"?, "per_hour"?, "from"?, "to"?, "day_gb"?, "timeout"?, "parallel"?}
+//	                               -> the same
 
 import (
 	"bytes"
@@ -27,6 +29,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"kino-go/core"
@@ -41,22 +44,23 @@ const (
 
 // probeWalkSettings: what an admin set
 type probeWalkSettings struct {
-	On      bool `json:"on"`
-	PerHour int  `json:"per_hour"` // releases an hour
-	From    int  `json:"from"`     // the window's start hour (the server's time); From == To: all day
-	To      int  `json:"to"`       // its end hour
-	DayGB   int  `json:"day_gb"`   // traffic a day at most, GB (0: no limit)
-	Timeout int  `json:"timeout"`  // seconds a release may take to give its file list (no peers: passed by)
+	On       bool `json:"on"`
+	PerHour  int  `json:"per_hour"` // releases an hour
+	From     int  `json:"from"`     // the window's start hour (the server's time); From == To: all day
+	To       int  `json:"to"`       // its end hour
+	DayGB    int  `json:"day_gb"`   // traffic a day at most, GB (0: no limit)
+	Timeout  int  `json:"timeout"`  // seconds a release may take to give its file list (no peers: passed by)
+	Parallel int  `json:"parallel"` // releases read at once
 }
 
 func defaultProbeWalk() probeWalkSettings {
-	return probeWalkSettings{PerHour: 30, From: 2, To: 8, DayGB: 20, Timeout: 60}
+	return probeWalkSettings{PerHour: 30, From: 2, To: 8, DayGB: 20, Timeout: 60, Parallel: 5}
 }
 
 func (s probeWalkSettings) clamp() probeWalkSettings {
 	c := func(v, lo, hi int) int { return max(lo, min(hi, v)) }
 	s.PerHour, s.From, s.To = c(s.PerHour, 1, 600), c(s.From, 0, 23), c(s.To, 0, 23)
-	s.DayGB, s.Timeout = c(s.DayGB, 0, 10000), c(s.Timeout, 20, 600)
+	s.DayGB, s.Timeout, s.Parallel = c(s.DayGB, 0, 10000), c(s.Timeout, 20, 600), c(s.Parallel, 1, 10)
 	return s
 }
 
@@ -122,7 +126,8 @@ func (m *Module) known(ctx context.Context, hash string) bool {
 	return false
 }
 
-// probeWalk: one step — the next release not read yet, read (one at a time, at the set pace)
+// probeWalk: one step — the next releases not read yet (so many as are read at once), read side by side, at the set
+// pace
 func (m *Module) probeWalk(ctx context.Context) error {
 	s := m.probeWalkSettings(ctx)
 	if !s.On {
@@ -147,50 +152,89 @@ func (m *Module) probeWalk(ctx context.Context) error {
 		m.saveProbeWalkState(ctx, st)
 		return nil
 	}
-	// the next release to read: those read already, or failed lately, passed by (the cursor moves past them)
-	var pick *trackers.ProbeCandidate
-	for pick == nil {
-		list, err := candidates(ctx, st)
-		if err != nil {
-			return err
-		}
-		if len(list) == 0 { // a round over all of them done: again tomorrow (new releases, new seeders)
-			st.Seeders, st.Row, st.Hash, st.Rounds = math.MaxInt32, 0, "", st.Rounds+1
-			st.Next = now.Add(24 * time.Hour).Unix()
-			m.saveProbeWalkState(ctx, st)
-			return nil
-		}
-		for i := range list {
-			if list[i].Hash == "" || m.known(ctx, list[i].Hash) {
-				st.Seeders, st.Row, st.Hash = list[i].Seeders, list[i].Row, list[i].Hash
-				continue
-			}
-			pick = &list[i]
-			break
-		}
-	}
-	got, traffic, err := m.probeOn(ctx, c, *pick, time.Duration(s.Timeout)*time.Second)
-	st.Bytes += traffic
-	var stop tsDown
-	switch {
-	case errors.As(err, &stop): // TorrServer itself (down, no ffprobe): the same release later, the walk waits
+	wait := func(stop tsDown) error { // TorrServer itself (down, no ffprobe): the same releases later, the walk waits
 		st.Err, st.ErrAt = stop.Error(), now.Unix()
 		st.Next = now.Add(stop.wait).Unix()
 		m.log.Warn("torrserver: tracks walk waits", "err", stop.Error())
 		m.saveProbeWalkState(ctx, st)
 		return nil
-	case errors.Is(err, errInUse):
-	case err != nil || !got:
-		st.Failed++
-		m.store.SetKV(ctx, "probefail/"+pick.Hash, []byte(strconv.FormatInt(now.Unix(), 10)))
-	default:
-		st.Done++
-		st.Today++
-		st.Last = pick.Title
+	}
+	inTS, err := m.tsReady(ctx, c)
+	var stop tsDown
+	if errors.As(err, &stop) {
+		return wait(stop)
+	}
+	// the next releases to read: those read already, failed lately or in TorrServer now passed by (the cursor moves
+	// past them)
+	from := st
+	var picks []trackers.ProbeCandidate
+	seen := map[string]bool{}
+	for len(picks) < s.Parallel {
+		list, err := candidates(ctx, st)
+		if err != nil {
+			return err
+		}
+		if len(list) == 0 {
+			break
+		}
+		for i := range list {
+			r := list[i]
+			st.Seeders, st.Row, st.Hash = r.Seeders, r.Row, r.Hash
+			h := strings.ToLower(r.Hash)
+			if h == "" || seen[h] || inTS[h] || m.known(ctx, h) {
+				continue
+			}
+			seen[h] = true
+			picks = append(picks, r)
+			if len(picks) == s.Parallel {
+				break
+			}
+		}
+	}
+	if len(picks) == 0 { // a round over all of them done: again tomorrow (new releases, new seeders)
+		st.Seeders, st.Row, st.Hash, st.Rounds = math.MaxInt32, 0, "", st.Rounds+1
+		st.Next = now.Add(24 * time.Hour).Unix()
+		m.saveProbeWalkState(ctx, st)
+		return nil
+	}
+	type result struct {
+		got     bool
+		traffic int64
+		err     error
+	}
+	res := make([]result, len(picks))
+	var wg sync.WaitGroup
+	for i, r := range picks {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got, traffic, err := m.probeOn(ctx, c, r, time.Duration(s.Timeout)*time.Second)
+			res[i] = result{got, traffic, err}
+		}()
+	}
+	wg.Wait()
+	var down *tsDown
+	for i, r := range res {
+		st.Bytes += r.traffic
+		var stop tsDown
+		switch {
+		case errors.As(r.err, &stop):
+			down = &stop // not marked: read again when TorrServer is back
+		case r.err != nil || !r.got:
+			st.Failed++
+			m.store.SetKV(ctx, "probefail/"+strings.ToLower(picks[i].Hash), []byte(strconv.FormatInt(now.Unix(), 10)))
+		default:
+			st.Done++
+			st.Today++
+			st.Last = picks[i].Title
+		}
+	}
+	if down != nil { // the cursor back: those read are passed by as known, the rest read again
+		st.Seeders, st.Row, st.Hash = from.Seeders, from.Row, from.Hash
+		return wait(*down)
 	}
 	st.Err = ""
-	st.Seeders, st.Row, st.Hash = pick.Seeders, pick.Row, pick.Hash
-	st.Next = time.Now().Add(time.Hour / time.Duration(s.PerHour)).Unix()
+	st.Next = max(now.Add(time.Duration(len(picks))*time.Hour/time.Duration(s.PerHour)).Unix(), time.Now().Unix())
 	m.saveProbeWalkState(ctx, st)
 	return nil
 }
@@ -203,9 +247,6 @@ const walkTitle = "[KinoGo · дорожки] "
 type tsStatus struct{ code int }
 
 func (e tsStatus) Error() string { return fmt.Sprintf("HTTP %d", e.code) }
-
-// errInUse: the release is in TorrServer already (somebody watches it) — passed by now, not marked
-var errInUse = errors.New("in TorrServer already")
 
 // candidates: the next releases to read after the cursor — with a master, the ones nobody read yet there (of this
 // server's public trackers that are on), else this index's
@@ -228,27 +269,31 @@ type tsDown struct {
 
 func (e tsDown) Error() string { return e.msg }
 
-// probeOn: a release's tracks read through TorrServer c and kept (got: some tracks were found), and TorrServer's
-// traffic for it
-func (m *Module) probeOn(ctx context.Context, c conf, r trackers.ProbeCandidate, timeout time.Duration) (got bool, traffic int64, err error) {
+// tsReady: TorrServer answers — the walk's own left behind (KinoGo stopped in the middle of a reading) taken out of it
+// (asked before a step's readings, so none of the walk's is being read now), and the releases in it now (somebody
+// watches them: not touched, read some other time), by lower-case hash
+func (m *Module) tsReady(ctx context.Context, c conf) (map[string]bool, error) {
 	var had []struct {
 		Hash  string `json:"hash"`
 		Title string `json:"title"`
 	}
 	if err := m.tsPost(ctx, c, map[string]any{"action": "list"}, &had); err != nil {
-		return false, 0, tsDown{"TorrServer не отвечает: " + err.Error(), 10 * time.Minute}
+		return nil, tsDown{"TorrServer не отвечает: " + err.Error(), 10 * time.Minute}
 	}
+	in := map[string]bool{}
 	for _, h := range had {
-		// the walk's own left behind (KinoGo stopped in the middle of a reading): out of TorrServer — the walk reads
-		// one at a time, so none of its own is being read now
 		if strings.HasPrefix(h.Title, walkTitle) {
 			m.tsPost(ctx, c, map[string]any{"action": "rem", "hash": h.Hash}, nil)
 			continue
 		}
-		if strings.EqualFold(h.Hash, r.Hash) {
-			return false, 0, errInUse // in TorrServer already (somebody watches it): not touched, read some other time
-		}
+		in[strings.ToLower(h.Hash)] = true
 	}
+	return in, nil
+}
+
+// probeOn: a release's tracks read through TorrServer c and kept (got: some tracks were found), and TorrServer's
+// traffic for it (tsReady asked before: it is not in TorrServer)
+func (m *Module) probeOn(ctx context.Context, c conf, r trackers.ProbeCandidate, timeout time.Duration) (got bool, traffic int64, err error) {
 	var added struct {
 		Hash string `json:"hash"`
 	}
@@ -388,12 +433,13 @@ func (m *Module) handleProbeWalk(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if r.Method == http.MethodPost {
 		var req struct {
-			On      *bool `json:"on"`
-			PerHour *int  `json:"per_hour"`
-			From    *int  `json:"from"`
-			To      *int  `json:"to"`
-			DayGB   *int  `json:"day_gb"`
-			Timeout *int  `json:"timeout"`
+			On       *bool `json:"on"`
+			PerHour  *int  `json:"per_hour"`
+			From     *int  `json:"from"`
+			To       *int  `json:"to"`
+			DayGB    *int  `json:"day_gb"`
+			Timeout  *int  `json:"timeout"`
+			Parallel *int  `json:"parallel"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
 			core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
@@ -413,6 +459,7 @@ func (m *Module) handleProbeWalk(w http.ResponseWriter, r *http.Request) {
 		set(&s.To, req.To)
 		set(&s.DayGB, req.DayGB)
 		set(&s.Timeout, req.Timeout)
+		set(&s.Parallel, req.Parallel)
 		s = s.clamp()
 		b, _ := json.Marshal(s)
 		m.store.SetKV(ctx, probeWalkSettingsKey, b)

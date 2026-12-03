@@ -84,6 +84,9 @@ func TestProbeOn(t *testing.T) {
 	r := trackers.ProbeCandidate{Tracker: "rutor", Title: "Фильм", Magnet: "magnet:?xt=urn:btih:" + hash, Hash: hash}
 	ctx := context.Background()
 
+	if in, err := m.tsReady(ctx, c); err != nil || len(in) != 0 {
+		t.Fatalf("ready: %v %v", in, err)
+	}
 	got, traffic, err := m.probeOn(ctx, c, r, 20*time.Second)
 	if err != nil || !got || traffic != 12<<20 {
 		t.Fatalf("%v %v %d", got, err, traffic)
@@ -99,10 +102,10 @@ func TestProbeOn(t *testing.T) {
 		t.Fatal("a release read is not known")
 	}
 
-	// somebody watches it in TorrServer: not touched
+	// somebody watches it in TorrServer: known to be there, not touched
 	ts.had, ts.added, ts.gone = []string{strings.ToUpper(hash)}, nil, nil
-	if _, _, err := m.probeOn(ctx, c, r, 20*time.Second); !errors.Is(err, errInUse) || len(ts.added) != 0 || len(ts.gone) != 0 {
-		t.Fatalf("a release in TorrServer: %v, added %v, removed %v", err, ts.added, ts.gone)
+	if in, err := m.tsReady(ctx, c); err != nil || !in[hash] || len(ts.gone) != 0 {
+		t.Fatalf("a release in TorrServer: %v %v, removed %v", in, err, ts.gone)
 	}
 
 	// no ffprobe at TorrServer: the walk waits (the release not marked), the release removed again
@@ -112,7 +115,7 @@ func TestProbeOn(t *testing.T) {
 		t.Fatalf("no ffprobe: %v, removed %v", err, ts.gone)
 	}
 	// a wrong login: TorrServer down for the walk
-	if _, _, err := m.probeOn(ctx, conf{URL: srv.URL}, r, 20*time.Second); !errors.As(err, &down) {
+	if _, err := m.tsReady(ctx, conf{URL: srv.URL}); !errors.As(err, &down) {
 		t.Fatalf("no login: %v", err)
 	}
 }
