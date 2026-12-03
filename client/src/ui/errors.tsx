@@ -16,7 +16,7 @@ export interface Explained {
 }
 
 // boxTorrServe: the TorrServe app is installed on this box (our Android app tells)
-function boxTorrServe(): boolean {
+export function boxTorrServe(): boolean {
   const a = (window as any).AndroidJS
   if (!a || typeof a.torrServe !== 'function' || typeof a.openTorrServe !== 'function') return false
   try {

@@ -266,6 +266,7 @@ export interface Settings {
   imgQuality?: 'low' | 'mid' | 'high' // TMDB's pictures a size smaller than the screen asks, its own, or bigger (the default) (this device's)
   // player
   player: 'box' | 'inner' // in our Android app: the box's own player or ours (this device's)
+  tsClient?: 'inner' | 'app' // in our Android app: KinoGo talks to TorrServer itself, or hands a release to the TorrServe app (its window, its player; this device's)
   external: External // in a browser: an app to play in, or the link copied (this device's)
   preload: boolean // fill TorrServer's preload buffer before playback starts
   resume: boolean // continue where stopped
@@ -312,7 +313,7 @@ export const probeOn = (tracker: string) => {
 }
 
 // the settings that belong to this device, not to the user
-const deviceKeys = ['player', 'external', 'scale', 'animation', 'backdrops', 'cardPoster', 'cardTrailer', 'cardTrailerDelay', 'cardTrailerSound', 'cardTrailerHidePoster', 'cardTrailerVoice', 'beauty', 'ratingsHidden', 'bg', 'bgDim', 'imgQuality'] as const
+const deviceKeys = ['player', 'tsClient', 'external', 'scale', 'animation', 'backdrops', 'cardPoster', 'cardTrailer', 'cardTrailerDelay', 'cardTrailerSound', 'cardTrailerHidePoster', 'cardTrailerVoice', 'beauty', 'ratingsHidden', 'bg', 'bgDim', 'imgQuality'] as const
 type DeviceKey = (typeof deviceKeys)[number]
 
 export const settings = {

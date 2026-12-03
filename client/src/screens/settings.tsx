@@ -237,7 +237,9 @@ function TorrServeOnBox({ current, use, pick, flash }: {
   const options: Option<string>[] = []
   if (running && !mine) options.push({ label: 'Использовать на этом устройстве', value: 'use' })
   options.push({ label: 'Открыть TorrServe', value: 'open' }, { label: 'Обновить TorrServe', value: 'update' }, { label: 'Отмена', value: '' })
+  const client = settings.get().tsClient || 'inner'
   return (
+    <>
     <Param name="TorrServer на приставке" value={value} descr={descr}
       onClick={() => {
         if (!installed) return install()
@@ -249,6 +251,15 @@ function TorrServeOnBox({ current, use, pick, flash }: {
           else if (v === 'update') install()
         })
       }} />
+    {installed ? (
+      <Param name="Клиент TorrServer" value={client === 'app' ? 'Внешний — приложение TorrServe' : 'Встроенный — KinoGo'}
+        descr={client === 'app'
+          ? 'Раздача открывается в приложении TorrServe, как в Lampa: его окно загрузки (сиды, скорость), выбор файла и плеер. KinoGo не помнит, где остановились'
+          : 'KinoGo сам добавляет раздачу в TorrServer и запускает плеер: своё окно загрузки, точка продолжения, следующая серия'}
+        onClick={() => pick('Клиент TorrServer', [{ label: 'Встроенный — KinoGo', value: 'inner' as const }, { label: 'Внешний — приложение TorrServe', value: 'app' as const }],
+          client, (v) => { settings.set({ tsClient: v }); setApp(boxApp()) })} />
+    ) : null}
+    </>
   )
 }
 
