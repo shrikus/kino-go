@@ -10,6 +10,7 @@ import { asRelease, bookmarks, history, settings, timecodes, trailerDelay, type 
 import { dimTo } from '../glow'
 import { Button, FactTile, Modal, noPoster, Row, Spinner, useDragScroll, Strip } from '../ui/parts'
 import { Behind } from '../ui/layer'
+import { frameBehind } from '../ui/ambient'
 import { IconBookmark, IconBookmarkEmpty, IconInfo } from '../ui/icons'
 import { playHls, TrailerView } from '../ui/trailerview'
 import { markYoutube, youtubeDown, ytState } from '../youtube'
@@ -378,6 +379,8 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   const firstBg = useRef('')
   if (!firstBg.current && c.backdrop) firstBg.current = c.backdrop
   const backdrop = firstBg.current
+  // the same frame behind the screens' blurred background (unseen here): a person's page opened from the card keeps it
+  useEffect(() => { if (active) frameBehind({ backdrop, poster: c.poster }) }, [active, backdrop])
   const watch = (s?: number, e?: number) => go({ name: 'watch', item: c, card: card || undefined, season: s, episode: e })
   const cont = card ? continueOf(last, card, watch) : null
   // «Смотреть S2E8» comes once the card and the history are in: the focus the screen put on «Смотреть» meanwhile

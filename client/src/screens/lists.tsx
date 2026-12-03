@@ -84,7 +84,9 @@ export function PersonTile({ p, onFocus }: { p: P; onFocus?: (p: P) => void }) {
 const dateRu = (d?: string) => (d ? d.split('-').reverse().join('.') : '')
 
 export function Person({ id, active }: { id: number; active: boolean }) {
-  const glow = useAmbient(active) // the focused title's frame behind, as on the home screen
+  // the focused title's frame behind, as on the home screen; till a title has the focus (the photo, the facts) the
+  // frame it was opened with stays — not faded to the ground
+  const glow = useAmbient(active, true)
   const [p, setP] = useState<PersonPage | null>(null)
   const [error, setError] = useState('')
   const [bio, setBio] = useState(false)

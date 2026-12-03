@@ -421,6 +421,7 @@ render(<Gate />, document.getElementById('app')!)
 // shown that moment (mid-change too), so it never jumps. CSS fades of stacked layers came up at once there.
 function Ambient() {
   const [shown, setShown] = useState(false) // a screen with rows is the one shown
+  const [frame, setFrame] = useState(false) // a title's frame is in: the frames' shade over it (state: a render keeps it)
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const out = box.current?.querySelector('canvas')
@@ -485,7 +486,7 @@ function Ambient() {
       if (!lit) return
       lit = false
       begin(null)
-      box.current?.classList.remove('ambient--frame')
+      setFrame(false)
     }
     const on = (e: Event) => {
       const d = (e as CustomEvent<boolean | 'keep'>).detail
@@ -528,7 +529,7 @@ function Ambient() {
           bx.drawImage(c, 0, 0, sw, sh)
           lit = true
           begin(big)
-          box.current?.classList.add('ambient--frame') // the frames' shade over them
+          setFrame(true) // the frames' shade over them
           framed = true
         }
         im.src = src
@@ -542,7 +543,7 @@ function Ambient() {
       cancelAnimationFrame(raf)
     }
   }, [])
-  return <div class={'ambient' + (shown ? ' ambient--on' : '')} ref={box} aria-hidden="true"><canvas /></div>
+  return <div class={'ambient' + (shown ? ' ambient--on' : '') + (frame ? ' ambient--frame' : '')} ref={box} aria-hidden="true"><canvas /></div>
 }
 
 // FirstRun: on a new device, once — how it is used: with a remote (a TV, a box) or by touch and mouse (a phone, a
