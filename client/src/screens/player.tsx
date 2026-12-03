@@ -32,7 +32,8 @@ function clock(t: number) {
   return (h ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(s).padStart(2, '0')
 }
 
-const speedText = (b: number) => (b >= 1 << 20 ? (b / (1 << 20)).toFixed(1) + ' МБ/с' : Math.round(b / 1024) + ' КБ/с')
+// speedText: a download speed (bytes a second) in bits, as connections are sold: 21 Мбит/с, 850 Кбит/с
+const speedText = (b: number) => (b * 8 >= 1e6 ? (b * 8 / 1e6).toFixed(b * 8 >= 1e8 ? 0 : 1) + ' Мбит/с' : Math.round(b * 8 / 1e3) + ' Кбит/с')
 const trackers: Record<string, string> = {
   rutracker: 'RuTracker', kinozal: 'Kinozal', rutor: 'RuTor', 'noname-club': 'NNM', tapochek: 'Tapochek',
   teamhd: 'TeamHD', lostfilm: 'LostFilm', megapeer: 'MegaPeer', bitru: 'Bitru', torrserver: 'TorrServer',

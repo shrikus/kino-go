@@ -368,7 +368,7 @@ export function Status({ active = true }: { active?: boolean }) {
                 {(ts.torrents || []).slice(0, 10).map((t: any) => (
                   <tr key={t.hash} data-f tabIndex={-1}>
                     <td>{t.title}</td><td>{t.status}</td><td>{t.peers ? `пиров ${t.peers}` : ''}</td>
-                    <td>{t.speed ? (t.speed / 1e6).toFixed(1) + ' МБ/с' : ''}</td>
+                    <td>{t.speed ? (t.speed * 8 / 1e6).toFixed(1) + ' Мбит/с' : ''}</td>
                   </tr>
                 ))}
               </tbody>
