@@ -320,6 +320,7 @@ export interface Settings {
   external: External // in a browser: an app to play in, or the link copied (this device's)
   preload: boolean // fill TorrServer's preload buffer before playback starts
   resume: boolean // continue where stopped
+  afterEpisode?: 'next' | 'now' | 'stop' // a series' episode played to its end: the next after 10 s (unset), at once, or none
   rewind: number // seconds per Left/Right
   browserAudio: 'auto' | 'remux' | 'direct' // ours in a browser: remux to AAC when needed / always / never
   audio: 'rus' | 'orig' // the track to start with

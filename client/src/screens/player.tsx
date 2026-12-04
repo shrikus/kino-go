@@ -729,7 +729,7 @@ export function Player({ launch }: { launch: Launch }) {
     timecodes.remove(a.hash, cur.id)
     epDone(cur)
     if (item.id) history.finished(item)
-    if (nx) setNexting(10)
+    if (nx) afterEnd()
     else leave()
   }
   // lengthRef: our Samsung TV app's player has the video open and says its length — the markers for it go back to it,
@@ -767,7 +767,15 @@ export function Player({ launch }: { launch: Launch }) {
     if (hash && file) timecodes.remove(hash, file.id)
     if (file) epDone(file)
     if (item.id) history.finished(item) // the card offers the next episode then
-    if (next) setNexting(10)
+    if (next) afterEnd()
+  }
+  // afterEnd: an episode played to its end, a next one there — as Settings → «После серии» says: the next after a
+  // countdown (cancelled from its window), at once, or the player closes
+  function afterEnd() {
+    const how = settings.get().afterEpisode || 'next'
+    if (how === 'now') goNext()
+    else if (how === 'stop') leave()
+    else setNexting(10)
   }
   useEffect(() => {
     if (nexting === null) return

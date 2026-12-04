@@ -287,6 +287,8 @@ function findTS(): Promise<FoundTS[]> {
 }
 const label = <T,>(options: Option<T>[], v: T) => (options.find((o) => o.value === v) || { label: String(v) }).label
 
+const afterEpisodes: Option<NonNullable<S['afterEpisode']>>[] = [
+  { label: 'Следующая через 10 с', value: 'next' }, { label: 'Сразу следующая', value: 'now' }, { label: 'Остановиться', value: 'stop' }]
 const themes: Option<S['theme']>[] = [{ label: 'Тёмная', value: 'dark' }, { label: 'Светлая', value: 'light' }, { label: 'Как в системе', value: 'auto' }]
 const sizes: Option<number>[] = [{ label: 'Меньше', value: 0.9 }, { label: 'Обычный', value: 1 }, { label: 'Больше', value: 1.1 }]
 const dims: Option<number>[] = [100, 90, 80, 70, 60, 50, 40, 30, 20, 0].map((n) => ({ label: n + '%' + (n === 100 ? ' (как задумано)' : n === 0 ? ' (без затемнения)' : ''), value: n }))
@@ -637,6 +639,9 @@ export function Settings({ section, active = true }: { section?: SettingsSection
         <Param name="Ждать буфер перед стартом" value={onOff(s.preload)} descr="Перед стартом TorrServer набирает буфер, пока заливается логотип — потом без подтормаживаний"
           onClick={() => set({ preload: !s.preload })} />
         <Param name="Продолжать с места" value={onOff(s.resume)} descr="Встроенный плеер помнит, где остановились" onClick={() => set({ resume: !s.resume })} />
+        <Param name="После серии" value={label(afterEpisodes, s.afterEpisode || 'next')}
+          descr="Когда серия досмотрена: следующая — через 10 секунд (можно отменить) или сразу, или плеер закрывается"
+          onClick={() => pick('После серии', afterEpisodes, s.afterEpisode || 'next', (v) => set({ afterEpisode: v }))} />
         <Param name="Перемотка стрелками" value={label(rewinds, s.rewind)} onClick={() => pick('Перемотка стрелками', rewinds, s.rewind, (v) => set({ rewind: v }))} />
         <Param name="Звуковая дорожка" value={label(tracks, s.audio)} descr="С какой начинать; русская — сначала дубляж студии из названия раздачи"
           onClick={() => pick('Звуковая дорожка', tracks, s.audio, (v) => set({ audio: v }))} />
