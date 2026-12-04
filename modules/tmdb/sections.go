@@ -413,6 +413,9 @@ func (m *Module) handleHome(w http.ResponseWriter, r *http.Request) {
 			out = append(out, row)
 		}
 	}
+	for _, row := range out {
+		withKinoDBPictures(r.Context(), row.Items)
+	}
 	w.Header().Set("Cache-Control", "no-cache")
 	core.WriteJSON(w, 200, map[string]any{"rows": out, "more": to < len(defs)})
 }

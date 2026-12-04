@@ -74,6 +74,7 @@ func (m *Module) handleDiscover(w http.ResponseWriter, r *http.Request) {
 			items = append(items, t.item(kind))
 		}
 	}
+	withKinoDBPictures(r.Context(), items)
 	core.WriteJSON(w, 200, map[string]any{"items": items, "more": page+1 < min(res.Pages, 500)})
 }
 

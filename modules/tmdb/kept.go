@@ -115,3 +115,28 @@ func kidsCard(ctx context.Context, k keptCard) (Card, int, error) {
 	}
 	return c, 0, nil
 }
+
+// withKinoDBPictures: a TMDB list's titles with the pictures their cards show (KinoDB's), so a title looks the same in
+// every row and in its card — the card keeps the poster and frame of the row it was opened from, and TMDB's lists
+// carry another of TMDB's pictures than KinoDB's card
+func withKinoDBPictures(ctx context.Context, items []Item) {
+	ids := map[string][]int{}
+	for _, it := range items {
+		ids[it.Type] = append(ids[it.Type], it.ID)
+	}
+	kids := kidsOf(ctx)
+	for kind, list := range ids {
+		pics := kinodb.Pictures(ctx, kind, list, kids)
+		if len(pics) == 0 {
+			continue
+		}
+		for i := range items {
+			if p, ok := pics[items[i].ID]; ok && items[i].Type == kind {
+				items[i].Poster = p.Poster
+				if p.Backdrop != "" {
+					items[i].Backdrop = p.Backdrop
+				}
+			}
+		}
+	}
+}
