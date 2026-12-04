@@ -381,6 +381,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   const backdrop = firstBg.current
   // the same frame behind the screens' blurred background (unseen here): a person's page opened from the card keeps it
   useEffect(() => { if (active) frameBehind({ backdrop, poster: c.poster }) }, [active, backdrop])
+  const oneSeason = !!card && !!card.seasons && card.seasons.length === 1
   const watch = (s?: number, e?: number) => go({ name: 'watch', item: c, card: card || undefined, season: s, episode: e })
   const cont = card ? continueOf(last, card, watch) : null
   // «Смотреть S2E8» comes once the card and the history are in: the focus the screen put on «Смотреть» meanwhile
@@ -460,7 +461,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
         <div class="card__ratings"><RatingChips r={kp} tmdb={other ? undefined : c.rating} tmdbVotes={card ? card.votes : undefined} /></div>
         <Reactions item={c} />
         {/* down from the buttons: the plot when it opens (cut), else the chosen season — never an episode past them */}
-        <div class="card__buttons" data-line ref={buttonsRef} data-down=".card__overview[data-f], .seasons__tabs .tab--on">
+        <div class="card__buttons" data-line ref={buttonsRef} data-down=".card__overview[data-f], .seasons__tabs .tab--on[data-f], .episodes [data-land]">
           {cont ? <Button primary autofocus icon="▶" onClick={cont.run}>{cont.label}</Button> : null}
           <Button primary={!cont} autofocus={!cont} icon={cont ? undefined : '▶'} onClick={() => (c.type === 'tv' ? watch(season || undefined) : watch())}>
             Смотреть
@@ -475,7 +476,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
         {card && card.overview && plotUnder ? (
           <p class={'card__overview' + (plotOpen ? '' : ' card__overview--clamp') + (isTV && plotCut ? ' card__overview--stop' : '')}
             ref={plotRef} data-f={isTV && plotCut ? '' : undefined} tabIndex={isTV && plotCut ? -1 : undefined}
-            data-line={isTV && plotCut ? '' : undefined} data-down=".seasons__tabs .tab--on"
+            data-line={isTV && plotCut ? '' : undefined} data-down=".seasons__tabs .tab--on[data-f], .episodes [data-land]"
             onClick={isTV && plotCut ? () => setPlotWindow(true) : undefined}>{card.overview}</p>
         ) : null}
         {!isTV && card && card.overview && plotUnder && (plotCut || plotOpen) ? (
@@ -500,19 +501,23 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
         <div class="seasons">
           <div class="seasons__tabs" data-line data-up=".card__buttons .btn">
             {card.seasons.map((s) => (
-              <button key={s.n} class={'tab' + (s.n === season ? ' tab--on' : '')} data-f tabIndex={-1} onClick={() => setSeason(s.n)}>
+              // one season: its tab a label, the remote goes from the buttons straight to the episodes
+              <button key={s.n} class={'tab' + (s.n === season ? ' tab--on' : '')} data-f={oneSeason ? undefined : ''} tabIndex={-1} onClick={() => setSeason(s.n)}>
                 {s.name || 'Сезон ' + s.n}
               </button>
             ))}
           </div>
           {/* Up from any episode: the chosen season (the nearest above was the buttons for the ones right of the tabs).
               On a TV the tabs' last row stays in sight over a focused episode (data-lead: nav.ts leadOf) */}
-          <div class="episodes__clip" data-up=".seasons__tabs .tab--on" data-lead=".seasons__tabs > :last-child">
+          <div class="episodes__clip" data-up={oneSeason ? (isTV && plotCut && plotUnder && card.overview ? '.card__overview[data-f]' : '.card__buttons .btn') : '.seasons__tabs .tab--on'} data-lead=".seasons__tabs > :last-child">
           <div class="episodes" key={season} ref={episodesRef} data-line data-track>
-            {episodes === null ? <Spinner /> : (settings.get().episodesNewFirst ? [...episodes].reverse() : episodes).map((e) => {
+            {episodes === null ? <Spinner /> : (settings.get().episodesNewFirst ? [...episodes].reverse() : episodes).map((e, i, all) => {
               const seen = last && last.season === season && last.episode === e.n
+              // one season: down from the buttons lands here — the episode last watched, else the row's first
+              const land = oneSeason && (seen || (i === 0 && !all.some((x) => last && last.season === season && last.episode === x.n)))
               return (
-                <div key={e.n} class={'episode' + (seen ? ' episode--last' : '')} data-f tabIndex={-1} onClick={() => watch(season, e.n)}>
+                <div key={e.n} class={'episode' + (seen ? ' episode--last' : '')} data-f tabIndex={-1} data-land={land ? '' : undefined}
+                  onClick={() => watch(season, e.n)}>
                   <div class="episode__img">
                     {/* no frame of its own (a series Kinopoisk alone knows, an episode not out yet): a screenshot of its
                         release (KinoDB), else the series' backdrop, dimmed */}

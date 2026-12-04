@@ -336,7 +336,7 @@ function move(dir: Dir) {
     if (g && to && !g.contains(to) && to.getClientRects().length) {
       // the chosen one (a season's tab marked --on): itself, wherever it is in its rows — coming back to the seasons
       // from the episodes or the buttons lands on the season picked
-      if (/--on\b/.test(to.className)) return focus(to)
+      if (/--on\b/.test(to.className) || to.hasAttribute('data-land')) return focus(to) // [data-land]: the one to land on
       const line = to.closest<HTMLElement>('[data-line]')
       return focus((line && pick(current, visible(line), dir)) || to)
     }
