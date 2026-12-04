@@ -61,8 +61,9 @@ func (m *Module) handlePick(w http.ResponseWriter, r *http.Request) {
 		Season  int      `json:"season"`
 		Episode int      `json:"episode"`
 		File    *int     `json:"file"`
-		// Ask: a play («Смотреть») — no season or episode named and several big videos in the release (a season, a
-		// few films under one card): the viewer chooses (404 with the files), not the biggest file guessed
+		// Ask: a play («Смотреть») — no episode named (a season may be: the card's chosen one) and several big videos
+		// in the release (a season, a few films under one card): the viewer chooses (404 with the files), not the
+		// biggest file or the season's first guessed
 		Ask bool `json:"ask"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&req); err != nil || len(req.Files) == 0 {
@@ -77,7 +78,7 @@ func (m *Module) handlePick(w http.ResponseWriter, r *http.Request) {
 				pick = &files[i]
 			}
 		}
-	} else if req.Ask && req.Season == 0 && req.Episode == 0 && severalVideos(files) {
+	} else if req.Ask && req.Episode == 0 && severalVideos(files) {
 		pick = nil
 	} else {
 		pick = pickFile(files, req.Season, req.Episode)
