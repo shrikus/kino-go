@@ -9,7 +9,7 @@ import { ErrorView } from '../ui/errors'
 import { IconMute, IconNext, IconPrev, IconVolume } from '../ui/icons'
 
 export function Radio({ active }: { active: boolean }) {
-  useAmbient(active) // the backgrounds' warm ground
+  useAmbient(active) // the backgrounds' ground (dark, or the warm gradient)
   const [list, setList] = useState<{ stations: RadioStation[]; genres: string[]; off?: boolean } | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [genre, setGenre] = useState('')

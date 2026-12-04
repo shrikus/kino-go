@@ -22,7 +22,7 @@ const progress = (p?: TvProg) => (p ? Math.min(100, Math.max(0, ((Date.now() / 1
 const groupName = (g: string) => (g === FAV ? '★ Избранное' : g === ALL ? 'Все каналы' : g)
 
 export function Tv({ active }: { active: boolean }) {
-  useAmbient(active) // the backgrounds' warm ground (under the guide; the channel's picture plays over it)
+  useAmbient(active) // the backgrounds' ground (dark, or the warm gradient) (under the guide; the channel's picture plays over it)
   const [data, setData] = useState<{ groups: string[]; channels: TvChannel[] } | null>(null)
   const [error, setError] = useState('')
   const [now, setNow] = useState<Record<string, { now?: TvProg; next?: TvProg }>>({})

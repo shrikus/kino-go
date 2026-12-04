@@ -7,7 +7,7 @@ import { isTV } from '../platform'
 import { viewerStep } from '../nav'
 
 // a phone or a tablet (a finger, no hover): no title's frame — no focus to rest there, a touch or a scroll set it
-// anywhere and the screen flashed with whatever it fell on; the ground (the gradient) alone
+// anywhere and the screen flashed with whatever it fell on; the ground alone
 const touch = !isTV && typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: coarse)').matches
 
 // the frame follows the steps of the remote's or the keyboard's arrows (nav's viewerStep); on a TV also the poster the

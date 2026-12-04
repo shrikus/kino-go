@@ -957,14 +957,14 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 .ambient { position: fixed; inset: 0; z-index: -1; pointer-events: none; display: none; overflow: hidden; }
 .bg-blur .ambient, .bg-gradient .ambient { display: block; visibility: hidden; } /* on the screens with rows only */
 .bg-blur .ambient.ambient--on, .bg-gradient .ambient.ambient--on { visibility: visible; }
-/* the warm gradient — also the frame's ground: a screen comes in with it, the first focused frame fades in over it (not
-   out of black) */
-.bg-gradient .ambient, .bg-blur .ambient {
+/* «Градиент»: the warm gradient. Under a frame (bg-blur) the ground is the page's own dark: the first frame fades in
+   out of it — the app came up black, then warm, then the frame (three looks in a second) */
+.bg-gradient .ambient {
   background: radial-gradient(ellipse 85% 70% at 85% 0%, rgba(255, 77, 26, 0.34), rgba(255, 77, 26, 0) 72%),
     radial-gradient(ellipse 70% 60% at 0% 100%, rgba(255, 170, 40, 0.18), rgba(255, 170, 40, 0) 72%),
     radial-gradient(ellipse 60% 45% at 30% 45%, rgba(170, 60, 120, 0.08), rgba(170, 60, 120, 0) 70%); }
 /* the light theme's ground: the same warm corners, faint (on a light page the dark theme's ones were orange stains) */
-.theme-light.bg-gradient .ambient, .theme-light.bg-blur .ambient {
+.theme-light.bg-gradient .ambient {
   background: radial-gradient(ellipse 85% 70% at 85% 0%, rgba(255, 120, 60, 0.12), rgba(255, 120, 60, 0) 72%),
     radial-gradient(ellipse 70% 60% at 0% 100%, rgba(255, 190, 80, 0.1), rgba(255, 190, 80, 0) 72%); }
 /* the frame: a canvas the screen's own size (main.tsx Ambient draws the change into it) */
@@ -978,7 +978,7 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 .theme-light.bg-blur .ambient::after {
   background: linear-gradient(90deg, rgba(var(--bg-rgb), 0.55), rgba(var(--bg-rgb), 0.2) 60%, rgba(var(--bg-rgb), 0.1)),
     linear-gradient(rgba(var(--bg-rgb), 0), rgba(var(--bg-rgb), 0.4)); }
-/* the shade is the frames': the ground (the gradient) stays whole while no frame is in; as dark as the viewer set it
+/* the shade is the frames': the ground stays as it is while no frame is in; as dark as the viewer set it
    (Settings → Затемнение фона: --bg-dim, platform.ts) */
 .bg-blur .ambient.ambient--frame::after { opacity: var(--bg-dim, 1); }
 

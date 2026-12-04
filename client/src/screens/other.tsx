@@ -330,7 +330,7 @@ function TimingTable({ title, rows }: { title: string; rows: Timing[] }) {
 // Status: the trackers, TorrServer and the cache as they are now — asked again every few seconds while the screen is
 // shown (not when another one covers it or the page is hidden)
 export function Status({ active = true }: { active?: boolean }) {
-  useAmbient(active) // the backgrounds' warm ground
+  useAmbient(active) // the backgrounds' ground (dark, or the warm gradient)
   const [trackers, setTrackers] = useState<any[] | null>(null)
   const [ts, setTs] = useState<any>(null)
   const [cache, setCache] = useState<any>(null)
