@@ -204,6 +204,7 @@ export function Player({ launch }: { launch: Launch }) {
   const [note, setNote] = useState('')
   const [failed, setFailed] = useState(false)
   const [failInfo, setFailInfo] = useState('')
+  const [disc, setDisc] = useState(false) // a disc's image (.iso): only a box's player or VLC plays it
   const [nexting, setNexting] = useState<number | null>(null)
   const [volume, setVolume] = useState(() => Number(localStorage.getItem('kg_volume') || '1'))
   const [muted, setMuted] = useState(false)
@@ -335,7 +336,11 @@ export function Player({ launch }: { launch: Launch }) {
         if (item.id) history.add(item, f.season || launch.season, f.episode || launch.episode, { release, hash: p.hash, file: f.id, outside })
       }
       const name = item.title + (f.episode ? ' — ' + (f.season ? 'S' + f.season + 'E' + f.episode : 'серия ' + f.episode) : '')
-      if (tvShell.has() && prefs.player !== 'inner') {
+      // a disc's image (a Blu-ray's .iso, a 3D one): a box's player opens it (Zidoo's), a browser and the Samsung TV's
+      // player do not — its link, and why, in place of a try that only fails
+      const disc = /\.iso$/i.test(f.path || f.name)
+      setDisc(disc)
+      if (tvShell.has() && prefs.player !== 'inner' && !disc) {
         // our Samsung TV app: the TV's own player (AVPlay) plays it over this screen, which waits under it for where it
         // stopped (like the box's player below)
         remember(true)
@@ -424,6 +429,12 @@ export function Player({ launch }: { launch: Launch }) {
           return
         }
         // "copy": the link with a button — a clipboard write takes the viewer's own tap
+        setReadyUrl(p.stream)
+        setPhase('ready')
+        return
+      }
+      if (disc) {
+        remember(true)
         setReadyUrl(p.stream)
         setPhase('ready')
         return
@@ -850,7 +861,7 @@ export function Player({ launch }: { launch: Launch }) {
 
       {launching ? (
         <Launcher item={item} release={release} where={where} phase={phase} progress={progress} stat={stat}
-          speeds={speeds.current} error={error} choices={choices} remux={remux} audio={curAudio} box={box} ext={ext} readyUrl={readyUrl}
+          speeds={speeds.current} error={error} choices={choices} remux={remux} audio={curAudio} box={box} ext={ext} readyUrl={readyUrl} disc={disc}
           hash={hash} season={launch.season} onChoose={(id) => start(id)} onRetry={() => start(launch.file)} onLeave={leave} />
       ) : null}
 
@@ -1046,10 +1057,10 @@ function isDark(image: HTMLImageElement): boolean {
   }
 }
 
-function Launcher({ item, release, where, phase, progress, stat, speeds, error, choices, remux, audio, box, ext, readyUrl, hash, season, onChoose, onRetry, onLeave }: {
+function Launcher({ item, release, where, phase, progress, stat, speeds, error, choices, remux, audio, box, ext, readyUrl, disc, hash, season, onChoose, onRetry, onLeave }: {
   item: Launch['item']; release: Launch['release']; where: string; phase: Phase; progress: number; stat: TorrentStat | null
   speeds: number[]; error: unknown; choices: TorrentFile[]; remux: boolean; audio?: Track; box?: boolean
-  ext: { kind: External; name: string } | null; readyUrl: string
+  ext: { kind: External; name: string } | null; readyUrl: string; disc?: boolean
   hash: string; season?: number
   onChoose: (id: number) => void; onRetry: () => void; onLeave: () => void
 }) {
@@ -1105,8 +1116,9 @@ function Launcher({ item, release, where, phase, progress, stat, speeds, error, 
             </div>
           </div>
         ) : phase === 'ready' ? (
-          <Modal title="Ссылка на поток готова" onClose={onLeave}>
-            <div class="muted">Скопируйте её и откройте в любом плеере (VLC, Infuse, mpv…).</div>
+          <Modal title={disc ? 'Образ диска (ISO)' : 'Ссылка на поток готова'} onClose={onLeave}>
+            {disc ? <div class="muted">Браузер и телевизор Samsung не открывают образы дисков. Его играет плеер приставки (Zidoo и другие — в приложении для Android TV: Настройки → Плеер → «Плеер приставки») или VLC: скопируйте ссылку.</div>
+              : <div class="muted">Скопируйте её и откройте в любом плеере (VLC, Infuse, mpv…).</div>}
             <div class="player__url">{readyUrl}</div>
             {copied ? <div class={copied === 'no' ? 'error' : ''}>{copied === 'ok' ? 'Скопировано — вставьте в плеер' : 'Браузер не дал скопировать — выделите ссылку и скопируйте сами'}</div> : null}
             <div class="player__actions">

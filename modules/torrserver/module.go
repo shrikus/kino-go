@@ -100,7 +100,8 @@ type File struct {
 	Episode int    `json:"episode,omitempty"`
 }
 
-var videoExt = map[string]bool{".mkv": true, ".mp4": true, ".avi": true, ".m2ts": true, ".ts": true, ".mov": true,
+// .iso: a disc's image (a Blu-ray, a 3D one) — a box's player opens it, the client says so elsewhere
+var videoExt = map[string]bool{".iso": true, ".mkv": true, ".mp4": true, ".avi": true, ".m2ts": true, ".ts": true, ".mov": true,
 	".webm": true, ".m4v": true, ".wmv": true, ".mpg": true, ".mpeg": true, ".vob": true}
 
 var (

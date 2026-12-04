@@ -70,3 +70,14 @@ func TestSeveralVideos(t *testing.T) {
 		t.Fatal("a disc is one film")
 	}
 }
+
+// a Blu-ray's image (a 3D disc in one .iso) is the release's video: picked, not «no fitting video file»
+func TestDiscImage(t *testing.T) {
+	files := describe([]tsFile{{0, "A_CHRISTMAS_CAROL_2009_3D_EUR.iso", 50 << 30}})
+	if !files[0].Video {
+		t.Fatal(".iso is a video")
+	}
+	if f := pickFile(files, 0, 0); f == nil || f.ID != 0 {
+		t.Fatalf("the image picked: %+v", f)
+	}
+}

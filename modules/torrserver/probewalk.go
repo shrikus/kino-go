@@ -26,6 +26,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -338,6 +339,9 @@ func (m *Module) probeOn(ctx context.Context, c conf, r trackers.ProbeCandidate,
 	pick := pickFile(describe(t.Files), 0, 0)
 	if pick == nil {
 		return false, 0, errors.New("нет видеофайла")
+	}
+	if strings.EqualFold(path.Ext(pick.Path), ".iso") {
+		return false, 0, errors.New("образ диска: дорожки не читаются") // ffprobe reads no disc image
 	}
 	// TorrServer runs ffprobe itself: a slow file keeps it waiting — asked again a while
 	var probe []byte
