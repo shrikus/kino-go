@@ -239,7 +239,11 @@ function reveal(el: HTMLElement) {
       else if (sideways && top >= view && bottom <= view + pr.height) { /* stays */ }
       // a list of rows one under another ([data-center]: the releases): the focused one in the screen's middle, the
       // ones passed still in sight above it (near the top they hid at once, and the eye read the one before the focus)
-      else if (body && el.closest('[data-center]')) scrollTo(p, 'y', top + r.height / 2 - pr.height / 2)
+      // — the list's first at the page's top (its poster and title whole above it)
+      else if (body && el.closest('[data-center]')) {
+        const list = el.closest('[data-center]') as HTMLElement
+        scrollTo(p, 'y', list.querySelector('[data-f]') === el ? 0 : top + r.height / 2 - pr.height / 2)
+      }
       // a TV's sliding screen, as Lampa: the focused line stands at one place near the top and the page moves at
       // every step (the eye stays put; a line coming in is never at the bottom edge). What heads the line (its row's
       // title, the seasons' tabs over the episodes: leadOf) stays below the top bar's fade, which is in rem: the
