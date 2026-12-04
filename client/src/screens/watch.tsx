@@ -107,6 +107,12 @@ const groups: Group[] = [
   { id: 'src', title: 'Источник', of: (r) => (r.features.source && srcNames[r.features.source] ? [srcNames[r.features.source]] : []),
     order: ['Remux', 'WEB-DL', 'BDRip', 'WEBRip', 'HDRip', 'HDTV', 'DVD', 'Диск', 'CAM'], keep: true },
   { id: 'hdr', title: 'HDR', of: (r) => [hdrName(r.features.hdr)], order: ['Dolby Vision', 'HDR10+', 'HDR10', 'Без HDR'], keep: true },
+  // the film's version (an edition: a director's cut, Open Matte, IMAX…); none named — the usual one. Hybrid is a mix
+  // of sources, not a version
+  { id: 'edition', title: 'Версия', of: (r) => {
+    const e = (r.features.editions || []).filter((x) => x !== 'Hybrid')
+    return e.length ? e : ['Обычная']
+  }, order: ['Обычная', 'Театральная', 'Режиссёрская', 'Расширенная', 'IMAX', 'Open Matte', 'Remastered', 'Без цензуры', 'Колоризация'], keep: true },
   { id: 'voice', title: 'Перевод', of: (r) => (r.features.voice && voiceKinds[r.features.voice] ? [voiceKinds[r.features.voice]] : []), order: Object.values(voiceKinds), keep: true },
   { id: 'studio', title: 'Озвучка', of: (r, p) => [...(r.features.voices || []), ...(p ? p.audio.map((t) => t.voice || '') : [])].map(studioName).filter(Boolean), keep: true },
   { id: 'season', title: 'Сезон', numeric: true, of: (r) => {
