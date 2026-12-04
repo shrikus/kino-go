@@ -358,10 +358,13 @@ function move(dir: Dir) {
   else if (dir === 'left') enterSide()
 }
 
-// recall swaps a target in another line for that line's remembered element (none yet: a [data-first] line's first)
+// recall swaps a target in another line for that line's remembered element (none yet: a [data-first] line's first;
+// a [data-entry] line's first always)
 function recall(target: HTMLElement, from: HTMLElement): HTMLElement {
   const line = target.closest('[data-line]')
   if (!line || line === from.closest('[data-line]')) return target
+  // [data-entry]: always its first, whatever was focused in it last (a card's buttons: «Смотреть»)
+  if (line.hasAttribute('data-entry')) return visible(line)[0] || target
   const last = lineMemory.get(line)
   if (last && line.contains(last)) return last
   return (line.hasAttribute('data-first') && visible(line)[0]) || target
@@ -386,6 +389,9 @@ function nearest(from: HTMLElement, screen: Element | null, dir: Dir): HTMLEleme
   const free: HTMLElement[] = []
   const lines = new Map<Element, HTMLElement[]>()
   screen.querySelectorAll<HTMLElement>(SEL).forEach((el) => {
+    // [data-across]: reached only across, from beside it (a card's poster: Left from «Смотреть») — never the nearest
+    // one up or down (up from the actors landed on the poster, not on «Смотреть»)
+    if ((dir === 'up' || dir === 'down') && el.hasAttribute('data-across')) return
     const l = el.closest('[data-line]')
     if (!l || l === own || !screen.contains(l)) free.push(el)
     else {

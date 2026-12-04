@@ -462,7 +462,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
         <div class="card__ratings"><RatingChips r={kp} tmdb={other ? undefined : c.rating} tmdbVotes={card ? card.votes : undefined} /></div>
         <Reactions item={c} />
         {/* down from the buttons: the plot when it opens (cut), else the chosen season — never an episode past them */}
-        <div class="card__buttons" data-line ref={buttonsRef} data-down=".card__overview[data-f], .seasons__tabs .tab--on[data-f], .episodes [data-land]">
+        <div class="card__buttons" data-line data-entry ref={buttonsRef} data-down=".card__overview[data-f], .seasons__tabs .tab--on[data-f], .episodes [data-land]">
           {cont ? <Button primary autofocus icon="▶" onClick={cont.run}>{cont.label}</Button> : null}
           <Button primary={!cont} autofocus={!cont} icon={cont ? undefined : '▶'} onClick={() => (c.type === 'tv' ? watch(season || undefined) : watch())}>
             Смотреть
@@ -491,7 +491,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
       {/* the poster is the button that opens it full screen: left of «Смотреть» on the remote (no button «Постер» of its own) */}
       {c.poster ? (
         <button class="card__poster" data-f={settings.get().cardPoster !== false ? '' : undefined} tabIndex={-1} title="Постер"
-          data-right=".card__buttons .btn"
+          data-right=".card__buttons .btn" data-across
           onClick={() => setPosterOpen(true)}>
           <Progressive path={c.poster} lo={rowPoster()} hi={cardPosterSize()} />
         </button>
