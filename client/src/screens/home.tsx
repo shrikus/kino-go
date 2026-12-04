@@ -22,7 +22,7 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
   const [rows, setRows] = useState<RowT[] | null>(warm ? warm.rows : null)
   const [error, setError] = useState<unknown>(null)
   // rows come a page (6) at a time, the next one as the viewer nears the end (within two screens)
-  const next = useRef(warm ? { page: 1, more: warm.more, busy: false, shown: true } : { page: 0, more: true, busy: false, shown: false })
+  const next = useRef(warm ? { page: 1, more: warm.more, busy: false, shown: true, queued: new Set<string>() } : { page: 0, more: true, busy: false, shown: false, queued: new Set<string>() })
   // the spinner only for a wait one notices (a quick answer drew it for a blink)
   const [slow, setSlow] = useState(false)
   useEffect(() => {
@@ -57,11 +57,13 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
         setRows((prev) => [...(prev || []), ...r.rows])
         return
       }
+      n.queued = new Set(r.rows.map((x) => x.id)) // in, not drawn yet (the rows after them wait: render)
       const add = (i: number) => {
         if (i >= r.rows.length) {
           n.busy = false
           return
         }
+        n.queued.delete(r.rows[i].id)
         setRows((prev) => [...(prev || []), r.rows[i]])
         window.setTimeout(() => add(i + 1), 80)
       }
@@ -153,6 +155,7 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
     soonNotes[i.type + ':' + i.id] = { text: new Date(i.date + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '') }
   }
 
+  let waiting = false // a row of the viewer's order not in yet: the rows after it wait (render)
   return (
     <div class="home home--section">
       {/* a section's name over its rows (a computer: on a TV only the room under the bar); the home screen's none —
@@ -160,6 +163,7 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
       <h1 class="home__section">{title || ''}</h1>
       <div class="rows">
         {(layout || ['continue', 'bookmarks', 'mix']).map((id) => {
+          if (waiting) return null
           const server = (r: RowT) => <Row key={r.id} title={r.title} items={r.items} onFocus={glow} icon={r.icon} photo={r.photo} wide={r.wide} />
           if (id === 'continue') return <Row key={id} title="Продолжить просмотр" items={cont} onFocus={glow} notes={contNotes} onMenu={setMenuOf} />
           if (id === 'bookmarks') return <Row key={id} title="Закладки" items={marks} onFocus={glow} />
@@ -167,6 +171,9 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
           // a section (cat) has no layout: all its rows; the home screen — the rest after the fixed ones
           if (id === 'mix') return rows ? rows.filter((r) => !layout || !fixedIds.has(r.id)).map(server) : null
           const r = rows && rows.find((x) => x.id === id)
+          // a server row not in yet (the fixed rows come in the first two pages): the rows after it wait for it — they
+          // came first and it pushed them down as it came, under the viewer's eyes and the remote
+          if (!r && ((next.current.more && next.current.page < 2) || next.current.queued.has(id))) waiting = true
           return r ? server(r) : null
         })}
         <div ref={end} class="rows__end" />
