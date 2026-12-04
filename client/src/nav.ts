@@ -343,7 +343,9 @@ function move(dir: Dir) {
     if (g && to && !g.contains(to) && to.getClientRects().length) {
       // the chosen one (a season's tab marked --on): itself, wherever it is in its rows — coming back to the seasons
       // from the episodes or the buttons lands on the season picked
-      if (/--on\b/.test(to.className) || to.hasAttribute('data-land')) return focus(to) // [data-land]: the one to land on
+      // [data-land]: the one to land on; [data-exact] on the group: its target itself, wherever the step comes from (a
+      // card's seasons up to «Смотреть», not to whichever button stands above the season)
+      if (/--on\b/.test(to.className) || to.hasAttribute('data-land') || g.hasAttribute('data-exact')) return focus(to)
       const line = to.closest<HTMLElement>('[data-line]')
       return focus((line && pick(current, visible(line), dir)) || to)
     }

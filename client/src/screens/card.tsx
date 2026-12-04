@@ -409,6 +409,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   const tmdbTrailers = card && card.trailers ? card.trailers : []
   // the plot: under the buttons, or behind «Описание» (after the bookmark) opening it whole in a window (Settings)
   const plotUnder = settings.get().cardPlot !== false && settings.get().cardPlot !== 'button'
+  const plotStop = isTV && plotCut && plotUnder && !!card && !!card.overview // the plot is a stop of the remote
   const plotButton = settings.get().cardPlot === 'button'
   // TMDB's are YouTube's: not offered while YouTube is out of reach on this device (youtube.ts)
   const hasTrailer = kpList.length > 0 || (tmdbTrailers.length > 0 && !youtubeDown())
@@ -476,7 +477,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
         {card && card.overview && plotUnder ? (
           <p class={'card__overview' + (plotOpen ? '' : ' card__overview--clamp') + (isTV && plotCut ? ' card__overview--stop' : '')}
             ref={plotRef} data-f={isTV && plotCut ? '' : undefined} tabIndex={isTV && plotCut ? -1 : undefined}
-            data-line={isTV && plotCut ? '' : undefined} data-down=".seasons__tabs .tab--on[data-f], .episodes [data-land]"
+            data-line={isTV && plotCut ? '' : undefined} data-down=".seasons__tabs .tab--on[data-f], .episodes [data-land]" data-up=".card__buttons .btn" data-exact
             onClick={isTV && plotCut ? () => setPlotWindow(true) : undefined}>{card.overview}</p>
         ) : null}
         {!isTV && card && card.overview && plotUnder && (plotCut || plotOpen) ? (
@@ -499,7 +500,8 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
 
       {card && card.seasons && card.seasons.length ? (
         <div class="seasons">
-          <div class="seasons__tabs" data-line data-up=".card__buttons .btn">
+          {/* the way back as the way down: the seasons, the plot (when it is a stop), «Смотреть» — the same at any season */}
+          <div class="seasons__tabs" data-line data-up={plotStop ? '.card__overview[data-f]' : '.card__buttons .btn'} data-down=".episodes [data-land]" data-exact>
             {card.seasons.map((s) => (
               // one season: its tab a label, the remote goes from the buttons straight to the episodes
               <button key={s.n} class={'tab' + (s.n === season ? ' tab--on' : '')} data-f={oneSeason ? undefined : ''} tabIndex={-1} onClick={() => setSeason(s.n)}>
@@ -509,12 +511,13 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
           </div>
           {/* Up from any episode: the chosen season (the nearest above was the buttons for the ones right of the tabs).
               On a TV the tabs' last row stays in sight over a focused episode (data-lead: nav.ts leadOf) */}
-          <div class="episodes__clip" data-up={oneSeason ? (isTV && plotCut && plotUnder && card.overview ? '.card__overview[data-f]' : '.card__buttons .btn') : '.seasons__tabs .tab--on'} data-lead=".seasons__tabs > :last-child">
+          <div class="episodes__clip" data-up={oneSeason ? (plotStop ? '.card__overview[data-f]' : '.card__buttons .btn') : '.seasons__tabs .tab--on'} data-exact data-lead=".seasons__tabs > :last-child">
           <div class="episodes" key={season} ref={episodesRef} data-line data-track>
             {episodes === null ? <Spinner /> : (settings.get().episodesNewFirst ? [...episodes].reverse() : episodes).map((e, i, all) => {
               const seen = last && last.season === season && last.episode === e.n
-              // one season: down from the buttons lands here — the episode last watched, else the row's first
-              const land = oneSeason && (seen || (i === 0 && !all.some((x) => last && last.season === season && last.episode === x.n)))
+              // down from the seasons (one season: from the buttons) lands here — the episode last watched, else the row's
+              // first; never the one that happens to stand under the season's tab
+              const land = seen || (i === 0 && !all.some((x) => last && last.season === season && last.episode === x.n))
               return (
                 <div key={e.n} class={'episode' + (seen ? ' episode--last' : '')} data-f tabIndex={-1} data-land={land ? '' : undefined}
                   onClick={() => watch(season, e.n)}>
