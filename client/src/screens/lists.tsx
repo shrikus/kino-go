@@ -111,10 +111,11 @@ export function Person({ id, active }: { id: number; active: boolean }) {
       }
       const isCut = el.scrollHeight > el.clientHeight + 2
       setCut(isCut)
-      // a TV comes in at the page's top: on the biography when it is cut (a stop: OK opens it whole), else on the
-      // photo (OK: full screen), the first row only with neither (a first focus there slid the page down past the
-      // head). The first focus, given before the biography was measured, moves to it — not once the viewer has moved
-      if (isTV && isCut && !bio && !led.current) {
+      // a TV comes in at the page's top: on the photo (OK: full screen; lit yellow — the biography's light grey did
+      // not show where the focus was), on the biography with no photo when it is cut (a stop: OK opens it whole), the
+      // first row only with neither (a first focus there slid the page down past the head). The first focus, given
+      // before the biography was measured, moves to it — not once the viewer has moved
+      if (isTV && isCut && !bio && !led.current && !p?.photo) {
         led.current = true
         const a = document.activeElement as HTMLElement | null
         if (!a || a === document.body || (a.hasAttribute('data-autofocus') && a.closest('.person-page') === el.closest('.person-page'))) {
@@ -151,10 +152,11 @@ export function Person({ id, active }: { id: number; active: boolean }) {
           sight with the page at its top, the page does not move (it slid down at every step along «Известные работы») */}
       <div data-head>
       <div class="person-page__head">
-        {/* the photo is the button that opens it full screen, as a card's poster */}
+        {/* the photo is the button that opens it full screen, as a card's poster; on a TV the first focus (lit yellow: the
+            biography's light grey did not tell the viewer where the focus was) */}
         {p.photo ? (
           <button class="person-page__photo" data-f tabIndex={-1} title="Фото" onClick={() => setPhotoOpen(true)}
-            data-autofocus={isTV && !cut ? '' : undefined}>
+            data-autofocus={isTV ? '' : undefined}>
             <img src={img('w342', p.photo)} alt="" />
           </button>
         ) : null}
@@ -163,7 +165,7 @@ export function Person({ id, active }: { id: number; active: boolean }) {
           {life ? <div class="muted">{life}</div> : null}
           {p.bio ? <div ref={bioRef} class={'person-page__bio' + (bio ? ' person-page__bio--open' : '') + (isTV && cut ? ' person-page__bio--stop' : '')}
             data-f={isTV && cut ? '' : undefined} tabIndex={isTV && cut ? -1 : undefined} data-line={isTV && cut ? '' : undefined}
-            data-autofocus={isTV && cut ? '' : undefined}
+            data-autofocus={isTV && cut && !p.photo ? '' : undefined}
             data-no-top={isTV && cut ? '' : undefined} onClick={isTV && cut ? () => setBioWindow(true) : undefined}>{p.bio}</div> : null}
           {!isTV && p.bio && (cut || bio) ? (
             <div class="card__buttons" data-line>
