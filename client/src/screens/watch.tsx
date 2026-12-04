@@ -464,7 +464,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
           ))}
         </Modal>
       ) : null}
-      <div class={'releases' + (settings.get().releaseInfo === 'left' ? ' releases--left' : '')}>
+      <div class={'releases' + (settings.get().releaseInfo === 'left' ? ' releases--left' : '')} data-center>
         {list.slice(0, shown).map((r, i) => (
           <div key={r.source + r.link} class="release" data-f tabIndex={-1} data-autofocus={i === 0 ? '' : undefined} onClick={() => start(r)}
             ref={(el) => {

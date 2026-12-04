@@ -237,6 +237,9 @@ function reveal(el: HTMLElement) {
       else if (ofHead && top >= 0 && r.height < pr.height * 0.6) scrollTo(p, 'y', Math.max(0, bottom - pr.height + pad * 0.25))
       // a step along a line in sight: the page stays (its slide put the line where it is)
       else if (sideways && top >= view && bottom <= view + pr.height) { /* stays */ }
+      // a list of rows one under another ([data-center]: the releases): the focused one in the screen's middle, the
+      // ones passed still in sight above it (near the top they hid at once, and the eye read the one before the focus)
+      else if (body && el.closest('[data-center]')) scrollTo(p, 'y', top + r.height / 2 - pr.height / 2)
       // a TV's sliding screen, as Lampa: the focused line stands at one place near the top and the page moves at
       // every step (the eye stays put; a line coming in is never at the bottom edge). What heads the line (its row's
       // title, the seasons' tabs over the episodes: leadOf) stays below the top bar's fade, which is in rem: the
