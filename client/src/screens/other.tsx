@@ -6,6 +6,7 @@ import { bookmarks, history, searches } from '../store'
 import { IconHistory } from '../ui/icons'
 import { Button, Grid, Measured, Modal, Placeholder, Spinner } from '../ui/parts'
 import { go } from '../router'
+import { focus } from '../nav'
 import { PersonTile } from './lists'
 
 // refused: the server said no (not an admin, the module off), not that it could not answer
@@ -27,10 +28,20 @@ export function Search({ initial = '', active }: { initial?: string; active: boo
     searches.add(text)
     setPast(searches.list())
   }
+  // a past search picked: its results come and the focus goes to the first title (the field only when none is found)
+  const jump = useRef(false)
+  const titles = useRef<HTMLDivElement>(null)
   const again = (q: string) => {
+    jump.current = true
     setText(q)
-    input.current?.focus()
   }
+  useEffect(() => {
+    if (!jump.current || items === null) return
+    jump.current = false
+    const first = titles.current?.querySelector<HTMLElement>('[data-f]')
+    if (first) focus(first)
+    else input.current?.focus()
+  }, [items])
 
   useEffect(() => {
     clearTimeout(timer.current)
@@ -68,7 +79,7 @@ export function Search({ initial = '', active }: { initial?: string; active: boo
         </div>
       ) : null}
       {items === null ? <Spinner /> : items.length ? (
-        <div class="search__results" onClickCapture={keep}>
+        <div class="search__results" onClickCapture={keep} ref={titles}>
           {people.length ? <h2 class="search__title">Фильмы и сериалы</h2> : null}
           <Grid items={items} onFocus={glow} />
         </div>
