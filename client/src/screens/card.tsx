@@ -6,10 +6,11 @@ import { api, catalogOf, fillCard, img, posterSize, rowPoster, sized, type Card 
 import { enterScreen, focus, focused } from '../nav'
 import { cardDim, isTV } from '../platform'
 import { go } from '../router'
-import { asRelease, bookmarks, history, settings, timecodes, trailerDelay, type Watched } from '../store'
+import { asRelease, bookmarks, episodes as epMarks, history, settings, timecodes, trailerDelay, type Watched } from '../store'
 import { dimTo } from '../glow'
 import { Button, FactTile, Modal, noPoster, Row, Spinner, useDragScroll, Strip } from '../ui/parts'
 import { Behind } from '../ui/layer'
+import { longPress, MarkMenu, WatchBar } from '../ui/watched'
 import { frameBehind } from '../ui/ambient'
 import { IconBookmark, IconBookmarkEmpty, IconInfo } from '../ui/icons'
 import { playHls, TrailerView } from '../ui/trailerview'
@@ -129,6 +130,8 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   const [season, setSeason] = useState(0)
   const [posterOpen, setPosterOpen] = useState(false) // the poster full screen
   const [episodes, setEpisodes] = useState<Episode[] | null>(null)
+  const [epMenu, setEpMenu] = useState<Episode | null>(null) // a long press on an episode: watched or not
+  const [, remark] = useState(0)
   const episodesRef = useRef<HTMLDivElement>(null)
   useDragScroll(episodesRef, [season, !!episodes])
   const [trailerFull, setTrailerFull] = useState('') // «Трейлер»: the one open full screen ("kp:<id>" or a YouTube key)
@@ -446,6 +449,11 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
           </div>
         </Modal>
       ) : null}
+      {epMenu ? (
+        <MarkMenu title={'Серия ' + epMenu.n + (epMenu.name && !/^Серия \d+$/.test(epMenu.name) ? ' · ' + epMenu.name : '')} part={epMarks.part(c, season, epMenu.n)}
+          onDone={() => { epMarks.done(c, season, epMenu.n); remark((n) => n + 1) }}
+          onClear={() => { epMarks.clear(c, season, epMenu.n); remark((n) => n + 1) }} onClose={() => setEpMenu(null)} />
+      ) : null}
       {posterOpen && c.poster ? (
         <PosterView path={c.poster} glow={rowPoster()} lo={cardPosterSize()} hi={posterSize(window.innerHeight)} alt={c.title}
           onClose={() => setPosterOpen(false)} />
@@ -520,7 +528,8 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
               const land = seen || (i === 0 && !all.some((x) => last && last.season === season && last.episode === x.n))
               return (
                 <div key={e.n} class={'episode' + (seen ? ' episode--last' : '')} data-f tabIndex={-1} data-land={land ? '' : undefined}
-                  onClick={() => watch(season, e.n)}>
+                  onClick={() => watch(season, e.n)} ref={longPress(() => setEpMenu(e))}
+                  onContextMenu={(ev) => { ev.preventDefault(); setEpMenu(e) }}>
                   <div class="episode__img">
                     {/* no frame of its own (a series Kinopoisk alone knows, an episode not out yet): a screenshot of its
                         release (KinoDB), else the series' backdrop, dimmed */}
@@ -528,6 +537,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
                       : card && card.shots && card.shots.length ? <img src={img('w300', card.shots[(e.n - 1) % card.shots.length])} decoding="async" alt="" />
                       : c.backdrop ? <img class="episode__fill" src={img('w300', c.backdrop)} decoding="async" alt="" /> : null}
                     <span class="episode__n">{e.n}</span>
+                    <WatchBar part={epMarks.part(c, season, e.n)} />
                   </div>
                   <div class="episode__name">{e.name}</div>
                   <div class="episode__date">{e.date ? e.date.split('-').reverse().join('.') : ''}</div>
