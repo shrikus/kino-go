@@ -234,7 +234,7 @@ function Filmography({ roles, onFocus }: { roles: NonNullable<PersonPage['roles'
 // ---- catalog ----
 
 export function Catalog({ active }: { active: boolean }) {
-  useAmbient(active) // the backgrounds' ground (dark, or the warm gradient) behind the genres (no title's frame: no titles here)
+  useAmbient(active, true) // no title's frame of its own (no titles here): the frame behind stays, as in Settings
   const [genres, setGenres] = useState<Record<Kind, Genre[]> | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -334,7 +334,7 @@ function guessItem(title: string): Promise<Item | null> {
 }
 
 export function Torrents({ active }: { active: boolean }) {
-  useAmbient(active) // the backgrounds' ground (dark, or the warm gradient)
+  useAmbient(active, true) // no frame of its own: the frame behind stays (the screen it was opened from), as in Settings
   const [list, setList] = useState<TsTorrent[] | null>(null)
   const [error, setError] = useState('')
   const [ask, setAsk] = useState<TsTorrent | null>(null)
