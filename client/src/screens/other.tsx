@@ -53,7 +53,7 @@ export function Search({ initial = '', active }: { initial?: string; active: boo
     timer.current = window.setTimeout(() => {
       api.kinodbSearch(t).then((r) => setItems(r.items), (e) => { setItems([]); setError(String(e.message || e)) })
       if (t.split(/\s+/).length >= 2) api.kinodbPeople(t).then(setPeople, () => setPeople([]))
-    }, 300)
+    }, 1000) // a second after the last letter: a remote types slowly, and 0.3 s searched after nearly every one
   }, [text])
 
   return (
