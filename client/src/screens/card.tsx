@@ -39,6 +39,9 @@ function kpTrailerList(kp: number) {
 const epName = (s?: number, e?: number) => (e ? (s ? 'S' + s + 'E' + e : 'серия ' + e) : '')
 
 // resumeOf: where the title was left — the resume point of the release and file it was last started from
+// hhmm: a length in minutes as hours and minutes, 106 → 01:46
+const hhmm = (min: number) => String(Math.floor(min / 60)).padStart(2, '0') + ':' + String(min % 60).padStart(2, '0')
+
 export function resumeOf(w?: Watched): number {
   if (!w || w.done || !w.release || !w.hash || w.file === undefined) return 0
   const tc = timecodes.get(w.hash, w.file)
@@ -429,7 +432,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
     trailerBusy.current = false
     setTrailerFull((r && r.key) || keys[0])
   }
-  const meta = [c.year, c.genres && c.genres.slice(0, 3).join(', '), c.runtime ? c.runtime + ' мин' : '',
+  const meta = [c.year, c.genres && c.genres.slice(0, 3).join(', '), c.runtime ? hhmm(c.runtime) : '',
     c.countries && c.countries.slice(0, 2).join(', ')].filter(Boolean)
 
   return (
