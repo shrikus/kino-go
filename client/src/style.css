@@ -479,9 +479,14 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .wbar > i { display: block; height: 100%; background: var(--accent); }
 .wbar > i.wbar--done { background: var(--ok); }
 /* a release's files to choose from (screens/filepick.tsx): over the launch screen, scrolling on its own */
-.fpick { position: absolute; inset: 0; z-index: 1; overflow-y: auto; scrollbar-width: none; padding: 2.4rem 3rem 3rem; text-align: left;
+.fpick { position: absolute; inset: 0; z-index: 1; overflow-y: auto; scrollbar-width: none; text-align: left;
   background: linear-gradient(rgba(var(--bg-rgb), 0.55), rgba(var(--bg-rgb), 0.82)); }
 .fpick::-webkit-scrollbar { display: none; }
+.fpick__body { padding: 2.4rem 3rem 3rem; }
+/* a TV: the list does not scroll, its body slides (nav.ts [data-slide]) — a scroll repainted the whole layer at every
+   frame on a box */
+.mode-tv .fpick { overflow: hidden; }
+.mode-tv .fpick__body { transition: transform 0.3s ease; will-change: transform; }
 .fpick__title { margin: 0 0 0.3rem 3.2rem; font-size: 2rem; }
 .fpick__sub { margin-left: 3.2rem; }
 .fpick__top { margin: 1.2rem 0 0.6rem; display: flex; }

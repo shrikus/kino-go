@@ -2,6 +2,7 @@
 // frame with how far it was watched under it, its number, name and plot (the catalog's), the file's name, its length and
 // what is left (or its size); «Продолжить» on top for the episode left halfway. A long press marks one watched or
 // takes it out of the watched (ui/watched.tsx).
+import { memo } from 'preact/compat'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, img, sizeText, type Episode, type Item, type TorrentFile } from '../api'
 import { focus } from '../nav'
@@ -18,9 +19,20 @@ function clock(t: number) {
 const bare = (f: TorrentFile) => (f.path || f.name).split('/').pop()!.replace(/\.[a-z0-9]{2,4}$/i, '')
 
 // current: the file playing (the player's «Серии»): marked, focused, no «Продолжить» over it
-export function FilePick({ item, hash, files, season, from, note, current, onChoose }: {
+type Props = {
   item: Item; hash: string; files: TorrentFile[]; season?: number; from: string; note?: string; current?: number; onChoose: (id: number) => void
-}) {
+}
+
+// FilePick drawn again only when what it shows changes — not at each render of the player under it (its clock, the
+// download's numbers): a long list on a box felt every one. onChoose is taken the latest, through a ref
+export const FilePick = memo(FilePickList, (a, b) => a.item === b.item && a.hash === b.hash && a.files === b.files &&
+  a.season === b.season && a.from === b.from && a.note === b.note && a.current === b.current)
+
+function FilePickList(props: Props) {
+  const { item, hash, files, season, from, note, current } = props
+  const chooseRef = useRef(props.onChoose)
+  chooseRef.current = props.onChoose
+  const onChoose = (id: number) => chooseRef.current(id)
   const tv = item.type === 'tv'
   const [eps, setEps] = useState<Map<string, Episode>>(new Map())
   const [menu, setMenu] = useState<TorrentFile | null>(null)
@@ -74,7 +86,8 @@ export function FilePick({ item, hash, files, season, from, note, current, onCho
   const menuRow = menu ? rows.find((r) => r.f.id === menu.id) : undefined
 
   return (
-    <div class="fpick" ref={box} data-nav>
+    <div class="fpick" ref={box} data-nav data-slide>
+      <div class="fpick__body">
       <h1 class="fpick__title">{item.title}{seasons.size === 1 ? ' · Сезон ' + [...seasons][0] : ''}</h1>
       <div class="muted fpick__sub">{files.length} видео в раздаче · {from}</div>
       {note ? <div class="muted fpick__sub">{note}</div> : null}
@@ -112,6 +125,7 @@ export function FilePick({ item, hash, files, season, from, note, current, onCho
         <MarkMenu title={menuRow.title} part={menuRow.part} onDone={tv && menuRow.s && menuRow.e ? () => markDone(menuRow) : undefined}
           onClear={() => markClear(menuRow)} onClose={() => setMenu(null)} />
       ) : null}
+      </div>
     </div>
   )
 }

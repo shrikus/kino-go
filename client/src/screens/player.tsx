@@ -1,5 +1,5 @@
 import type { ComponentChildren } from 'preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { onBackup, streamCheck, torr } from '../torr'
 import { tvShell } from '../shell'
 import { api, ApiError, img, sized, sizeText, type Card, type Markers, type TorrentFile, type TorrentStat, type Track, type Tracks } from '../api'
@@ -501,7 +501,8 @@ export function Player({ launch }: { launch: Launch }) {
 
   // ---- live numbers ----
   useEffect(() => {
-    if (!hash) return
+    // none while the files are picked from: nothing shows them, and each answer drew the list again (a box felt it)
+    if (!hash || phase === 'choose') return
     let stop = false
     const load = () => torr.stat(hash).then((s) => {
       if (stop) return
@@ -512,7 +513,7 @@ export function Player({ launch }: { launch: Launch }) {
     if (phase === 'away') return () => { stop = true } // the box's player plays: nothing to show meanwhile
     const t = setInterval(load, phase === 'play' ? 2000 : 1000)
     return () => { stop = true; clearInterval(t) }
-  }, [hash, phase === 'play', phase === 'away'])
+  }, [hash, phase === 'play', phase === 'away', phase === 'choose'])
 
   // the preload's watch: done at 95%; 30 s without new bytes — go on anyway
   useEffect(() => {
@@ -804,7 +805,9 @@ export function Player({ launch }: { launch: Launch }) {
   const bitrate = duration && file && file.size ? (file.size * 8 / duration / 1e6).toFixed(1) + ' Мбит/с' : ''
 
   // «Серии»: the release's videos to pick from (a season, a film's parts)
-  const order = file ? episodesOf(files, file) : []
+  // the same list while the file is the same: «Серии» over the video is not drawn again at each second of it
+  const episodeList = useMemo(() => (file ? episodesOf(files, file) : []), [files, file])
+  const order = episodeList
   const several = order.length > 1
   // «Предыдущая серия»: the one before in the same order «next» walks (none on the first)
   const prev = file ? order[order.findIndex((f) => f.id === file.id) - 1] : undefined
@@ -960,7 +963,7 @@ export function Player({ launch }: { launch: Launch }) {
 
       {menu === 'episodes' && file ? (
         <div class="player__episodes">
-          <FilePick item={item} hash={hash} files={episodesOf(files, file)} season={launch.season} current={file.id}
+          <FilePick item={item} hash={hash} files={episodeList} season={launch.season} current={file.id}
             from={trackers[release.source] || release.source} onChoose={(id) => { setMenu(''); if (id !== file.id) playFile(id) }} />
         </div>
       ) : null}

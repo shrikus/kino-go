@@ -95,7 +95,11 @@ function pos(p: Element, axis: Axis) {
 // composited, so smooth on a weak box (a scroll repainted the screen at every frame: a slideshow on Zidoo and
 // Samsung). Its windows live beside it (ui/layer.tsx). The player's and the TV channels' screens scroll as before.
 const slid = new WeakMap<Element, number>()
-const slider = (p: Element) => (isTV && p.classList.contains('screen--slide') ? p.querySelector<HTMLElement>(':scope > .screen__view > .screen__body') : null)
+// [data-slide]: a list of its own that slides the same way — its first child moves (the release's files to pick from,
+// in the player's screen: its scroll stepped a full-screen layer over the backdrop frame by frame on a box)
+const slider = (p: Element) => !isTV ? null
+  : p.classList.contains('screen--slide') ? p.querySelector<HTMLElement>(':scope > .screen__view > .screen__body')
+    : p.hasAttribute('data-slide') ? p.firstElementChild as HTMLElement | null : null
 
 function slideTo(p: Element, body: HTMLElement, target: number) {
   const max = Math.max(0, body.offsetHeight - p.clientHeight)
@@ -107,7 +111,7 @@ function slideTo(p: Element, body: HTMLElement, target: number) {
 
 // a mouse's wheel over a sliding screen (the TV view in a browser)
 document.addEventListener('wheel', (e) => {
-  const p = (e.target as Element).closest?.('.screen--slide')
+  const p = (e.target as Element).closest?.('[data-slide], .screen--slide')
   const body = p && slider(p)
   if (p && body && !document.querySelector('.modal')) slideTo(p, body, (slid.get(body) || 0) + e.deltaY)
 }, { passive: true })
