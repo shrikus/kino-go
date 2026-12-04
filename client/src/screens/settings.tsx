@@ -575,6 +575,9 @@ export function Settings({ section, active = true }: { section?: SettingsSection
         <Param name="Порядок серий" value={s.episodesNewFirst ? 'Сначала новые' : 'С первой'}
           descr="Серии сезона на карточке сериала: с первой или с новых (сразу видно, когда выйдет следующая)"
           onClick={() => set({ episodesNewFirst: !s.episodesNewFirst })} />
+        <Param name="Порядок сезонов" value={s.seasonsNewFirst ? 'Сначала новые' : 'С первого'}
+          descr="Сезоны на карточке сериала: с первого или с нового. Сначала новые — карточка открывается на последнем сезоне, если вы ещё ничего не смотрели"
+          onClick={() => set({ seasonsNewFirst: !s.seasonsNewFirst })} />
         <Param name="Постер на карточке" value={onOff(s.cardPoster !== false)} descr="Постер слева на карточке фильма — с «Смотреть» влево и OK, на весь экран · на этом устройстве (на слабой приставке можно выключить)"
           onClick={() => set({ cardPoster: s.cardPoster === false })} />
         <Param name="Рейтинги" value={(s.ratingsHidden || []).length ? ratingSites.filter((x) => !(s.ratingsHidden || []).includes(x.id)).map((x) => x.short).join(', ') || 'никаких' : 'все'}

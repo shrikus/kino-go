@@ -281,7 +281,12 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   useEffect(() => {
     const pick = (c: CardT) => {
       if (!c.seasons || !c.seasons.length) return
-      setSeason(last && last.season && c.seasons.some((x) => x.n === last.season) ? last.season : c.seasons[0].n)
+      // none watched: the first season, or the newest with the seasons from the newest (not the specials, season 0)
+      // (one announced, with no episodes or a year ahead, is not it)
+      const now = new Date().getFullYear()
+      const newest = settings.get().seasonsNewFirst
+        ? c.seasons.filter((x) => x.episodes > 0 && !(x.year && +x.year.slice(0, 4) > now)).reduce((m, x) => (x.n > m ? x.n : m), 0) : 0
+      setSeason(last && last.season && c.seasons.some((x) => x.n === last.season) ? last.season : newest || c.seasons[0].n)
     }
     let alive = true
     api.card(item.type, item.id).then((c) => {
@@ -513,7 +518,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
         <div class="seasons">
           {/* the way back as the way down: the seasons, the plot (when it is a stop), «Смотреть» — the same at any season */}
           <div class="seasons__tabs" data-line data-up={plotStop ? '.card__overview[data-f]' : '.card__buttons .btn'} data-down=".episodes [data-land]" data-exact>
-            {card.seasons.map((s) => (
+            {(settings.get().seasonsNewFirst ? [...card.seasons].reverse() : card.seasons).map((s) => (
               // one season: its tab a label, the remote goes from the buttons straight to the episodes
               <button key={s.n} class={'tab' + (s.n === season ? ' tab--on' : '')} data-f={oneSeason ? undefined : ''} tabIndex={-1} onClick={() => setSeason(s.n)}>
                 {s.name || 'Сезон ' + s.n}

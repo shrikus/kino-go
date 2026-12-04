@@ -298,6 +298,7 @@ export interface Settings {
   backdrops: boolean // background pictures, off on a weak box (this device's)
   cardPoster?: boolean // the poster at the left of a card, OK — full screen (this device's; off on a weak box)
   episodesNewFirst?: boolean // a series' episodes from the newest (unset: from the first)
+  seasonsNewFirst?: boolean // a series' seasons from the newest, the newest open (unset: from the first)
   cardPlot?: boolean | 'button' // a card's plot: under its buttons (unset, true), behind a button «Описание» of its own, or not at all
   cardPeople?: boolean // a card's «Персоны» (unset: yes)
   cardFacts?: boolean // a card's «Знаете ли вы, что…» and «Ошибки в фильме» (unset: yes)
