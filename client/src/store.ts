@@ -12,7 +12,7 @@ import type { External } from './external'
 // With syncing off, the history and the resume points stay on the device, per user (kg_history@anna): one who
 // switches to a child's profile here must not leave their history to it. The plain key is the copy of the account's
 // document (syncing on) — always the current user's: it goes away when another user comes (sync).
-const perUser = ['history', 'timecodes', 'searches']
+const perUser = ['history', 'timecodes', 'searches', 'episodes']
 let me = localStorage.getItem('kg_user') || ''
 const scoped = (key: string) => (perUser.includes(key) && me && !deviceSync.on() ? 'kg_' + key + '@' + me : '')
 
@@ -200,6 +200,49 @@ export const started = {
       if (h !== undefined) return h
       return refs.has(r.ref) ? 0 : undefined
     }
+  },
+}
+
+// episodes: how far each episode of a series was watched — by the series and the episode, whatever release played it
+// (the card's episodes and the release's files show it as a bar; a resume point goes away at the end, this stays: a
+// watched one is done). The latest 3000; the viewer marks one watched or not by hand (a long press)
+export interface EpisodeMark {
+  t: number // seconds watched (0: marked by hand)
+  d: number // its duration (0: not known)
+  done?: boolean
+  at: number
+}
+type Series = { type: string; id: number | string }
+const epKey = (i: Series, s: number, e: number) => i.type + ':' + i.id + ':' + s + ':' + e
+export const episodes = {
+  get: (i: Series, s: number, e: number): EpisodeMark | undefined => read<Record<string, EpisodeMark>>('episodes', {})[epKey(i, s, e)],
+  // part: how far, 0..1 (a done one 1; none 0)
+  part(i: Series, s: number, e: number): number {
+    const m = episodes.get(i, s, e)
+    if (!m) return 0
+    if (m.done) return 1
+    return m.d > 0 ? Math.min(1, m.t / m.d) : 0
+  },
+  put(i: Series, s: number, e: number, m: Omit<EpisodeMark, 'at'>) {
+    if (!s || !e || !i.id) return
+    const all = read<Record<string, EpisodeMark>>('episodes', {})
+    all[epKey(i, s, e)] = { ...m, at: Date.now() }
+    const keys = Object.keys(all)
+    if (keys.length > 3000) keys.sort((a, b) => all[a].at - all[b].at).slice(0, keys.length - 3000).forEach((k) => delete all[k])
+    write('episodes', all)
+  },
+  // watching: the player's position; within the last 4% (90 s at least) of it, done
+  watching(i: Series, s: number, e: number, t: number, d: number) {
+    episodes.put(i, s, e, { t, d, done: d > 0 && t >= d - Math.max(90, d * 0.04) })
+  },
+  done(i: Series, s: number, e: number) {
+    const m = episodes.get(i, s, e)
+    episodes.put(i, s, e, { t: m && m.d ? m.d : 0, d: m ? m.d : 0, done: true })
+  },
+  clear(i: Series, s: number, e: number) {
+    const all = read<Record<string, EpisodeMark>>('episodes', {})
+    delete all[epKey(i, s, e)]
+    write('episodes', all)
   },
 }
 
@@ -474,7 +517,7 @@ type Kind = 'settings' | 'bookmarks' | 'history' | 'timecodes' | 'tv'
 const parts: Record<Kind, string[]> = {
   settings: ['settings'],
   bookmarks: ['bookmarks'],
-  history: ['history', 'searches', 'started'], // what they watched, started and looked for: syncing off keeps them on the device
+  history: ['history', 'searches', 'started', 'episodes'], // what they watched, started and looked for: syncing off keeps them on the device
   timecodes: ['timecodes'],
   tv: ['tv'],
 }

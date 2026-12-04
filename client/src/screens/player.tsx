@@ -6,9 +6,10 @@ import { api, ApiError, img, sized, sizeText, type Card, type Markers, type Torr
 import { isBackKey, pushBack } from '../nav'
 import { copyText, externalName, openExternal, type External } from '../external'
 import { back, go, top, type Launch } from '../router'
-import { history, settings, timecodes } from '../store'
+import { episodes, history, settings, timecodes } from '../store'
 import { isTV } from '../platform'
 import { IconArrowBack, IconAudio, IconBack10, IconFull, IconFwd10, IconInfo, IconMute, IconNext, IconPause, IconPlay, IconSubs, IconVolume } from '../ui/icons'
+import { FilePick } from './filepick'
 import { Badges, Button, Modal, noPoster } from '../ui/parts'
 import { ErrorView, explain, openTorrServe } from '../ui/errors'
 import { radio } from '../radio'
@@ -142,6 +143,27 @@ export function Player({ launch }: { launch: Launch }) {
   const [files, setFiles] = useState<TorrentFile[]>([])
   const [file, setFile] = useState<TorrentFile | null>(null)
   const [choices, setChoices] = useState<TorrentFile[]>([])
+  // a series' episode progress (store.ts episodes) — by the file's own season and episode, the launch's for the file
+  // started first (its name may carry no number)
+  const firstFile = useRef(-1)
+  const epOf = (f: TorrentFile): [number, number] => [f.season || launch.season || 0, f.episode || (f.id === firstFile.current ? launch.episode || 0 : 0)]
+  const epNote = (f: TorrentFile, t: number, d: number) => {
+    const [s, e] = epOf(f)
+    if (item.type === 'tv' && s && e) episodes.watching(item, s, e, t, d)
+  }
+  // resumeOf: where the file stopped last time — its resume point, else (another release of the episode, another
+  // device's player) how far the episode was watched
+  const resumeOf = (h: string, f: TorrentFile): number => {
+    const tc = timecodes.get(h, f.id)
+    if (tc && tc.t > 30 && tc.t < tc.d - 60) return tc.t
+    const [se, ep] = epOf(f)
+    const m = item.type === 'tv' && se && ep ? episodes.get(item, se, ep) : undefined
+    return m && !m.done && m.t > 30 && (!m.d || m.t < m.d - 60) ? m.t : 0
+  }
+  const epDone = (f: TorrentFile) => {
+    const [s, e] = epOf(f)
+    if (item.type === 'tv' && s && e) episodes.done(item, s, e)
+  }
   const [direct, setDirect] = useState('') // TorrServer stream URL
   const [tracks, setTracks] = useState<Tracks | null>(null)
   const [remux, setRemux] = useState(false)
@@ -305,6 +327,7 @@ export function Player({ launch }: { launch: Launch }) {
       if (p.hash !== h) setHash(p.hash) // added again
       if (gone.current) return
       const f = p.files.find((x) => x.id === p.file)!
+      if (firstFile.current < 0) firstFile.current = f.id
       setFiles(p.files)
       setFile(f)
       // the history keeps the release and the file: the card's «Продолжить» starts the same one again
@@ -320,8 +343,7 @@ export function Player({ launch }: { launch: Launch }) {
         setBox(true)
         let saved = 0
         if (prefs.resume) try {
-          const s = timecodes.get(p.hash, f.id)
-          if (s && s.t > 30 && s.t < s.d - 60) saved = s.t
+          saved = resumeOf(p.hash, f)
         } catch { /* bad value */ }
         if (prefs.preload) {
           setPhase('buffer')
@@ -347,8 +369,7 @@ export function Player({ launch }: { launch: Launch }) {
         // where it stopped last time: the box's player starts there (the app hands it on as each player reads it)
         let saved = 0
         if (prefs.resume) try {
-          const s = timecodes.get(p.hash, f.id)
-          if (s && s.t > 30 && s.t < s.d - 60) saved = s.t
+          saved = resumeOf(p.hash, f)
         } catch { /* bad value */ }
         if (prefs.preload) {
           setPhase('buffer')
@@ -423,8 +444,7 @@ export function Player({ launch }: { launch: Launch }) {
       if (t) setSub(pickSubs(t.subs, prefs.subs))
       let saved = 0
       if (prefs.resume) try {
-        const s = timecodes.get(p.hash, f.id)
-        if (s && s.t > 30 && s.t < s.d - 60) saved = s.t
+        saved = resumeOf(p.hash, f)
       } catch { /* bad value */ }
       resumeAt.current = useRemux ? 0 : saved
       setOffset(useRemux ? saved : 0)
@@ -502,7 +522,10 @@ export function Player({ launch }: { launch: Launch }) {
     if (!hash || !file) return
     const save = () => {
       const { position, duration } = posRef.current
-      if (position > 10 && duration) timecodes.set(hash, file.id, position, duration)
+      if (position > 10 && duration) {
+        timecodes.set(hash, file.id, position, duration)
+        epNote(file, position, duration)
+      }
     }
     const t = setInterval(save, 5000)
     return () => { clearInterval(t); save() }
@@ -548,6 +571,7 @@ export function Player({ launch }: { launch: Launch }) {
     })
     const keys = (e: KeyboardEvent) => {
       if (document.querySelector('.modal') || isBackKey(e)) return // Back: its handler above (it hides the controls)
+      if (phase === 'choose') return // the files' list: the arrows are the screen's (nav.ts)
       poke()
       const step = (d: number) => {
         e.preventDefault()
@@ -646,7 +670,7 @@ export function Player({ launch }: { launch: Launch }) {
         // only those before it, when it went forward («previous» in the player: none are watched by that)
         const order = episodesOf(files, a.file)
         const from = order.findIndex((x) => x.id === a.file.id), to = order.findIndex((x) => x.id === nf.id)
-        if (from >= 0 && to > from) for (const x of order.slice(from, to)) timecodes.remove(a.hash, x.id)
+        if (from >= 0 && to > from) for (const x of order.slice(from, to)) { timecodes.remove(a.hash, x.id); epDone(x) }
         cur = nf
         setFile(nf)
         if (item.id) history.add(item, nf.season || launch.season, nf.episode || launch.episode, { release, hash: a.hash, file: nf.id, outside: true })
@@ -656,6 +680,7 @@ export function Player({ launch }: { launch: Launch }) {
     // «Следующая серия» pressed in the TV's player (its credits): this one is watched, the next starts at once
     if (r.end === 'next') {
       timecodes.remove(a.hash, cur.id)
+      epDone(cur)
       if (item.id) history.finished(item)
       if (nx) goNext()
       else leave()
@@ -677,11 +702,15 @@ export function Player({ launch }: { launch: Launch }) {
       || (pos > 0 && d > 0 && pos >= d - Math.max(90, d * 0.04))
       || (!pos && d > 0 && r.elapsed >= d * 0.9)
     if (!ended) {
-      if (pos > 30 && d > 0) timecodes.set(a.hash, cur.id, pos, d)
+      if (pos > 30 && d > 0) {
+        timecodes.set(a.hash, cur.id, pos, d)
+        epNote(cur, pos, d)
+      }
       leave()
       return
     }
     timecodes.remove(a.hash, cur.id)
+    epDone(cur)
     if (item.id) history.finished(item)
     if (nx) setNexting(10)
     else leave()
@@ -719,6 +748,7 @@ export function Player({ launch }: { launch: Launch }) {
 
   function onEnded() {
     if (hash && file) timecodes.remove(hash, file.id)
+    if (file) epDone(file)
     if (item.id) history.finished(item) // the card offers the next episode then
     if (next) setNexting(10)
   }
@@ -808,7 +838,7 @@ export function Player({ launch }: { launch: Launch }) {
       {launching ? (
         <Launcher item={item} release={release} where={where} phase={phase} progress={progress} stat={stat}
           speeds={speeds.current} error={error} choices={choices} remux={remux} audio={curAudio} box={box} ext={ext} readyUrl={readyUrl}
-          onChoose={(id) => start(id)} onRetry={() => start(launch.file)} onLeave={leave} />
+          hash={hash} season={launch.season} onChoose={(id) => start(id)} onRetry={() => start(launch.file)} onLeave={leave} />
       ) : null}
 
       <div class="player__top">
@@ -997,10 +1027,11 @@ function isDark(image: HTMLImageElement): boolean {
   }
 }
 
-function Launcher({ item, release, where, phase, progress, stat, speeds, error, choices, remux, audio, box, ext, readyUrl, onChoose, onRetry, onLeave }: {
+function Launcher({ item, release, where, phase, progress, stat, speeds, error, choices, remux, audio, box, ext, readyUrl, hash, season, onChoose, onRetry, onLeave }: {
   item: Launch['item']; release: Launch['release']; where: string; phase: Phase; progress: number; stat: TorrentStat | null
   speeds: number[]; error: unknown; choices: TorrentFile[]; remux: boolean; audio?: Track; box?: boolean
   ext: { kind: External; name: string } | null; readyUrl: string
+  hash: string; season?: number
   onChoose: (id: number) => void; onRetry: () => void; onLeave: () => void
 }) {
   const [copied, setCopied] = useState<'' | 'ok' | 'no'>('')
@@ -1028,7 +1059,12 @@ function Launcher({ item, release, where, phase, progress, stat, speeds, error, 
       {item.backdrop ? <img class="launch__bg" src={img(sized('backdrop', 'w1280'), item.backdrop)} alt=""
         onLoad={(e) => e.currentTarget.classList.add('launch__bg--on')} /> : null}
       <div class="launch__shade" />
-      <div class="launch__body">
+      {/* the files over the whole screen, in place of the logo and the progress */}
+      {phase === 'choose' ? (
+        <FilePick item={item} hash={hash} files={choices} season={season} from={(trackers[release.source] || release.source) + (release.badges && release.badges.length ? ' · ' + release.badges.slice(0, 3).join(' ') : '')}
+          note={where ? 'Не нашёл нужную серию по именам файлов — выберите сами' : undefined} onChoose={onChoose} />
+      ) : null}
+      <div class="launch__body" hidden={phase === 'choose'}>
         {/* the logo twice — faint underneath, and bright in a box as wide as the progress */}
         <div class={'launch__logo' + (dark ? ' launch__logo--dark' : '')}>
           <LogoMark logo={logo} title={item.title} fill={progress} onLoad={(e) => setDark(isDark(e.target as HTMLImageElement))} />
@@ -1071,18 +1107,7 @@ function Launcher({ item, release, where, phase, progress, stat, speeds, error, 
               <Button onClick={onRetry}>Ещё раз</Button>
             </div>
           </Modal>
-        ) : phase === 'choose' ? (
-          <Modal title="Выберите файл" onClose={onLeave}>
-            <div class="muted">{where ? 'Не нашёл нужную серию по именам файлов.' : 'В раздаче несколько видео — выберите, какое смотреть.'}</div>
-            <div class="files">
-              {choices.map((f, i) => (
-                <button key={f.id} class="file" data-f tabIndex={-1} data-autofocus={i === 0 ? '' : undefined} onClick={() => onChoose(f.id)}>
-                  <span>{f.name}</span><span class="muted">{sizeText(f.size)}</span>
-                </button>
-              ))}
-            </div>
-          </Modal>
-        ) : (
+        ) : phase === 'choose' ? null : (
           <>
             <div class="launch__steps">
               {steps.map((s, i) => (

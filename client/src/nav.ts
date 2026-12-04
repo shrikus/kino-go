@@ -607,7 +607,8 @@ export function installNav() {
         const edge = e.key === 'ArrowLeft' ? start === 0 && end === 0 : start === len && end === len
         if (!edge) return
       }
-      if (document.querySelector('.player') && !document.querySelector('.modal')) return // the player handles arrows
+      // the player handles arrows, but in a window or a [data-nav] part of it (the files of a release to pick from)
+      if (document.querySelector('.player') && !document.querySelector('.modal, .player [data-nav]')) return
       e.preventDefault()
       if (lastMove && performance.now() - lastMove < 100) return
       stepping = true // a key's step: the background may take the title's frame
