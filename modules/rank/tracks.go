@@ -124,6 +124,8 @@ var (
 	afterKind  = rx(`(?:дублирование|дубляж|многоголосый|двухголосый|одноголосый|авторский)[^):|]{0,30}\)?\s*:\s*([^|\[\]]{2,120})`)
 	knownVoice = rx(`(?:^|[^\p{L}])(red\s?head\s?sound|rhs|кубик\s+в\s+кубе|jaskier|lostfilm|hdrezka(?:\s+studio)?|tvshows|newstudio|alexfilm|baibako|amedia|кураж-бамбей|coldfilm|ideafilm|le-production|novafilm|movie\s?dubbing|moviedalen|продубляж|cpi\s+films|sdi\s+media|bravo\s+records|flarrow\s+films|ultradox|gears\s+media|viruseproject|winmedia|dragon\s+money\s+studio|пифагор|невафильм|позитив-мультимедиа|мосфильм-мастер|видеосервис|гоблин|пучков|яроцкий|сербин|гаврилов|володарский|живов|дохалов|визгунов|карповский|есарев|санаев|горчаков|михал[её]в|котов|кашкин)(?:[^\p{L}]|$)`)
 	notAName   = rx(`^(?:rus|ukr|eng|kaz|multi|\d+|original|оригинал|sub|subs|субтитры|лицензия|license|itunes|netflix|amazon|hdr\d*|dv|imax)$`)
+	// a source or quality word after the codes ("| D, P | Blu-Ray"): not who voiced it
+	sourceWord = rx(`^(?:blu-?ray|bd-?rip|bd-?remux|bd|web-?dl|web-?rip|hdtv\w*|hdrip|dvd\w*|remux|uhd|4k|2160p|1080[pi]|720p|hevc|sdr|hdr10\+?)$`)
 )
 
 // parseVoices: the names of who voiced the release, as the title writes them (at most 12, no repeats)
@@ -134,7 +136,7 @@ func parseVoices(t string) []string {
 		for _, n := range regexp.MustCompile(`\s*[,;/]\s*|\s+и\s+`).Split(list, -1) {
 			n = cleanName(n)
 			key := strings.ToLower(n)
-			if len([]rune(n)) < 2 || len([]rune(n)) > 40 || seen[key] || notAName.MatchString(n) || len(out) >= 12 {
+			if len([]rune(n)) < 2 || len([]rune(n)) > 40 || seen[key] || notAName.MatchString(n) || sourceWord.MatchString(n) || len(Editions(n)) > 0 || len(out) >= 12 {
 				continue
 			}
 			seen[key] = true

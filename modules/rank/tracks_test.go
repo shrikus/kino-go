@@ -40,6 +40,9 @@ func TestVoices(t *testing.T) {
 		{"Одиссея / The Odyssey (2026) BDRemux 2160p HDR10 | Профессиональный (дублирование): Продубляж", "Продубляж"},
 		{tDuneRemux, "Bravo Records Georgia|RHS|Jaskier|HDrezka|Юрий Сербин"},
 		{`Шетланд / Shetland / Сезон: 1 [2013, HDTVRip] MVO (студия "Gramalant") + Original`, "Gramalant"},
+		// an edition or a source after the codes is not a voice
+		{"Гарри Поттер и философский камень / Harry Potter and the Sorcerer's Stone (2001) WEB-DL 1080p | D, P, P2, A | Open Matte", ""},
+		{"Гарри Поттер (2001) BDRip 1080p | D, P | Theatrical Cut, Blu-Ray, Гланц", "Гланц"},
 		{"Сериал (2024) WEB-DL | DVO (студия «Кубик в Кубе»)", "Кубик в Кубе"},
 		{"Some.Movie.2020.1080p.WEB-DL", ""},
 	} {
