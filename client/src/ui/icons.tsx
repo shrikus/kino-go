@@ -8,6 +8,7 @@ export const IconPause = svg('M7 5h3.5v14H7zM13.5 5H17v14h-3.5z')
 export const IconBack10 = svg('M12 5V2L7 6l5 4V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8zm-1.2 11h-1.3v-4.3l-1.3.4v-1l2.4-.9h.2zm5.6-2.3c0 .8-.2 1.4-.5 1.8-.3.4-.8.6-1.4.6-.6 0-1-.2-1.4-.6-.3-.4-.5-1-.5-1.8v-1c0-.8.2-1.4.5-1.8.3-.4.8-.6 1.4-.6.6 0 1 .2 1.4.6.3.4.5 1 .5 1.8zm-1.3-1.1c0-.5-.1-.8-.2-1-.1-.2-.3-.3-.5-.3s-.4.1-.5.3c-.1.2-.2.5-.2 1v1.3c0 .5.1.8.2 1 .1.2.3.3.5.3s.4-.1.5-.3c.1-.2.2-.6.2-1z')
 export const IconFwd10 = svg('M12 5V2l5 4-5 4V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8zm-1.2 11h-1.3v-4.3l-1.3.4v-1l2.4-.9h.2zm5.6-2.3c0 .8-.2 1.4-.5 1.8-.3.4-.8.6-1.4.6-.6 0-1-.2-1.4-.6-.3-.4-.5-1-.5-1.8v-1c0-.8.2-1.4.5-1.8.3-.4.8-.6 1.4-.6.6 0 1 .2 1.4.6.3.4.5 1 .5 1.8zm-1.3-1.1c0-.5-.1-.8-.2-1-.1-.2-.3-.3-.5-.3s-.4.1-.5.3c-.1.2-.2.5-.2 1v1.3c0 .5.1.8.2 1 .1.2.3.3.5.3s.4-.1.5-.3c.1-.2.2-.6.2-1z')
 export const IconNext = svg('M6 5.5v13l9.5-6.5zM16.5 5H19v14h-2.5z')
+export const IconEpisodes = svg('M19 9H2v2h17zm0-4H2v2h17zM2 15h13v-2H2zm15-2v6l5-3z') // playlist_play
 // the previous: the next one mirrored
 export const IconPrev = () => <span style={{ display: 'inline-flex', transform: 'scaleX(-1)' }}><IconNext /></span>
 export const IconAudio = svg('M12 3v10.55A4 4 0 1 0 14 17V7h4V3z')

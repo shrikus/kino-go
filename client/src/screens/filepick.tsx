@@ -17,8 +17,9 @@ function clock(t: number) {
 // a file's own name without its folders and extension
 const bare = (f: TorrentFile) => (f.path || f.name).split('/').pop()!.replace(/\.[a-z0-9]{2,4}$/i, '')
 
-export function FilePick({ item, hash, files, season, from, note, onChoose }: {
-  item: Item; hash: string; files: TorrentFile[]; season?: number; from: string; note?: string; onChoose: (id: number) => void
+// current: the file playing (the player's «Серии»): marked, focused, no «Продолжить» over it
+export function FilePick({ item, hash, files, season, from, note, current, onChoose }: {
+  item: Item; hash: string; files: TorrentFile[]; season?: number; from: string; note?: string; current?: number; onChoose: (id: number) => void
 }) {
   const tv = item.type === 'tv'
   const [eps, setEps] = useState<Map<string, Episode>>(new Map())
@@ -55,9 +56,9 @@ export function FilePick({ item, hash, files, season, from, note, onChoose }: {
   })
   const seasons = new Set(rows.map((r) => r.s).filter(Boolean))
   // «Продолжить»: the one left halfway most lately; none — the one after the last watched through
-  const half = rows.filter((r) => r.part > 0 && r.part < 1 && r.t > 30).sort((a, b) => b.at - a.at)[0]
+  const half = current !== undefined ? undefined : rows.filter((r) => r.part > 0 && r.part < 1 && r.t > 30).sort((a, b) => b.at - a.at)[0]
   const lastDone = rows.reduce((at, r, i) => (r.part >= 1 ? i : at), -1)
-  const nextUp = !half && lastDone >= 0 && lastDone < rows.length - 1 ? rows[lastDone + 1] : undefined
+  const nextUp = current === undefined && !half && lastDone >= 0 && lastDone < rows.length - 1 ? rows[lastDone + 1] : undefined
   const minutes = (sec: number) => Math.max(1, Math.round(sec / 60)) + ' мин'
 
   const markDone = (r: (typeof rows)[number]) => {
@@ -85,7 +86,8 @@ export function FilePick({ item, hash, files, season, from, note, onChoose }: {
       ) : null}
       <div class="fpick__list">
         {rows.map((r, i) => (
-          <button key={r.f.id} class="fpick__row" data-f tabIndex={-1} data-line data-autofocus={!half && !nextUp && i === 0 ? '' : undefined}
+          <button key={r.f.id} class={'fpick__row' + (r.f.id === current ? ' fpick__row--now' : '')} data-f tabIndex={-1} data-line
+            data-autofocus={(current !== undefined ? r.f.id === current : !half && !nextUp && i === 0) ? '' : undefined}
             onClick={() => onChoose(r.f.id)} ref={longPress(() => setMenu(r.f))}
             onContextMenu={(e) => { e.preventDefault(); setMenu(r.f) }}>
             <div class="fpick__img">
@@ -95,7 +97,7 @@ export function FilePick({ item, hash, files, season, from, note, onChoose }: {
               <WatchBar part={r.part} />
             </div>
             <div class="fpick__main">
-              <div class="fpick__name">{r.title}</div>
+              <div class="fpick__name">{r.title}{r.f.id === current ? <span class="fpick__now">сейчас</span> : null}</div>
               {r.ep && r.ep.overview ? <div class="fpick__plot">{r.ep.overview}</div> : null}
               <div class="fpick__file">{bare(r.f)}</div>
             </div>

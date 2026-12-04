@@ -8,7 +8,7 @@ import { copyText, externalName, openExternal, type External } from '../external
 import { back, go, top, type Launch } from '../router'
 import { episodes, history, settings, timecodes } from '../store'
 import { isTV } from '../platform'
-import { IconArrowBack, IconAudio, IconBack10, IconFull, IconFwd10, IconInfo, IconMute, IconNext, IconPause, IconPlay, IconSubs, IconVolume } from '../ui/icons'
+import { IconArrowBack, IconAudio, IconBack10, IconEpisodes, IconFull, IconFwd10, IconInfo, IconMute, IconNext, IconPause, IconPlay, IconPrev, IconSubs, IconVolume } from '../ui/icons'
 import { FilePick } from './filepick'
 import { Badges, Button, Modal, noPoster } from '../ui/parts'
 import { ErrorView, explain, openTorrServe } from '../ui/errors'
@@ -199,7 +199,7 @@ export function Player({ launch }: { launch: Launch }) {
   const [pieces, setPieces] = useState<{ done: [number, number][]; loading: [number, number][] }>({ done: [], loading: [] })
   const [ui, setUi] = useState(true)
   const [controls, setControls] = useState(-1) // focused control button, -1 = seek mode
-  const [menu, setMenu] = useState<'' | 'audio' | 'subs'>('')
+  const [menu, setMenu] = useState<'' | 'audio' | 'subs' | 'episodes'>('')
   const [info, setInfo] = useState(false)
   const [note, setNote] = useState('')
   const [failed, setFailed] = useState(false)
@@ -477,12 +477,15 @@ export function Player({ launch }: { launch: Launch }) {
   }, [])
 
   async function goNext() {
-    if (!next) return
+    if (next) await playFile(next.id)
+  }
+  // playFile: another file of the release (the next episode, one picked in «Серии»); the one playing keeps its point
+  async function playFile(id: number) {
     setNexting(null)
     setDirect('')
     setTracks(null)
     speeds.current = []
-    await start(next.id, hash)
+    await start(id, hash)
   }
 
   // ---- live numbers ----
@@ -571,7 +574,7 @@ export function Player({ launch }: { launch: Launch }) {
     })
     const keys = (e: KeyboardEvent) => {
       if (document.querySelector('.modal') || isBackKey(e)) return // Back: its handler above (it hides the controls)
-      if (phase === 'choose') return // the files' list: the arrows are the screen's (nav.ts)
+      if (phase === 'choose' || menu === 'episodes') return // the files' list: the arrows are the screen's (nav.ts)
       poke()
       const step = (d: number) => {
         e.preventDefault()
@@ -599,6 +602,7 @@ export function Player({ launch }: { launch: Launch }) {
       else if (/^[iш]$/i.test(e.key)) setInfo((x) => !x)
       else if (/^[aф]$/i.test(e.key)) setMenu('audio')
       else if (/^[sы]$/i.test(e.key)) setMenu('subs')
+      else if (/^[eу]$/i.test(e.key) && several) setMenu('episodes')
       else if (/^[fа]$/i.test(e.key)) { e.preventDefault(); fullscreen() }
       else if (/^[mь]$/i.test(e.key)) setMuted((x) => !x)
     }
@@ -619,7 +623,8 @@ export function Player({ launch }: { launch: Launch }) {
 
   // ---- video events ----
   function onMeta() {
-    const v = video.current!
+    const v = video.current
+    if (!v) return // gone: another file starts (its last event came after)
     setVDuration(v.duration)
     setSize(v.videoWidth ? `${v.videoWidth}×${v.videoHeight}` : '')
     if (resumeAt.current) {
@@ -630,7 +635,8 @@ export function Player({ launch }: { launch: Launch }) {
   // the time and what is buffered ahead, as whole seconds: the screen draws again once a second, not at every
   // timeupdate and progress event (a TV box redrew the whole player four times a second)
   function onTime() {
-    const v = video.current!
+    const v = video.current
+    if (!v) return
     setTime((t) => (Math.floor(t) === Math.floor(v.currentTime) ? t : v.currentTime))
     let a = 0
     for (let i = 0; i < v.buffered.length; i++) {
@@ -778,11 +784,18 @@ export function Player({ launch }: { launch: Launch }) {
   const hm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0')
   const bitrate = duration && file && file.size ? (file.size * 8 / duration / 1e6).toFixed(1) + ' Мбит/с' : ''
 
+  // «Серии»: the release's videos to pick from (a season, a film's parts)
+  const order = file ? episodesOf(files, file) : []
+  const several = order.length > 1
+  // «Предыдущая серия»: the one before in the same order «next» walks (none on the first)
+  const prev = file ? order[order.findIndex((f) => f.id === file.id) - 1] : undefined
   const controlButtons: { title: string; icon: ComponentChildren; onClick: () => void }[] = [
     { title: paused ? 'Смотреть' : 'Пауза', icon: paused ? <IconPlay /> : <IconPause />, onClick: toggle },
     { title: '−10 с', icon: <IconBack10 />, onClick: () => seek(posNow() - 10) },
     { title: '+10 с', icon: <IconFwd10 />, onClick: () => seek(posNow() + 10) },
+    ...(prev ? [{ title: 'Предыдущая серия', icon: <IconPrev />, onClick: () => playFile(prev.id) }] : []),
     ...(next ? [{ title: 'Следующая серия', icon: <IconNext />, onClick: goNext }] : []),
+    ...(several ? [{ title: 'Серии', icon: <IconEpisodes />, onClick: () => { setControls(-1); setMenu('episodes') } }] : []),
     { title: 'Аудио', icon: <IconAudio />, onClick: () => setMenu('audio') },
     { title: 'Субтитры', icon: <IconSubs />, onClick: () => setMenu('subs') },
     { title: 'Информация', icon: <IconInfo />, onClick: () => setInfo((x) => !x) },
@@ -926,6 +939,12 @@ export function Player({ launch }: { launch: Launch }) {
         </div>
       </div>
 
+      {menu === 'episodes' && file ? (
+        <div class="player__episodes">
+          <FilePick item={item} hash={hash} files={episodesOf(files, file)} season={launch.season} current={file.id}
+            from={trackers[release.source] || release.source} onChoose={(id) => { setMenu(''); if (id !== file.id) playFile(id) }} />
+        </div>
+      ) : null}
       {menu === 'audio' ? (
         <Modal title="Аудиодорожка" onClose={() => setMenu('')}>
           {tracks && tracks.audio.length ? tracks.audio.map((t) => (
