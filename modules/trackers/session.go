@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
@@ -62,6 +63,7 @@ type Session struct {
 	solveMu      sync.Mutex
 	solvedAt     time.Time
 	solveBlocked time.Time
+	solving      atomic.Bool // a challenge is being solved in the background (quick requests)
 }
 
 // Page is a fetched HTML page decoded to UTF-8.
@@ -208,6 +210,8 @@ var dumpName = regexp.MustCompile(`[^a-zA-Z0-9.]+`)
 
 // Do performs a request with the session's headers and returns the raw body (max 32 MB).
 // A Cloudflare challenge is solved once via FlareSolverr; its cookies and User-Agent are kept and the request retried.
+// A quick request (a viewer's search: withQuick) does not wait the ~13 s a solving takes: it fails with ErrSolving
+// and the challenge is solved in the background, for the next one.
 func (s *Session) Do(req *http.Request) (*http.Response, []byte, error) {
 	resp, body, err := s.do(req)
 	if err != nil || !isChallenge(resp, body) {
@@ -215,6 +219,10 @@ func (s *Session) Do(req *http.Request) (*http.Response, []byte, error) {
 	}
 	if s.solver == nil {
 		return resp, body, errors.New("Cloudflare challenge, flaresolverr is not configured")
+	}
+	if isQuick(req.Context()) {
+		s.solveBehind(req.URL.String())
+		return resp, body, ErrSolving
 	}
 	if err := s.solve(req.Context(), req.URL.String()); err != nil {
 		return resp, body, fmt.Errorf("Cloudflare challenge: %w", err)
@@ -265,6 +273,29 @@ func (s *Session) solve(ctx context.Context, u string) error {
 	s.solvedAt = time.Now()
 	s.log.Info("Cloudflare challenge solved", "ms", time.Since(start).Milliseconds())
 	return nil
+}
+
+// ErrSolving: a quick request met a Cloudflare challenge, being solved in the background
+var ErrSolving = errors.New("Cloudflare challenge: being solved in the background, the next search gets through")
+
+type quickKey struct{}
+
+// withQuick marks requests that someone waits for (a viewer's search): a challenge is not solved while they wait
+func withQuick(ctx context.Context) context.Context { return context.WithValue(ctx, quickKey{}, true) }
+
+func isQuick(ctx context.Context) bool { q, _ := ctx.Value(quickKey{}).(bool); return q }
+
+// solveBehind solves the challenge at u in the background, one solving at a time
+func (s *Session) solveBehind(u string) {
+	if !s.solving.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer s.solving.Store(false)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		s.solve(ctx, u)
+	}()
 }
 
 func (s *Session) userAgent() string {

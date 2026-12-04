@@ -106,7 +106,8 @@ func (t *Tracker) Search(ctx context.Context, q source.Query) ([]source.Item, er
 	}
 	if !indexed {
 		var err error
-		if rels, _, err = t.query(ctx, q.Text, q.Categories); err != nil {
+		// the viewer waits: a Cloudflare challenge is solved behind, not during this search (Session.Do)
+		if rels, _, err = t.query(withQuick(ctx), q.Text, q.Categories); err != nil {
 			return nil, err
 		}
 	}
@@ -217,7 +218,11 @@ func (t *Tracker) fromIndex(ctx context.Context, text string, cats []int) ([]Rel
 // cached: the releases for q under key, fetched by side a when not cached (then, when a fails, by side then);
 // shared: the results go into the index too. ran (when given) is set when this call's fetch ran, not another's.
 func (t *Tracker) cached(ctx context.Context, key string, q Query, a, then *acct, shared bool, ran *atomic.Bool) ([]Release, cache.Meta, error) {
+	quick := isQuick(ctx) // the cache fetches with a context of its own
 	return cache.JSON(ctx, t.search, key, t.pol, func(ctx context.Context) ([]Release, error) {
+		if quick {
+			ctx = withQuick(ctx)
+		}
 		if ran != nil {
 			ran.Store(true)
 		}
@@ -233,6 +238,10 @@ func (t *Tracker) cached(ctx context.Context, key string, q Query, a, then *acct
 func (t *Tracker) fetch(ctx context.Context, a *acct, q Query, shared bool) ([]Release, error) {
 	start := time.Now()
 	rels, err := withLogin(ctx, t, a, func() ([]Release, error) { return t.drv.Search(ctx, a.s, q) })
+	if errors.Is(err, ErrSolving) {
+		t.log.Info("search skipped: Cloudflare challenge being solved", "query", q.Text, "user", a.user)
+		return nil, err // the site is up: not its failure (no failover)
+	}
 	if a == t.own {
 		t.health.record(err, time.Since(start), len(rels))
 		if err != nil && t.health.failing() >= 2 {
@@ -321,8 +330,8 @@ func (t *Tracker) login(ctx context.Context, a *acct) error {
 	a.s.clearCookies(ctx)
 	log := t.log.With("user", a.user)
 	// a login has its own time (a browser's takes up to a minute and a half): a search waiting on it may give up, the
-	// login goes on and the next search has the session
-	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	// login goes on and the next search has the session; it waits for a Cloudflare challenge too (not quick)
+	lctx, cancel := context.WithTimeout(context.WithValue(context.WithoutCancel(ctx), quickKey{}, false), 2*time.Minute)
 	defer cancel()
 	if err := l.Login(lctx, a.s); err != nil {
 		// don't hammer the login form: a wrong password or a captcha won't fix itself
