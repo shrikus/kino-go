@@ -831,6 +831,9 @@ html.mode-desktop { font-size: calc(clamp(13px, 0.42vw + 8px, 19px) * var(--ui-s
 /* rows far from the screen are not drawn (as Lampa hides what is beyond two screens): kept in the page at the size
    they had, skipped by style, layout, paint and raster until they come near */
 .mode-tv .rows > .row { content-visibility: auto; contain-intrinsic-size: auto 26rem; }
+/* the releases on a TV: one off the screen is not drawn (a long list with many track shields — 100 releases — slowed
+   every step and the side menu's opening, the whole sliding page painted again) */
+.mode-tv .release { content-visibility: auto; contain-intrinsic-size: auto 9rem; }
 /* the content fades out at the top bar, as in Lampa (a mask on the still view: the content slides inside it, the mask
    stays) — nothing under the bar's icons; the backdrop under the bar stays whole. At the bottom it ends at a line
    (no fade) above the screen's edge: no text, no faces cut by the TV's own edge. A focused line's head stands below
