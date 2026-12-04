@@ -1,5 +1,5 @@
 // FilePick: a release with several videos (a season, a few films) — which one to play. A row a file: the episode's
-// frame with how far it was watched under it, its number and name (the catalog's), the file's name, its length and
+// frame with how far it was watched under it, its number, name and plot (the catalog's), the file's name, its length and
 // what is left (or its size); «Продолжить» on top for the episode left halfway. A long press marks one watched or
 // takes it out of the watched (ui/watched.tsx).
 import { useEffect, useRef, useState } from 'preact/hooks'
@@ -96,6 +96,7 @@ export function FilePick({ item, hash, files, season, from, note, onChoose }: {
             </div>
             <div class="fpick__main">
               <div class="fpick__name">{r.title}</div>
+              {r.ep && r.ep.overview ? <div class="fpick__plot">{r.ep.overview}</div> : null}
               <div class="fpick__file">{bare(r.f)}</div>
             </div>
             <div class="fpick__side">

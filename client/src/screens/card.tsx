@@ -541,6 +541,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
                   </div>
                   <div class="episode__name">{e.name}</div>
                   <div class="episode__date">{e.date ? e.date.split('-').reverse().join('.') : ''}</div>
+                  {e.overview ? <div class="episode__plot">{e.overview}</div> : null}
                 </div>
               )
             })}
