@@ -27,7 +27,7 @@
 }
 
 * { box-sizing: border-box; }
-html { font-size: calc(clamp(14px, 1.05vw, 40px) * var(--ui-scale, 1)); background: var(--bg); color: var(--text); }
+html { font-size: calc(1.05vw * var(--ui-scale, 1)); font-size: calc(clamp(14px, 1.05vw, 40px) * var(--ui-scale, 1)); background: var(--bg); color: var(--text); }
 body { margin: 0; font-family: 'Manrope', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; overflow: hidden; -webkit-font-smoothing: antialiased; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
 img { display: block; }
@@ -190,7 +190,7 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .card__top .card__body { flex: 1 1 auto; min-width: 0; }
 /* the poster at the left of the card, the title and the buttons beside it (the focus starts on «Смотреть»: the
    poster is not on the remote's way) */
-.card__poster { order: -1; position: relative; flex: none; margin: 7.5rem 0 1rem 3rem; height: min(62vh, 42rem); width: auto; aspect-ratio: 2 / 3; border-radius: var(--radius); overflow: hidden; z-index: 1; box-shadow: 0 1.2rem 3rem rgba(0, 0, 0, 0.6); transition: transform 0.15s, box-shadow 0.15s, opacity 0.6s ease; }
+.card__poster { order: -1; position: relative; flex: none; margin: 7.5rem 0 1rem 3rem; height: 62vh; height: min(62vh, 42rem); width: auto; aspect-ratio: 2 / 3; border-radius: var(--radius); overflow: hidden; z-index: 1; box-shadow: 0 1.2rem 3rem rgba(0, 0, 0, 0.6); transition: transform 0.15s, box-shadow 0.15s, opacity 0.6s ease; }
 /* the trailer behind (asked at 15 s, shown once it plays): the poster fades out over 5 s from 2 s after — about the
    17th second to the 22nd — and is back at once when the viewer does anything */
 .card--trailer .card__poster { opacity: 0; transition: transform 0.15s, box-shadow 0.15s, opacity 5s ease 2s; }
@@ -204,7 +204,7 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
    grows only while the pointer is on it */
 .pointer .card__poster.focused:not(:hover) { transform: none; box-shadow: 0 1.2rem 3rem rgba(0, 0, 0, 0.6); }
 .modal.modal--bare { background: #000; } /* over .modal's own veil, which comes later */
-.modal--wide .modal__box { max-width: min(96vw, 72rem); width: min(96vw, 72rem); }
+.modal--wide .modal__box { max-width: 72rem; width: 96vw; max-width: min(96vw, 72rem); width: min(96vw, 72rem); }
 /* BrowserLogin: the server's browser as a picture */
 .blogin__screen { width: 100%; max-height: 70vh; background: #000; border-radius: 0.4rem; overflow: hidden; outline: none; display: flex; justify-content: center; }
 .blogin__screen:focus, .blogin__screen.focus { box-shadow: 0 0 0 3px var(--accent, #4a8cff); }
@@ -736,7 +736,7 @@ html:not(.mode-desktop) .table tr.focused td.muted, html:not(.mode-desktop) .tab
 .player__hover { position: absolute; bottom: 1.2rem; transform: translateX(-50%); padding: 0.2rem 0.5rem; border-radius: 0.35rem; background: rgba(0, 0, 0, 0.85); font-size: 0.95rem; font-variant-numeric: tabular-nums; pointer-events: none; white-space: nowrap; }
 .player__volume { width: 7rem; accent-color: var(--accent); }
 
-html.mode-desktop { font-size: calc(clamp(13px, 0.42vw + 8px, 19px) * var(--ui-scale, 1)); --side: 14rem; }
+html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-size: calc(clamp(13px, 0.42vw + 8px, 19px) * var(--ui-scale, 1)); --side: 14rem; }
 .mode-desktop .side, .mode-desktop.side-open .side { width: var(--side); transform: none; box-shadow: none; transition: none; }
 .mode-desktop .poster { flex-basis: 10rem; }
 .mode-desktop .grid { grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); }
@@ -908,16 +908,18 @@ html.mode-desktop { font-size: calc(clamp(13px, 0.42vw + 8px, 19px) * var(--ui-s
 .mode-desktop:not(.kbd) .switch.focused { background: var(--surface); }
 .params { display: flex; flex-direction: column; gap: 0.35rem; max-width: 60rem; margin-bottom: 2rem; }
 .param {
-  display: grid; grid-template-columns: 1fr auto; gap: 0.2rem 1.5rem; align-items: baseline; padding: 0.9rem 1.2rem;
+  /* flex, not grid: a <button> takes no grid before Chrome 83 (a Samsung of 2020 has 69) */
+  display: flex; flex-wrap: wrap; align-items: baseline; padding: 0.9rem 1.2rem;
   border-radius: var(--radius); background: var(--surface); transition: background 0.12s;
 }
 .param--info { cursor: default; } /* a value that is not the viewer's to change: no tap */
 .param--sub { margin-left: 2rem; padding-top: 0.6rem; padding-bottom: 0.6rem; } /* one of the row above's own (a source's keys) */
 .param--sub .param__name { font-size: 1.02rem; }
 .param--info .param__value { color: var(--soft); }
-.param__name { font-size: 1.15rem; }
-.param__value { color: var(--accent-text); font-size: 1.05rem; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 24rem; }
-.param__descr { grid-column: 1 / -1; color: var(--muted); font-size: 0.85rem; }
+/* its basis is its text (auto, not 0): with 0 it shares a line with the 100% description and is squeezed under it */
+.param__name { font-size: 1.15rem; flex: 1 1 auto; min-width: 0; }
+.param__value { color: var(--accent-text); font-size: 1.05rem; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 24rem; flex: 0 1 auto; margin-left: 1.5rem; }
+.param__descr { flex: 0 0 100%; margin-top: 0.2rem; color: var(--muted); font-size: 0.85rem; }
 /* settings: the descriptions under buttons and blocks, on the page and in its windows — smaller than what they explain */
 .settings .muted, .settings .uadmin__hint, .modal--settings .muted, .modal--settings .uadmin__hint { font-size: 0.88rem; line-height: 1.4; }
 .param.focused { background: var(--text); color: var(--on-focus); }
@@ -1084,14 +1086,14 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 /* a person: the photo and the text sized to the screen so the first row of works shows whole under them */
 .person-page__head { display: flex; gap: 2.5rem; padding: 5.6rem 3rem 0.6rem; align-items: flex-start; }
 .person-page__head .card__buttons { margin-top: 0.6rem; } /* «Читать дальше» close under the biography: the row below comes up */
-.person-page__photo { height: clamp(7rem, calc(100vh - 32.6rem), 21rem); width: auto; aspect-ratio: 2 / 3; border-radius: var(--radius); flex: none;
+.person-page__photo { height: 21rem; height: clamp(7rem, calc(100vh - 32.6rem), 21rem); width: auto; aspect-ratio: 2 / 3; border-radius: var(--radius); flex: none;
   overflow: hidden; padding: 0; transition: transform 0.15s, box-shadow 0.15s; }
 .person-page__photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
 /* the photo opens full screen (as a card's poster): lit under the remote and the mouse */
 .person-page__photo.focused, .mode-desktop .person-page__photo:hover { transform: scale(1.03); box-shadow: 0 0 0 0.25rem var(--accent); cursor: zoom-in; }
 .pointer .person-page__photo.focused:not(:hover) { transform: none; box-shadow: none; }
 .person-page__name { font-size: 2.6rem; margin-bottom: 0.5rem; }
-.person-page__bio { margin: 0.7rem 0 0.5rem; max-width: 60rem; line-height: 1.55; color: var(--soft2); max-height: max(1.55em, min(10.5em, calc(100vh - 38rem))); overflow: hidden; white-space: pre-line; }
+.person-page__bio { margin: 0.7rem 0 0.5rem; max-width: 60rem; line-height: 1.55; color: var(--soft2); max-height: 10.5em; max-height: max(1.55em, min(10.5em, calc(100vh - 38rem))); overflow: hidden; white-space: pre-line; }
 @media (max-height: 640px) {
   .person-page__head { padding-top: 4.6rem; padding-bottom: 0.8rem; gap: 1.5rem; }
   .person-page__name { font-size: 1.8rem; margin-bottom: 0.2rem; }
@@ -1213,7 +1215,7 @@ html.theme-light {
 .params__title:first-child { margin-top: 0; }
 
 /* the speed test: which qualities the link carries (lit) and which not (dim) */
-.param__extra { grid-column: 1 / -1; margin-top: 0.35rem; }
+.param__extra { flex: 0 0 100%; margin-top: 0.35rem; }
 .speed-badges .badge { font-size: 0.9rem; padding: 0.05rem 0.6rem; }
 .speed-badge--no { opacity: 0.35; }
 
@@ -1513,3 +1515,17 @@ html.theme-light {
 /* an iPhone's external player: its buttons on the launch screen, under Safari's own question */
 .launch__ext { display: flex; flex-direction: column; align-items: center; gap: 0.8rem; margin-top: 1rem; }
 .launch__ext .player__actions { justify-content: center; flex-wrap: wrap; }
+
+/* Older TV engines (Chromium 69 on a Samsung of 2020) know no aspect-ratio: a spacer keeps a box's shape (the boxes
+   are block formatting contexts — overflow: hidden — so a float sizes them; a flex box takes it as an item), and the
+   boxes sized by their height get a width; min() (Chrome 79) in a grid's columns loses the whole declaration there */
+@supports not (aspect-ratio: 1 / 1) {
+  .poster__img::before { content: ''; float: left; padding-top: 150%; }
+  .poster--wide .poster__img::before, .episode__img::before, .genre::before, .tvt__logo::before { content: ''; float: left; padding-top: 56.25%; }
+  .fpick__img { height: 5.625rem; }
+  .card__poster { width: 41.33vh; }
+  .posterview .progressive { width: 66.67vh; }
+  .person-page__photo { width: 14rem; }
+  .kdb { grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
+  .peerdb { grid-template-columns: repeat(auto-fill, minmax(30rem, 1fr)); }
+}

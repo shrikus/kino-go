@@ -1,3 +1,4 @@
+import './polyfills'
 import { initShell } from './shell'
 import { healthRed, trackersDot, tsRed, useHealth, type Health } from './health'
 import { torr } from './torr'
