@@ -4,11 +4,12 @@ import { Fragment, type ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, type ProbeWalk, type ReplicaSettings, type TrackersIndex, type Tunable, type AuthState, type FoundTS, type TrackerAccount, type TsSettings, type TvSource } from '../api'
 import { applyLook, isTV, mode, setMode } from '../platform'
+import { framed } from '../shell'
 import { roleName } from '../role'
 import { UsersAdmin } from './users'
 import { Devices } from './devices'
 import { Avatar, AvatarPicker, WhoWatches } from '../ui/avatar'
-import { homeIP, local, reset as torrReset, target, torr, withScheme, type TsStatus } from '../torr'
+import { homeIP, local, reset as torrReset, target, torr, withScheme, type TsStatus, httpsTwin, loginOf } from '../torr'
 import { defaults, deviceTS, probeOn, settings, trailerDelay, tvPlaylists, type DeviceTS, type Settings as S, type TvPlaylist } from '../store'
 import { openAll, renameChannels } from '../tvlist'
 import { canOpenLinks, externals, openLink } from '../external'
@@ -390,12 +391,12 @@ export function Settings({ section, active = true }: { section?: SettingsSection
   const [dts, setDts] = useState<DeviceTS>(deviceTS.get)
   // the TorrServer this device uses (its own, else the shared one), as this device reaches it: does it answer, and
   // its own settings (cache, preload, connections…)
-  const [own, setOwn] = useState<{ version?: string; error?: string; backup?: boolean; ts?: Record<string, number | boolean> } | null>(null)
+  const [own, setOwn] = useState<{ version?: string; error?: string; backup?: boolean; url?: string; auth?: string; ts?: Record<string, number | boolean> } | null>(null)
   const loadOwn = async () => {
     setOwn({})
     const st = await torr.status()
     const sets = st.error ? undefined : await torr.settings().catch(() => undefined)
-    setOwn({ version: st.version, error: st.error, backup: st.backup, ts: sets })
+    setOwn({ version: st.version, error: st.error, backup: st.backup, url: st.url, auth: st.auth, ts: sets })
     loadBackup()
   }
   // the backup TorrServer as this device reaches it (undefined: being asked, null: none set)
@@ -432,7 +433,28 @@ export function Settings({ section, active = true }: { section?: SettingsSection
     setSpeed('Это устройство ↔ TorrServer: ' + mbit(dev))
     setSpeedFor(typeof dev === 'number' ? dev : null)
   }
+  // toHttps: this browser cannot reach an http TorrServer from this https page — TorrServer's own https (8091) as this
+  // device's TorrServer (only here: the user's other devices, a box's players, keep the http one). The viewer opens
+  // it in a new tab and accepts its self-signed certificate first; then it is checked from here.
+  const toHttps = (twin: string, login: { user: string; password: string }) => {
+    window.open(twin, '_blank', 'noopener')
+    pick('Открылся TorrServer по https и сертификат принят?', [
+      { label: 'Да — взять ' + twin + ' на этом устройстве', value: true }, { label: 'Отмена', value: false }], true,
+    async (yes) => {
+      if (!yes) return
+      const f = await probeEcho(twin)
+      if (!f) {
+        flash('По ' + twin + ' TorrServer не отвечает: включён ли у него https (порт 8091) и принят ли сертификат в этом браузере?')
+        return
+      }
+      deviceTS.set({ url: twin, user: login.user, password: login.password, player: '' })
+      await deviceChanged()
+      flash('Теперь здесь TorrServer по https')
+    })
+  }
   const useFound = async (f: FoundTS) => {
+    const twin = httpsTwin(f.url)
+    if (twin) return toHttps(twin, { user: '', password: '' })
     deviceTS.set({ url: f.url })
     await deviceChanged()
     if (f.login) setDevice('Логин TorrServer', 'user', 'TorrServer просит логин и пароль')
@@ -447,7 +469,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
       return
     }
     // always ask: the one found may be not the viewer's
-    const options: Option<FoundTS | null>[] = list.map((f) => ({ label: f.url + (f.login ? ' · с паролем' : f.version ? ' · ' + f.version : ''), value: f }))
+    const options: Option<FoundTS | null>[] = list.map((f) => ({ label: f.url + (f.login ? ' · с паролем' : f.version ? ' · ' + f.version : '') + (httpsTwin(f.url) ? ' · отсюда — по https' : ''), value: f }))
     options.push({ label: 'Отмена', value: null })
     pick(list.length === 1 ? 'Найден TorrServer — взять его?' : 'Найдено ' + list.length + ' — какой взять?', options,
       list.find((f) => f.url === dts.url) || list[0], (f) => {
@@ -692,6 +714,14 @@ export function Settings({ section, active = true }: { section?: SettingsSection
         <div class="params">
           {!ts.error ? (
             <>
+            {/* an https page, an http TorrServer that does not answer: most likely the browser refused it — say so and
+                offer TorrServer's own https (not inside the TV's frame: its own player has no such rule) */}
+            {own && own.error && own.url && !own.backup && httpsTwin(own.url) && !framed ? (
+              <Param name="Браузер не пускает на http-адрес TorrServer" value="Перейти на https" warn alert
+                descr={'Страница открыта по https, а TorrServer — по http: Safari и Firefox туда не пускают, Chrome — только с разрешения на доступ к локальной сети. '
+                  + 'Включите https у TorrServer (порт 8091, MatriX умеет сам). Нажмите — откроется ' + httpsTwin(own.url) + ': примите сертификат, и это устройство станет брать TorrServer по https'}
+                onClick={() => toHttps(httpsTwin(own.url!)!, dts.url ? { user: dts.user, password: dts.password } : loginOf(own.auth))} />
+            ) : null}
             <div class="params__title">Мой TorrServer — на всех моих устройствах</div>
             <Param name="Адрес" value={ts.url || 'Не задан'} warn={!ts.url && !dts.url}
               descr={!ts.url ? 'Задайте адрес своего TorrServer (или найдите его ниже) — без него не посмотреть'

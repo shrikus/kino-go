@@ -26,6 +26,7 @@ export interface TsStatus {
   version?: string
   error?: string
   backup?: boolean // the backup one answers: the first did not
+  auth?: string // its login, when it does not answer (to carry over to its https address)
 }
 
 export const homeIP = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)/
@@ -45,6 +46,34 @@ export function local(base: string): RequestInit {
 // through) — said plainly instead of a bare "Load failed". Our Android app allows it (its WebView's mixed content
 // on): there an address that does not answer is TorrServer's own doing.
 export const mixedBlocked = (base: string) => !(window as any).AndroidJS && location.protocol === 'https:' && base.startsWith('http:')
+
+// httpsTwin: the https address a browser needs for this http TorrServer (null: it needs none) — an https page and an
+// http address other than this computer's own (http://localhost is let through; a home address is not, but by
+// Chrome after the viewer allows it). TorrServer serves https itself on 8091 (a self-signed certificate: the viewer
+// opens that address once and accepts it).
+export function httpsTwin(base: string): string | null {
+  if (!base || !mixedBlocked(base)) return null
+  try {
+    const u = new URL(base)
+    if (/^(localhost|127\.|\[::1\])/.test(u.hostname)) return null
+    u.protocol = 'https:'
+    if (!u.port || u.port === '8090') u.port = '8091'
+    return u.toString().replace(/\/$/, '')
+  } catch {
+    return null
+  }
+}
+
+// loginOf: the user and password in a Basic authorization (the user's TorrServer login as the server hands it here)
+export function loginOf(auth?: string): { user: string; password: string } {
+  try {
+    const s = new TextDecoder().decode(Uint8Array.from(atob((auth || '').replace(/^Basic /, '')), (c) => c.charCodeAt(0)))
+    const i = s.indexOf(':')
+    return i > 0 ? { user: s.slice(0, i), password: s.slice(i + 1) } : { user: '', password: '' }
+  } catch {
+    return { user: '', password: '' }
+  }
+}
 
 const basic = (user: string, password: string) =>
   'Basic ' + btoa(String.fromCharCode(...new TextEncoder().encode(user + ':' + password)))
@@ -598,10 +627,12 @@ export const torr = {
 
   // status: does TorrServer answer from here
   async status(): Promise<TsStatus> {
+    let t: Target | null = null
     try {
-      return await statusOf(await need())
+      t = await need()
+      return await statusOf(t)
     } catch (e) {
-      return { url: '', error: String((e as Error).message || e) }
+      return { url: t ? t.url : '', error: String((e as Error).message || e), auth: t?.auth }
     }
   },
 
