@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { api, img, mergeLive, sizeText, type Card, type Item, type Probe, type Release, type Track, type WatchResult } from '../api'
+import { api, ApiError, img, mergeLive, sizeText, type Card, type Item, type Probe, type Release, type Track, type WatchResult } from '../api'
 import { go, onRoute, top } from '../router'
 import { probeOn, settings, started } from '../store'
 import { torr } from '../torr'
@@ -269,7 +269,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
   const everything = () => [...(res ? res.items : []), ...(others || [])]
 
   // probeOne: read one release's file from this device's TorrServer
-  const probeOne = async (r: Release, signal?: AbortSignal): Promise<Probe | null> => {
+  const probeOne = async (r: Release, signal?: AbortSignal, onDown?: () => void): Promise<Probe | null> => {
     alive.current && setProbing((m) => ({ ...m, [r.ref]: '' }))
     try {
       const p = await torr.probe({ link: r.link, magnet: r.magnet, ref: r.ref, title: r.title, season, episode }, signal)
@@ -285,6 +285,8 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
       })
       return p
     } catch (e) {
+      // TorrServer cannot download at all: no point reading the rest — the queue stops, the reason shown once
+      if (e instanceof ApiError && e.body && e.body.bt) onDown && onDown()
       const why = (e as Error).name === 'AbortError' ? '' : String((e as Error).message || e)
       alive.current && setProbing((m) => {
         const n = { ...m }
@@ -329,7 +331,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
         const r = queue.shift()!
         // a twin read meanwhile (by this batch or the server's answer): its tracks are this one's
         if (!twins(r, list).some((x) => probesNow.current[x.ref] || read.has(x.ref))) {
-          const p = await probeOne(r, b.ctl.signal)
+          const p = await probeOne(r, b.ctl.signal, () => b.ctl.abort())
           if (p) for (const x of twins({ ...r, hash: r.hash || p.hash }, list)) read.add(x.ref)
         }
         b.done++

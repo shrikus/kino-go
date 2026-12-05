@@ -327,6 +327,8 @@ async function get(t: Target, path: string, signal?: AbortSignal): Promise<Respo
   }
 }
 
+export const BT_DOWN = 'торрент-клиент TorrServer не запущен (порт для пиров занят) — перезапустите TorrServer'
+
 async function call<T>(t: Target, path: string, body: unknown, signal?: AbortSignal): Promise<T> {
   let r: Response
   try {
@@ -336,6 +338,9 @@ async function call<T>(t: Target, path: string, body: unknown, signal?: AbortSig
   }
   if (r.status === 401) throw new ApiError('TorrServer просит логин и пароль: задайте их в Настройках → TorrServer', 401, {})
   const text = await r.text()
+  // its torrent client did not come back after a settings write (the peers' port still held by the old one's socket):
+  // TorrServer answers 500 to every add until it is restarted
+  if (/BT client not connected/i.test(text)) throw new ApiError(BT_DOWN, r.status, { bt: true })
   if (!r.ok) throw new ApiError('TorrServer: HTTP ' + r.status + (text ? ' ' + text.slice(0, 120) : ''), r.status, {})
   return (text ? JSON.parse(text) : {}) as T
 }
