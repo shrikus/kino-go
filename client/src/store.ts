@@ -8,6 +8,7 @@
 // syncing off, the history and resume points stay on the device. The TV/desktop view and the volume stay local.
 import type { Item, Release } from './api'
 import type { External } from './external'
+import { framed } from './shell'
 
 // With syncing off, the history and the resume points stay on the device, per user (kg_history@anna): one who
 // switches to a child's profile here must not leave their history to it. The plain key is the copy of the account's
@@ -465,8 +466,11 @@ export function applyDevice(settings: Record<string, unknown>) {
   window.dispatchEvent(new Event('kg-tv'))
 }
 
+// a PUT's headers: JSON, and in our Samsung TV app's frame said so (the server takes Tizen 5.5's Origin null by it)
+const putHeaders = (): Record<string, string> => (framed ? { 'Content-Type': 'application/json', 'X-KinoGo-Frame': '1' } : { 'Content-Type': 'application/json' })
+
 function putDevice() {
-  return fetch('/api/device', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings: deviceDoc() }) })
+  return fetch('/api/device', { method: 'PUT', headers: putHeaders(), body: JSON.stringify({ settings: deviceDoc() }) })
 }
 
 function deviceDirty() {
@@ -550,7 +554,7 @@ function doc(kind: Kind): Record<string, unknown> {
 }
 
 async function put(kind: Kind) {
-  await fetch('/api/me/' + kind, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(doc(kind)) })
+  await fetch('/api/me/' + kind, { method: 'PUT', headers: putHeaders(), body: JSON.stringify(doc(kind)) })
 }
 
 function flush() {

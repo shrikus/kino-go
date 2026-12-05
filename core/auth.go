@@ -406,7 +406,10 @@ func (a *Auth) crossSite(r *http.Request) bool {
 	}
 	u, err := url.Parse(o)
 	if err != nil || u.Hostname() == "" {
-		return true // "null": a sandboxed frame, a file, a redirect from elsewhere
+		// "null": a sandboxed frame, a file, a redirect from elsewhere — or our Samsung TV app's frame on Tizen 5.5
+		// (2020), whose runtime sends null for it. That frame says so (X-KinoGo-Frame): a header no other site's
+		// page can send, a custom header needs a CORS preflight and this server allows none.
+		return o != "null" || r.Header.Get("X-KinoGo-Frame") == ""
 	}
 	ours := []string{r.Host, r.Header.Get("X-Forwarded-Host")}
 	if p, err := url.Parse(a.public); err == nil && a.public != "" {
@@ -440,6 +443,10 @@ func (a *Auth) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !safeMethod(r.Method) {
 			if a.crossSite(r) {
+				// what it came with: an app's frame on some TV may send an Origin of its own
+				a.log.Warn("auth: cross-site request refused", "path", r.URL.Path, "origin", r.Header.Get("Origin"),
+					"host", r.Host, "forwarded_host", r.Header.Get("X-Forwarded-Host"), "fetch_site", r.Header.Get("Sec-Fetch-Site"),
+					"referer", r.Header.Get("Referer"), "ua", r.UserAgent(), "ip", ClientIP(r))
 				WriteJSON(w, http.StatusForbidden, map[string]string{"error": "cross-site request"})
 				return
 			}

@@ -106,6 +106,14 @@ func TestCrossSite(t *testing.T) {
 	if c := add("a3", "Origin", "null"); c != 403 {
 		t.Errorf("a null origin: %d", c)
 	}
+	// a Samsung TV of 2020 (Tizen 5.5): our app's frame posts with Origin null; it says it is the frame, a header
+	// another site's page cannot send (a custom header needs a CORS preflight, and the server allows none)
+	if c := add("a7", "Origin", "null", "X-KinoGo-Frame", "1"); c != 200 {
+		t.Errorf("our Tizen app's frame (Origin null): %d", c)
+	}
+	if c := add("a8", "Origin", "null", "X-KinoGo-Frame", "1", "Sec-Fetch-Site", "cross-site"); c != 403 {
+		t.Errorf("Origin null from a cross-site page: %d", c)
+	}
 	if c := add("a4", "Content-Type", "text/plain"); c != 415 {
 		t.Errorf("a text/plain body: %d", c)
 	}
