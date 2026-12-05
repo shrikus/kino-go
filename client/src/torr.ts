@@ -421,7 +421,12 @@ function toVTT(buf: ArrayBuffer): string {
       .map((m) => `${time(m[1])} --> ${time(m[2])}\n${m[3].replace(/\{[^}]*\}/g, '').replace(/\\[Nn]/g, '\n')}`)
     return 'WEBVTT\n\n' + cues.join('\n\n') + '\n'
   }
+  // an SRT's markup: WebVTT drops a <br> it does not know (the two lines ran together) and shows {\an8} as text — the
+  // breaks kept, the tags other than <i> <b> <u> and the positions dropped
   return 'WEBVTT\n\n' + text.replace(/(\d{1,2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2')
+    .replace(/[ \t]*(?:(?:<br\s*\/?>|\\N)[ \t]*)+\n?/gi, '\n') // a run of them, and the line's own end after: one break (a blank line would end the cue)
+    .replace(/<(?!\/?[ibu]>)\/?[a-z][^>\n]*>/gi, '')
+    .replace(/\{\\[^}\n]*\}/g, '')
 }
 
 // shiftVTT moves cues back by shift seconds (a remuxed stream starts there), dropping those that end before zero
