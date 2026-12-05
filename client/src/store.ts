@@ -195,6 +195,13 @@ export const started = {
       if (!was || t.at > was.at) last.set(h, t)
     }
     for (const [h, t] of last) hashes.set(h, t.d > 0 ? Math.min(1, t.t / t.d) : 0)
+    // a film played to the end: its resume point is gone then, the history says it was watched through — unless it was
+    // started again since (a newer resume point tells how far). A series' «done» is one episode's: not the release's
+    for (const w of history.list()) {
+      if (!w.done || w.season || !w.hash) continue
+      const h = w.hash.toLowerCase(), t = last.get(h)
+      if (!t || t.at <= w.at) hashes.set(h, 1)
+    }
     return (r) => {
       const hash = (r.hash && r.hash.toLowerCase()) || refHash.get(r.ref)
       const h = hash ? hashes.get(hash) : undefined
