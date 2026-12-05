@@ -405,7 +405,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
               title="Прочитать дорожки из файлов раздач через TorrServer этого устройства (до 20, по 3 сразу)"
               onClick={() => probeAll(list)}>
               {batch ? (stopping ? 'Останавливаю…' : `Проверяю ${batch.done} из ${batch.total} · стоп`)
-                : `🔊 Проверить дорожки (${Math.min(unread, 20)}${unread > 20 ? ' из ' + unread : ''})`}
+                : <><Mic />Проверить дорожки ({Math.min(unread, 20)}{unread > 20 ? ' из ' + unread : ''})</>}
             </button>
           ) : null}
         </div>

@@ -152,6 +152,7 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .btn--icon .btn__icon { width: auto; }
 .btn--icon .btn__icon svg { width: 1.45em; height: 1.45em; }
 .tab { padding: 0.5rem 1.1rem; border-radius: 2rem; background: var(--surface); color: var(--muted); font-size: 1.05rem; }
+.tab .vchip__icon { width: 1.1em; height: 1.1em; margin-right: 0.35rem; vertical-align: -0.18em; opacity: 1; } /* «Проверить дорожки»: the tracks' mic */
 .tab--on { color: #000; background: var(--accent); font-weight: 600; }
 .tab.focused { box-shadow: 0 0 0 0.18rem var(--text); color: var(--text); }
 .tab--on.focused { color: #000; }
