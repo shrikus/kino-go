@@ -25,6 +25,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
   const [tsOf, setTsOf] = useState<Record<string, TsSettings>>({})
   const [tsEdit, setTsEdit] = useState<UserEntry | null>(null)
   const [historyOf, setHistoryOf] = useState<UserEntry | null>(null)
+  const [open, setOpen] = useState('')
   const fail = (e: unknown) => flash(String((e as Error).message || e))
 
   const load = async () => {
@@ -73,6 +74,107 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
   if (!list) return <Spinner />
   // there is always an admin: the last one can be neither made plain nor removed (the server refuses too)
   const admins = list.users.filter((u) => u.admin).length
+  // the user opened from the list (by name: it follows the list as it loads again)
+  const openUser = list.users.find((u) => u.name === open)
+  // card: everything about a user — their window from the list
+  const card = (u: UserEntry) => {
+    const trackers = (access[u.name] || []).filter((t) => !t.locked) // locked: never to be opened to them (kids: 18+)
+    const priv = trackers.filter((t) => t.private)
+    const pub = trackers.filter((t) => !t.private)
+    return (
+      <div class="ucard ucard--in">
+        <div class="ucard__head">
+          <button class="ucard__pic" data-f tabIndex={-1} onClick={() => setPicture(u)} title="Картинка">
+            <Avatar spec={u.avatar} name={u.name} size={3.2} />
+          </button>
+          <span class="ucard__name">{u.name}{u.me ? <span class="muted"> · вы</span> : null}</span>
+          <span class={'ucard__role ucard__role--' + (u.admin ? 'admin' : u.kids ? 'kids' : 'user')}>{roleName(u)}</span>
+        </div>
+        <div class="ucard__actions">
+          <Button onClick={() => setEdit({ kind: 'rename', user: u })}>Имя</Button>
+          <Button onClick={() => setEdit({ kind: 'password', user: u })}>Пароль</Button>
+          <Button onClick={() => setDevicesOf(u)}>Устройства</Button>
+          <Button onClick={() => setHistoryOf(u)}>История</Button>
+          {(!u.admin || admins > 1) && !u.kids ? (
+            <Button onClick={() => setEdit({ kind: 'role', user: u })}>{u.admin ? 'Сделать обычным' : 'Сделать админом'}</Button>
+          ) : null}
+          {!u.admin ? <Button onClick={() => setEdit({ kind: 'kids', user: u })}>{u.kids ? 'Сделать взрослым' : 'Сделать детским'}</Button> : null}
+          {!u.me && (!u.admin || admins > 1) ? <Button onClick={() => setEdit({ kind: 'remove', user: u })}>Удалить</Button> : null}
+        </div>
+        {/* two columns: the window fits the screen without scrolling */}
+        <div class="ucard__cols">
+        <div class="ucard__col">
+        {u.kids ? (
+          <>
+            <div class="ucard__label">Возраст</div>
+            <div class="ucard__chips">
+              {[0, 6, 12, 16].map((age) => (
+                <button key={age} class={'chip' + (u.age === age ? ' chip--on' : '')} data-f tabIndex={-1}
+                  onClick={() => api.setUser(u.name, { age }).then(load, fail)}>{age}+</button>
+              ))}
+            </div>
+            <div class="muted">Только мультфильмы и семейное; фильмы — до {u.age ?? 12}+ (рейтинг TMDB), 18+ никогда</div>
+          </>
+        ) : null}
+        <div class="ucard__label">TorrServer</div>
+        <button class={'ucard__ts' + (tsOf[u.name] && !tsOf[u.name].url ? ' ucard__ts--none' : '')} data-f tabIndex={-1} onClick={() => setTsEdit(u)}>
+          <span class="ucard__lend-title">{!tsOf[u.name] ? 'Загрузка…' : tsOf[u.name].url
+            ? tsOf[u.name].url + (u.owner && tsOf[u.name].url === tsOf[u.name].default_url ? ' (из конфига)' : '')
+            : 'Не задан'}</span>
+          <span class="ucard__lend-note">
+            {tsOf[u.name]?.url
+              ? 'На всех его устройствах, где не задан свой' + (tsOf[u.name].backup_url ? ' · запасной: ' + tsOf[u.name].backup_url : '')
+              : 'Без него «Смотреть» не работает на его устройствах, где не задан свой. Нажмите, чтобы задать'}
+          </span>
+        </button>
+        {/* the admins' shared TV playlists and the radio: an admin has them all */}
+        {!u.admin ? (
+          <>
+            <div class="ucard__label">ТВ и радио</div>
+            <button class={'ucard__lend' + (tvTo[u.name] ? ' ucard__lend--on' : '')} data-f tabIndex={-1} onClick={() => toggleTv(u.name)}>
+              <span class="ucard__lend-title">Делиться плейлистами ТВ: {tvTo[u.name] ? 'да' : 'нет'}</span>
+              <span class="ucard__lend-note">
+                {tvTo[u.name]
+                  ? 'Общие плейлисты (Настройки → ТВ) есть на всех его устройствах. Ссылка на подписку ему не видна: каналы идут через сервер'
+                  : 'Включите — общие плейлисты появятся на всех его устройствах, а ссылка на подписку останется скрытой'}
+              </span>
+            </button>
+            <button class={'ucard__lend' + (radioTo[u.name] !== false ? ' ucard__lend--on' : '')} data-f tabIndex={-1} onClick={() => toggleRadio(u.name)}>
+              <span class="ucard__lend-title">Радио: {radioTo[u.name] !== false ? 'да' : 'нет'}</span>
+              <span class="ucard__lend-note">Станции сервера (Настройки → Радио)</span>
+            </button>
+          </>
+        ) : null}
+        {/* a children's profile has no private trackers at all: nothing to open to it */}
+        </div>
+        <div class="ucard__col">
+        <div class="ucard__label">Приватные трекеры</div>
+        {!u.kids && !u.admin ? (
+          <button class={'ucard__lend' + (lend[u.name] ? ' ucard__lend--on' : '')} data-f tabIndex={-1} onClick={() => toggleLend(u)}>
+            <span class="ucard__lend-title">Делиться аккаунтами сервера: {lend[u.name] ? 'да' : 'нет'}</span>
+            <span class="ucard__lend-note">
+              {lend[u.name]
+                ? 'Отмеченные приватные трекеры работают у него через ваши логины, пока он не впишет свой: его скачивания идут с вашего аккаунта и на ваш рейтинг'
+                : 'Без своего логина отмеченные приватные трекеры у него выключены. Включите — будут работать через ваши логины, а его скачивания пойдут на ваш рейтинг'}
+            </span>
+          </button>
+        ) : null}
+        {u.kids ? <div class="muted">У детского профиля нет приватных трекеров</div> : u.admin ? <div class="muted">Администратору открыты все{admins === 1 ? ' · единственный администратор' : ''}</div> : (
+          <div class="ucard__chips">
+            {priv.map((t) => <Chip key={t.id} t={t} onClick={() => toggleTracker(u, t)} />)}
+          </div>
+        )}
+        <div class="ucard__label">Публичные</div>
+        {u.admin ? <div class="muted">Открыты все</div> : (
+          <div class="ucard__chips">
+            {pub.map((t) => <Chip key={t.id} t={t} onClick={() => toggleTracker(u, t)} />)}
+          </div>
+        )}
+        </div>
+        </div>
+      </div>
+    )
+  }
   return (
     <div class="uadmin">
       <div class="uadmin__bar">
@@ -88,99 +190,32 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
         вписывает свой логин; отмеченные — с общим кешем и индексом, неотмеченные — только живой поиск его аккаунтом.
         Администраторам открыто всё, гостю — только публичные.
       </div>
-      <div class="uadmin__grid">
+      <div class="urows">
         {list.users.map((u) => {
-          const trackers = (access[u.name] || []).filter((t) => !t.locked) // locked: never to be opened to them (kids: 18+)
-          const priv = trackers.filter((t) => t.private)
-          const pub = trackers.filter((t) => !t.private)
+          const t = tsOf[u.name]
+          const meta = [
+            'TorrServer: ' + (!t ? '…' : t.url || 'не задан'),
+            u.kids ? 'до ' + (u.age ?? 12) + '+' : '',
+            lend[u.name] ? 'делится аккаунтами' : '',
+          ].filter(Boolean).join(' · ')
           return (
-            <div key={u.name} class="ucard">
-              <div class="ucard__head">
-                <button class="ucard__pic" data-f tabIndex={-1} onClick={() => setPicture(u)} title="Картинка">
-                  <Avatar spec={u.avatar} name={u.name} size={3.2} />
-                </button>
-                <span class="ucard__name">{u.name}{u.me ? <span class="muted"> · вы</span> : null}</span>
-                <span class={'ucard__role ucard__role--' + (u.admin ? 'admin' : u.kids ? 'kids' : 'user')}>{roleName(u)}</span>
-              </div>
-              <div class="ucard__actions">
-                <Button onClick={() => setEdit({ kind: 'rename', user: u })}>Имя</Button>
-                <Button onClick={() => setEdit({ kind: 'password', user: u })}>Пароль</Button>
-                <Button onClick={() => setDevicesOf(u)}>Устройства</Button>
-                <Button onClick={() => setHistoryOf(u)}>История</Button>
-                {(!u.admin || admins > 1) && !u.kids ? (
-                  <Button onClick={() => setEdit({ kind: 'role', user: u })}>{u.admin ? 'Сделать обычным' : 'Сделать админом'}</Button>
-                ) : null}
-                {!u.admin ? <Button onClick={() => setEdit({ kind: 'kids', user: u })}>{u.kids ? 'Сделать взрослым' : 'Сделать детским'}</Button> : null}
-                {!u.me && (!u.admin || admins > 1) ? <Button onClick={() => setEdit({ kind: 'remove', user: u })}>Удалить</Button> : null}
-              </div>
-              {u.kids ? (
-                <>
-                  <div class="ucard__label">Возраст</div>
-                  <div class="ucard__chips">
-                    {[0, 6, 12, 16].map((age) => (
-                      <button key={age} class={'chip' + (u.age === age ? ' chip--on' : '')} data-f tabIndex={-1}
-                        onClick={() => api.setUser(u.name, { age }).then(load, fail)}>{age}+</button>
-                    ))}
-                  </div>
-                  <div class="muted">Только мультфильмы и семейное; фильмы — до {u.age ?? 12}+ (рейтинг TMDB), 18+ никогда</div>
-                </>
-              ) : null}
-              <div class="ucard__label">TorrServer</div>
-              <button class={'ucard__ts' + (tsOf[u.name] && !tsOf[u.name].url ? ' ucard__ts--none' : '')} data-f tabIndex={-1} onClick={() => setTsEdit(u)}>
-                <span class="ucard__lend-title">{!tsOf[u.name] ? 'Загрузка…' : tsOf[u.name].url
-                  ? tsOf[u.name].url + (u.owner && tsOf[u.name].url === tsOf[u.name].default_url ? ' (из конфига)' : '')
-                  : 'Не задан'}</span>
-                <span class="ucard__lend-note">
-                  {tsOf[u.name]?.url
-                    ? 'На всех его устройствах, где не задан свой' + (tsOf[u.name].backup_url ? ' · запасной: ' + tsOf[u.name].backup_url : '')
-                    : 'Без него «Смотреть» не работает на его устройствах, где не задан свой. Нажмите, чтобы задать'}
-                </span>
-              </button>
-              {/* the admins' shared TV playlists and the radio: an admin has them all */}
-              {!u.admin ? (
-                <>
-                  <div class="ucard__label">ТВ и радио</div>
-                  <button class={'ucard__lend' + (tvTo[u.name] ? ' ucard__lend--on' : '')} data-f tabIndex={-1} onClick={() => toggleTv(u.name)}>
-                    <span class="ucard__lend-title">Делиться плейлистами ТВ: {tvTo[u.name] ? 'да' : 'нет'}</span>
-                    <span class="ucard__lend-note">
-                      {tvTo[u.name]
-                        ? 'Общие плейлисты (Настройки → ТВ) есть на всех его устройствах. Ссылка на подписку ему не видна: каналы идут через сервер'
-                        : 'Включите — общие плейлисты появятся на всех его устройствах, а ссылка на подписку останется скрытой'}
-                    </span>
-                  </button>
-                  <button class={'ucard__lend' + (radioTo[u.name] !== false ? ' ucard__lend--on' : '')} data-f tabIndex={-1} onClick={() => toggleRadio(u.name)}>
-                    <span class="ucard__lend-title">Радио: {radioTo[u.name] !== false ? 'да' : 'нет'}</span>
-                    <span class="ucard__lend-note">Станции сервера (Настройки → Радио)</span>
-                  </button>
-                </>
-              ) : null}
-              {/* a children's profile has no private trackers at all: nothing to open to it */}
-              <div class="ucard__label">Приватные трекеры</div>
-              {!u.kids && !u.admin ? (
-                <button class={'ucard__lend' + (lend[u.name] ? ' ucard__lend--on' : '')} data-f tabIndex={-1} onClick={() => toggleLend(u)}>
-                  <span class="ucard__lend-title">Делиться аккаунтами сервера: {lend[u.name] ? 'да' : 'нет'}</span>
-                  <span class="ucard__lend-note">
-                    {lend[u.name]
-                      ? 'Отмеченные приватные трекеры работают у него через ваши логины, пока он не впишет свой: его скачивания идут с вашего аккаунта и на ваш рейтинг'
-                      : 'Без своего логина отмеченные приватные трекеры у него выключены. Включите — будут работать через ваши логины, а его скачивания пойдут на ваш рейтинг'}
-                  </span>
-                </button>
-              ) : null}
-              {u.kids ? <div class="muted">У детского профиля нет приватных трекеров</div> : u.admin ? <div class="muted">Администратору открыты все{admins === 1 ? ' · единственный администратор' : ''}</div> : (
-                <div class="ucard__chips">
-                  {priv.map((t) => <Chip key={t.id} t={t} onClick={() => toggleTracker(u, t)} />)}
-                </div>
-              )}
-              <div class="ucard__label">Публичные</div>
-              {u.admin ? <div class="muted">Открыты все</div> : (
-                <div class="ucard__chips">
-                  {pub.map((t) => <Chip key={t.id} t={t} onClick={() => toggleTracker(u, t)} />)}
-                </div>
-              )}
-            </div>
+            <button key={u.name} class="dev urow" data-f tabIndex={-1} onClick={() => setOpen(u.name)}>
+              <Avatar spec={u.avatar} name={u.name} size={2.2} />
+              <span class="dev__text">
+                <span class="dev__name">{u.name}{u.me ? <span class="dev__this">вы</span> : null}</span>
+                <span class={'dev__meta' + (t && !t.url ? ' urow__warn' : '')}>{meta}</span>
+              </span>
+              <span class="dev__tags"><span class={'dev__tag urow__role--' + (u.admin ? 'admin' : u.kids ? 'kids' : 'user')}>{roleName(u)}</span></span>
+            </button>
           )
         })}
       </div>
+      {openUser ? (
+        <Modal settings wide onClose={() => setOpen('')}>
+          {card(openUser)}
+          <div class="settings__buttons"><Button onClick={() => setOpen('')}>Закрыть</Button></div>
+        </Modal>
+      ) : null}
       {devicesOf ? (
         <Modal settings title={devicesOf.name === '*' ? 'Все устройства' : 'Устройства: ' + devicesOf.name} onClose={() => setDevicesOf(null)}>
           <div class="muted">Здесь — то, что у каждого устройства своё: TorrServer поверх пользовательского, плейлисты ТВ и синхронизация. Устройство возьмёт их в течение пары минут.</div>
