@@ -8,6 +8,15 @@ export function WatchBar({ part }: { part: number }) {
   return <div class="wbar"><i class={part >= 1 ? 'wbar--done' : ''} style={{ width: Math.max(4, Math.min(100, part * 100)) + '%' }} /></div>
 }
 
+// Check: a watched one's mark in its picture's top right corner — a poster, an episode's frame, a release's file
+export function Check({ small }: { small?: boolean }) {
+  return (
+    <span class={'wcheck' + (small ? ' wcheck--small' : '')} title="Просмотрено">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z" /></svg>
+    </span>
+  )
+}
+
 // MarkMenu: a long press on an episode — watched, or not watched (its progress and resume point gone)
 export function MarkMenu({ title, part, onDone, onClear, onClose }: {
   title: string; part: number; onDone?: () => void; onClear: () => void; onClose: () => void

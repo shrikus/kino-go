@@ -13,7 +13,7 @@ import { framed } from './shell'
 // With syncing off, the history and the resume points stay on the device, per user (kg_history@anna): one who
 // switches to a child's profile here must not leave their history to it. The plain key is the copy of the account's
 // document (syncing on) — always the current user's: it goes away when another user comes (sync).
-const perUser = ['history', 'timecodes', 'searches', 'episodes']
+const perUser = ['history', 'timecodes', 'searches', 'episodes', 'seen']
 let me = localStorage.getItem('kg_user') || ''
 const scoped = (key: string) => (perUser.includes(key) && me && !deviceSync.on() ? 'kg_' + key + '@' + me : '')
 
@@ -143,6 +143,7 @@ export const history = {
     w.done = true
     w.hidden = true
     write('history', list)
+    seenMarks.set(i, true)
   },
   // remove: out of the history altogether
   remove(i: Item) {
@@ -155,6 +156,21 @@ export const history = {
     if (!w || w.done) return
     w.done = true
     write('history', list)
+  },
+}
+
+// seenMarks: a title marked watched, or its mark taken off, by the viewer (a long OK on its poster) — over what the
+// history says (ui/seen.ts) until it is played to the end again. By the title, the latest 2000
+export const seenMarks = {
+  get: (i: { type: string; id: number | string }): { on: boolean; at: number } | undefined =>
+    read<Record<string, { on: boolean; at: number }>>('seen', {})[i.type + ':' + i.id],
+  set(i: { type: string; id: number | string }, on: boolean) {
+    const all = { ...read<Record<string, { on: boolean; at: number }>>('seen', {}) }
+    all[i.type + ':' + i.id] = { on, at: Date.now() }
+    const keys = Object.keys(all)
+    if (keys.length > 2000) keys.sort((a, b) => all[a].at - all[b].at).slice(0, keys.length - 2000).forEach((k) => delete all[k])
+    write('seen', all)
+    window.dispatchEvent(new Event('kg-seen'))
   },
 }
 
@@ -533,7 +549,7 @@ type Kind = 'settings' | 'bookmarks' | 'history' | 'timecodes' | 'tv'
 const parts: Record<Kind, string[]> = {
   settings: ['settings'],
   bookmarks: ['bookmarks'],
-  history: ['history', 'searches', 'started', 'episodes'], // what they watched, started and looked for: syncing off keeps them on the device
+  history: ['history', 'searches', 'started', 'episodes', 'seen'], // what they watched, started and looked for: syncing off keeps them on the device
   timecodes: ['timecodes'],
   tv: ['tv'],
 }

@@ -4,7 +4,7 @@ import { api, ApiError, sizeText, type Item, type Person, type KinoDBCounts, typ
 import { torr } from '../torr'
 import { bookmarks, history, searches } from '../store'
 import { IconHistory } from '../ui/icons'
-import { Button, Grid, Measured, Modal, Placeholder, Spinner } from '../ui/parts'
+import { Button, Grid, SeenButton, Measured, Modal, Placeholder, Spinner } from '../ui/parts'
 import { go } from '../router'
 import { focus } from '../nav'
 import { PersonTile } from './lists'
@@ -103,7 +103,6 @@ export function Library({ tab, active }: { tab: 'bookmarks' | 'history'; active:
     setMenuOf(null)
     refresh((n) => n + 1)
   }
-  const done = menuOf && tab === 'history' ? !!(history.last(menuOf) || {}).done : false
   // series: when their next episode comes (a new one: lit), or that they are over
   const [notes, setNotes] = useState<Record<string, { text: string; hot?: boolean }>>({})
   const tvIds = items.filter((i) => i.type === 'tv').map((i) => i.id)
@@ -131,8 +130,11 @@ export function Library({ tab, active }: { tab: 'bookmarks' | 'history'; active:
         <Modal title={menuOf.title} onClose={() => setMenuOf(null)}>
           {tab === 'history' ? <>
             <Button autofocus onClick={act((i) => history.remove(i))}>Удалить из истории</Button>
-            {!done ? <Button onClick={act((i) => history.seen(i))}>Отметить просмотренным</Button> : null}
-          </> : <Button autofocus onClick={act((i) => bookmarks.toggle(i))}>Убрать из закладок</Button>}
+            <SeenButton item={menuOf} onDone={() => setMenuOf(null)} />
+          </> : <>
+            <Button autofocus onClick={act((i) => bookmarks.toggle(i))}>Убрать из закладок</Button>
+            <SeenButton item={menuOf} onDone={() => setMenuOf(null)} />
+          </>}
         </Modal>
       ) : null}
     </div>

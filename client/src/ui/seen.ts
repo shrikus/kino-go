@@ -1,0 +1,117 @@
+// What a poster marks watched (a check in its corner): a film played to the end, a series whose last episode out was
+// played to the end, and what the viewer marked watched by hand. A series' last episode out: its next one airs later
+// (KinoDB's schedule), else — no date known, or the series is over — the last one of its card's last season. A new
+// episode out takes the check away again.
+import { useEffect, useState } from 'preact/hooks'
+import { api, type Item } from '../api'
+import { history, seenMarks, type Watched } from '../store'
+
+type Next = { date?: string; s?: number; e?: number; ended?: boolean }
+
+// caughtUp: the series' finished episode is the last one out — the next airs later
+export function caughtUp(w: { season?: number; episode?: number }, next?: Next): boolean {
+  if (!next || !w.episode) return false
+  const today = new Date().toISOString().slice(0, 10)
+  if (next.date && next.date > today && next.s && next.e) {
+    const s = w.season || next.s
+    return s > next.s || (s === next.s && w.episode >= next.e - 1)
+  }
+  return false
+}
+
+// what was asked of the series, kept for an hour: the next episode, the card's last episode
+const HOUR = 3600 * 1000
+const nexts = new Map<string, { v?: Next; at: number }>()
+const lasts = new Map<string, { v?: [number, number]; at: number }>()
+const fresh = (x?: { at: number }) => !!x && Date.now() - x.at < HOUR
+let asking = false
+
+const key = (i: { type: string; id: number | string }) => i.type + ':' + i.id
+
+function seriesDone(w: Watched): boolean | undefined {
+  const id = String(w.item.id)
+  const n = nexts.get(id)
+  if (!fresh(n)) return undefined
+  if (n!.v && n!.v.date && caughtUp(w, n!.v)) return true
+  const today = new Date().toISOString().slice(0, 10)
+  if (n!.v && n!.v.date && n!.v.date > today) return false // the next one airs later and this is not the one before
+  const l = lasts.get(id)
+  if (!fresh(l)) return undefined
+  if (!l!.v || !w.episode) return false
+  const s = w.season || 1
+  return s > l!.v[0] || (s === l!.v[0] && w.episode >= l!.v[1])
+}
+
+// ask: the series not known yet — their next episodes in one request, then the cards of those with no date ahead
+async function ask(list: Watched[]) {
+  if (asking) return
+  asking = true
+  try {
+    const need = list.filter((w) => !fresh(nexts.get(String(w.item.id))))
+    if (need.length) {
+      const r = await api.nextEpisodes(need.map((w) => w.item.id)).catch(() => ({} as Record<string, Next>))
+      const at = Date.now()
+      for (const w of need) nexts.set(String(w.item.id), { v: r[String(w.item.id)], at })
+    }
+    const today = new Date().toISOString().slice(0, 10)
+    for (const w of list) {
+      const id = String(w.item.id)
+      const n = nexts.get(id)
+      if (n && n.v && n.v.date && n.v.date > today) continue // decided by the schedule
+      if (fresh(lasts.get(id))) continue
+      const c = await api.card('tv', w.item.id).catch(() => null)
+      const ss = ((c && c.seasons) || []).filter((x) => x.n > 0 && x.episodes > 0)
+      const last = ss.length ? ss.reduce((a, b) => (b.n > a.n ? b : a)) : null
+      lasts.set(id, { v: last ? [last.n, last.episodes] : undefined, at: Date.now() })
+    }
+  } finally {
+    asking = false
+  }
+  window.dispatchEvent(new Event('kg-seen'))
+}
+
+// the index of what is marked, made again when the history changes (read() hands the same array back until then)
+let made: { from: Watched[]; set: Set<string>; at: number } | null = null
+function index(): Set<string> {
+  const from = history.list()
+  if (made && made.from === from && Date.now() - made.at < HOUR) return made.set
+  const set = new Set<string>()
+  const series: Watched[] = []
+  for (const w of from) {
+    if (!w.done) continue
+    else if (w.item.type !== 'tv') set.add(key(w.item))
+    else if (typeof w.item.id === 'number' || String(w.item.id).startsWith('kp-')) series.push(w)
+  }
+  let unknown: Watched[] = []
+  for (const w of series.slice(0, 30)) {
+    const d = seriesDone(w)
+    if (d) set.add(key(w.item))
+    else if (d === undefined) unknown.push(w)
+  }
+  if (unknown.length) ask(unknown) // answered: 'kg-seen' makes it again
+  else made = { from, set, at: Date.now() }
+  return set
+}
+
+window.addEventListener('kg-seen', () => { made = null })
+
+// isSeen: the viewer's own mark first (unless the title was started again after it), else what the history says
+export function isSeen(i: Item): boolean {
+  const m = seenMarks.get(i)
+  if (m) {
+    const w = history.last(i)
+    if (!w || w.at < m.at) return m.on
+  }
+  return index().has(key(i))
+}
+
+// useSeen: whether a poster's title is marked watched; redrawn when the series' answers come
+export function useSeen(i: Item): boolean {
+  const [, redraw] = useState(0)
+  useEffect(() => {
+    const f = () => redraw((n) => n + 1)
+    window.addEventListener('kg-seen', f)
+    return () => window.removeEventListener('kg-seen', f)
+  }, [])
+  return isSeen(i)
+}

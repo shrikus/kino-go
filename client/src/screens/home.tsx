@@ -6,6 +6,7 @@ import { arrangeBy, homeRows } from '../menu'
 import { Button, Modal, Row, Spinner } from '../ui/parts'
 import { ErrorView } from '../ui/errors'
 import { resumeOf } from './card'
+import { caughtUp } from '../ui/seen'
 
 // Home is the home screen, or a catalog section (cat): rows of posters over the background gradient
 
@@ -191,14 +192,3 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
   )
 }
 
-// caughtUp: the series' finished episode is the last one out — the next airs later (or, the series ended, none is
-// after it as far as the guide knows)
-function caughtUp(w: { season?: number; episode?: number }, next?: { date?: string; s?: number; e?: number; ended?: boolean }): boolean {
-  if (!next || !w.episode) return false
-  const today = new Date().toISOString().slice(0, 10)
-  if (next.date && next.date > today && next.s && next.e) {
-    const s = w.season || next.s
-    return s > next.s || (s === next.s && w.episode >= next.e - 1)
-  }
-  return false
-}

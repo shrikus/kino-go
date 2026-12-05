@@ -6,31 +6,40 @@ import { enterModal, ensureFocus, focus, focused, pushBack } from '../nav'
 import { isTV } from '../platform'
 import { go } from '../router'
 import { Layered } from './layer'
+import { isSeen, useSeen } from './seen'
+import { Check } from './watched'
+import { seenMarks } from '../store'
 
 // onMenu: what a long OK, a right click or a long touch opens for this poster (a row's own actions)
 // late: past what a screen shows of its row — loaded now too, after the ones in sight
 export function Poster({ item, onFocus, wide, note, onMenu, late, autofocus }: { item: Item; onFocus?: (i: Item) => void; wide?: boolean; note?: { text: string; hot?: boolean }; onMenu?: (i: Item) => void; late?: boolean; autofocus?: boolean }) {
   const src = wide ? img(sized('backdrop', 'w500'), item.backdrop || item.poster) : img(rowPoster(), item.poster)
-  const menu = useRef(onMenu)
-  menu.current = onMenu
+  // a row with no menu of its own: a long OK marks the title watched, or takes the mark off
+  const [own, setOwn] = useState(false)
+  const open = onMenu || (() => setOwn(true))
+  const menu = useRef(open)
+  menu.current = open
+  const seen = useSeen(item)
   return (
-    <div class={'poster' + (wide ? ' poster--wide' : '')} data-f tabIndex={-1} data-autofocus={autofocus ? '' : undefined}
+    <>
+    <div class={'poster' + (wide ? ' poster--wide' : '') + (seen ? ' poster--seen' : '')} data-f tabIndex={-1} data-autofocus={autofocus ? '' : undefined}
       ref={(el) => {
-        if (el && onMenu && !(el as any).__menu) {
+        if (el && !(el as any).__menu) {
           ;(el as any).__menu = true
           el.addEventListener('longpress', () => menu.current && menu.current(item))
         }
       }}
-      onContextMenu={onMenu ? (e) => {
+      onContextMenu={(e) => {
         e.preventDefault()
-        onMenu(item)
-      } : undefined}
+        open(item)
+      }}
       onClick={() => go({ name: 'card', item })} onFocus={() => onFocus && onFocus(item)}>
       <div class="poster__img">
         {src ? <img src={src} decoding="async" alt="" {...(late ? { fetchpriority: 'low' } : {})} /> : null}
         {/* the placeholder: seen when there is no picture, or it did not load (imgFallback hides it then) */}
         <div class="poster__noimg"><span class="poster__noimg-icon" /><span class="poster__noimg-title">{item.title}</span></div>
         {item.rating ? <span class="poster__rating" title="TMDB">{item.rating.toFixed(1)}</span> : null}
+        {seen ? <Check /> : null}
         {note ? <span class={'poster__note' + (note.hot ? ' poster__note--hot' : '')}>{note.text}</span>
           : item.type === 'tv' ? <span class="poster__tv">Сериал</span> : null}
       </div>
@@ -38,6 +47,18 @@ export function Poster({ item, onFocus, wide, note, onMenu, late, autofocus }: {
       <div class="poster__year">{item.year}</div>
       {item.role ? <div class="poster__role">{item.role}</div> : null}
     </div>
+    {own ? <Modal title={item.title} onClose={() => setOwn(false)}><SeenButton item={item} autofocus onDone={() => setOwn(false)} /></Modal> : null}
+    </>
+  )
+}
+
+// SeenButton: a poster's menu item — mark the title watched (a check on its poster), or take the mark off
+export function SeenButton({ item, autofocus, onDone }: { item: Item; autofocus?: boolean; onDone: () => void }) {
+  const on = isSeen(item)
+  return (
+    <Button autofocus={autofocus} icon={on ? undefined : '✓'} onClick={() => { seenMarks.set(item, !on); onDone() }}>
+      {on ? 'Снять отметку «просмотрено»' : 'Отметить просмотренным'}
+    </Button>
   )
 }
 
