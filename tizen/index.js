@@ -419,7 +419,7 @@
         onstreamcompleted: function () { if (live()) stop('playback_completion'); },
         onerror: function (type) { if (!live()) return; mark('avplay-error:' + type); if (!tryAlt()) fail('Телевизор не смог воспроизвести: ' + type, type); },
         onsubtitlechange: function (duration, text) {
-          subs.textContent = text || '';
+          subs.textContent = subText(text);
           clearTimeout(subs.timer);
           subs.timer = setTimeout(function () { subs.textContent = ''; }, +duration || 3000);
         }
@@ -457,6 +457,17 @@
       mark('avplay-open:' + e.message);
       if (!tryAlt()) fail('Телевизор не смог открыть поток: ' + e.message, e.message);
     }
+  }
+
+  // subText: a subtitle line as AVPlay hands it — an SRT's markup still in (<br>, <i>, <font color>, {\an8}): its line
+  // breaks kept, the rest dropped, the entities read
+  function subText(t) {
+    return String(t || '')
+      .replace(/<br\s*\/?>|\\N/gi, '\n')
+      .replace(/<[^>]*>/g, '')
+      .replace(/\{\\[^}]*\}/g, '')
+      .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+      .replace(/[ \t]+\n/g, '\n').trim();
   }
 
   // tryAlt: the other address, once (an error comes again from it: it fails as usual)
