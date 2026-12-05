@@ -126,6 +126,36 @@
     try { frame.contentWindow.postMessage(msg, clientOrigin || originOf(server)); } catch (e) { /* gone */ }
   }
 
+  // ours: a page of the server the viewer chose (its host; the scheme and port may have changed on a redirect) —
+  // only it may have this page make requests for it: a site the frame wandered to must not reach the home network
+  var hostOf = function (u) { return u.replace(/^https?:\/\//i, '').replace(/[/:].*$/, '').toLowerCase(); };
+  var ours = function (origin) { return !!server && hostOf(origin) === hostOf(server); };
+
+  // proxyFetch: a request the client's https page may not make (an http TorrServer: the mixed-content rule), made
+  // from this page, which no such rule binds; the whole answer goes back as an ArrayBuffer (fetched)
+  var fetches = {};
+  function proxyFetch(d) {
+    var id = d.id, x = new XMLHttpRequest();
+    var done = function (msg) {
+      if (!fetches[id]) return;
+      delete fetches[id];
+      msg.kg = 'fetched';
+      msg.id = id;
+      toClient(msg);
+    };
+    fetches[id] = x;
+    try {
+      x.open(d.method === 'POST' ? 'POST' : 'GET', d.url, true);
+      x.responseType = 'arraybuffer';
+      var h = d.headers && typeof d.headers === 'object' ? d.headers : {};
+      for (var k in h) if (Object.prototype.hasOwnProperty.call(h, k) && typeof h[k] === 'string') x.setRequestHeader(k, h[k]);
+      x.onload = function () { done({ status: x.status, body: x.response }); };
+      x.onerror = function () { done({ error: 'network' }); };
+      x.ontimeout = function () { done({ error: 'timeout' }); };
+      x.send(typeof d.body === 'string' ? d.body : null);
+    } catch (err) { done({ error: String((err && err.message) || err) }); }
+  }
+
   window.addEventListener('message', function (e) {
     if (!server || e.source !== frame.contentWindow) return; // our frame only (whatever it was redirected to)
     if (e.data && e.data.kg === 'hello') clientOrigin = e.origin;
@@ -133,7 +163,7 @@
     var d = e.data || {};
     if (d.kg === 'hello') {
       shellSeen = true;
-      toClient({ kg: 'shell', avplay: !!avplay });
+      toClient({ kg: 'shell', avplay: !!avplay, fetch: ours(e.origin) });
       mark('hello:avplay=' + !!avplay);
     } else if (d.kg === 'play' && avplay && typeof d.url === 'string') {
       play(d.url, String(d.title || ''), +d.position || 0, typeof d.alt === 'string' ? d.alt : '',
@@ -148,6 +178,12 @@
       drawCtl();
     } else if (d.kg === 'exit') {
       exitApp();
+    } else if (d.kg === 'fetch' && ours(e.origin) && typeof d.url === 'string' && /^https?:\/\//i.test(d.url)) {
+      proxyFetch(d);
+    } else if (d.kg === 'fetch-abort' && fetches[d.id]) {
+      var x = fetches[d.id];
+      delete fetches[d.id];
+      try { x.abort(); } catch (err) { /* done already */ }
     }
   });
 

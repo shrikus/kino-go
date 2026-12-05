@@ -9,6 +9,7 @@
 // Access, after the viewer allows it); Safari never does. A TorrServer for browsers should be https.
 import { api, ApiError, type PlayResult, type Probe, type TorrentFile, type TorrentStat, type Tracks, type TsTorrent } from './api'
 import { deviceTS } from './store'
+import { shellReady, tvShell } from './shell'
 
 interface Target {
   url: string // the API
@@ -42,10 +43,24 @@ export function local(base: string): RequestInit {
   }
 }
 
+// mixed: an https page and an http address — the browser's mixed-content rule refuses such a request
+const mixed = (url: string) => location.protocol === 'https:' && url.startsWith('http:')
+
 // mixedBlocked: this page may not call that address at all (https page, http address, not a home one Chrome lets
 // through) — said plainly instead of a bare "Load failed". Our Android app allows it (its WebView's mixed content
-// on): there an address that does not answer is TorrServer's own doing.
-export const mixedBlocked = (base: string) => !(window as any).AndroidJS && location.protocol === 'https:' && base.startsWith('http:')
+// on), our Samsung TV app makes such requests itself (tsFetch): there an address that does not answer is
+// TorrServer's own doing.
+export const mixedBlocked = (base: string) => !(window as any).AndroidJS && !tvShell.proxies() && mixed(base)
+
+// tsFetch: fetch for a TorrServer — an http one from this https page in our Samsung TV app goes through the app's
+// own page (no mixed-content rule binds it: shell.ts); the whole answer at once, no streaming
+export async function tsFetch(url: string, init?: RequestInit): Promise<Response> {
+  if (mixed(url)) {
+    await shellReady
+    if (tvShell.proxies()) return tvShell.fetch(url, init)
+  }
+  return fetch(url, init)
+}
 
 // httpsTwin: the https address a browser needs for this http TorrServer (null: it needs none) — an https page and an
 // http address other than this computer's own (http://localhost is let through; a home address is not, but by
@@ -110,7 +125,7 @@ async function answers(t: Target): Promise<boolean> {
   const stop = new AbortController()
   const timer = setTimeout(() => stop.abort(), 3000)
   try {
-    const r = await fetch(t.url + '/echo', { headers: headers(t), signal: stop.signal, credentials: 'omit', ...local(t.url) })
+    const r = await tsFetch(t.url + '/echo', { headers: headers(t), signal: stop.signal, credentials: 'omit', ...local(t.url) })
     return r.ok || r.status === 401
   } catch {
     return false
@@ -122,6 +137,7 @@ async function answers(t: Target): Promise<boolean> {
 // target: this device's own TorrServer, else the user's as the server tells this client to reach it — their backup
 // one when the first does not answer and it does (null: none set)
 export async function target(): Promise<Target | null> {
+  await shellReady // whether the TV app makes http requests for this page decides which address (fromWhere)
   const d = deviceTS.get()
   if (d.url) {
     return { url: d.url, stream: withLogin(d.player || d.url, d.user, d.password), auth: d.user ? basic(d.user, d.password) : undefined, device: true }
@@ -183,7 +199,7 @@ export async function withScheme(typed: string): Promise<string> {
     const stop = new AbortController()
     const timer = setTimeout(() => stop.abort(), 4000)
     try {
-      const r = await fetch(url + '/echo', { signal: stop.signal, credentials: 'omit', ...local(url) })
+      const r = await tsFetch(url + '/echo', { signal: stop.signal, credentials: 'omit', ...local(url) })
       const v = (await r.text()).trim()
       if ((r.ok && v && !v.startsWith('<')) || r.status === 401) return url // 401: it is there, it asks for a login
     } catch { /* not this way */ } finally {
@@ -237,7 +253,7 @@ export async function streamCheck(stream: string, type: string): Promise<string>
   const stop = new AbortController()
   const t = setTimeout(() => stop.abort(), 10000)
   try {
-    const r = await fetch(u.toString(), { headers: user ? { Authorization: basic(user, pass) } : {}, credentials: 'omit', signal: stop.signal, ...local(base) })
+    const r = await tsFetch(u.toString(), { headers: user ? { Authorization: basic(user, pass) } : {}, credentials: 'omit', signal: stop.signal, ...local(base) })
     if (r.status === 401 || r.status === 403) return `TorrServer по адресу ${where} не пустил плеер телевизора (HTTP ${r.status}): проверьте логин и пароль TorrServer в настройках`
     if (!r.ok) return `TorrServer по адресу ${where} ответил HTTP ${r.status}`
     return `TorrServer по адресу ${where} отвечает, а плеер телевизора не открыл файл (${type}). Попробуйте другую раздачу`
@@ -250,7 +266,7 @@ export async function streamCheck(stream: string, type: string): Promise<string>
 
 async function get(t: Target, path: string, signal?: AbortSignal): Promise<Response> {
   try {
-    return await fetch(t.url + path, { headers: headers(t), signal, credentials: 'omit', ...local(t.url) })
+    return await tsFetch(t.url + path, { headers: headers(t), signal, credentials: 'omit', ...local(t.url) })
   } catch (e) {
     throw unreachable(t, e)
   }
@@ -259,7 +275,7 @@ async function get(t: Target, path: string, signal?: AbortSignal): Promise<Respo
 async function call<T>(t: Target, path: string, body: unknown, signal?: AbortSignal): Promise<T> {
   let r: Response
   try {
-    r = await fetch(t.url + path, { method: 'POST', headers: headers(t, true), body: JSON.stringify(body), signal, credentials: 'omit', ...local(t.url) })
+    r = await tsFetch(t.url + path, { method: 'POST', headers: headers(t, true), body: JSON.stringify(body), signal, credentials: 'omit', ...local(t.url) })
   } catch (e) {
     throw unreachable(t, e)
   }

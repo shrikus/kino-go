@@ -9,7 +9,7 @@ import { roleName } from '../role'
 import { UsersAdmin } from './users'
 import { Devices } from './devices'
 import { Avatar, AvatarPicker, WhoWatches } from '../ui/avatar'
-import { homeIP, local, reset as torrReset, target, torr, withScheme, type TsStatus, httpsTwin, loginOf } from '../torr'
+import { homeIP, local, reset as torrReset, target, torr, tsFetch, withScheme, type TsStatus, httpsTwin, loginOf } from '../torr'
 import { defaults, deviceTS, probeOn, settings, trailerDelay, tvPlaylists, type DeviceTS, type Settings as S, type TvPlaylist } from '../store'
 import { openAll, renameChannels } from '../tvlist'
 import { canOpenLinks, externals, openLink } from '../external'
@@ -115,7 +115,7 @@ async function probeEcho(base: string): Promise<FoundTS | null> {
   const stop = new AbortController()
   const timer = setTimeout(() => stop.abort(), 800) // at home a TorrServer answers in milliseconds
   try {
-    const resp = await fetch(base + '/echo', { signal: stop.signal, cache: 'no-store', credentials: 'omit', ...local(base) } as RequestInit)
+    const resp = await tsFetch(base + '/echo', { signal: stop.signal, cache: 'no-store', credentials: 'omit', ...local(base) } as RequestInit)
     if (resp.status === 401) return { url: base, version: '', login: true }
     const v = (await resp.text()).trim()
     return resp.ok && v && v.length < 64 && !v.startsWith('<') ? { url: base, version: v, login: false } : null
@@ -171,7 +171,7 @@ async function loopbackVersion(): Promise<string> {
   const stop = new AbortController()
   const timer = setTimeout(() => stop.abort(), 2500)
   try {
-    const r = await fetch(LOOPBACK + '/echo', { signal: stop.signal, cache: 'no-store', ...local(LOOPBACK) } as RequestInit)
+    const r = await tsFetch(LOOPBACK + '/echo', { signal: stop.signal, cache: 'no-store', ...local(LOOPBACK) } as RequestInit)
     return r.ok ? (await r.text()).trim() || 'TorrServer' : r.status === 401 ? 'с паролем' : ''
   } catch {
     return ''
