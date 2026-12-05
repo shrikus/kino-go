@@ -162,6 +162,16 @@ func TestUsers(t *testing.T) {
 	if w := call(h, "GET", "/api/me/history", "", nginx, outside, boss); w.Body.String() != "null" {
 		t.Fatalf("boss sees anna's history: %s", w.Body)
 	}
+	// an admin reads somebody's history (their card); a user does not
+	if w := call(h, "GET", "/api/users/anna/history", "", nginx, outside, boss); w.Body.String() != "[1,2]" {
+		t.Fatalf("admin reads anna's history: %d %s", w.Code, w.Body)
+	}
+	if w := call(h, "GET", "/api/users/boss/history", "", nginx, outside, anna); w.Code != 403 {
+		t.Fatalf("a user reads another's history: %d", w.Code)
+	}
+	if w := call(h, "GET", "/api/users/nobody/history", "", nginx, outside, boss); w.Code != 404 {
+		t.Fatalf("history of nobody: %d", w.Code)
+	}
 	// a key acts as its user
 	g := a.user("anna")
 	if v, ok := a.UserByKey(g.Key); !ok || v.Name != "anna" || v.Admin {

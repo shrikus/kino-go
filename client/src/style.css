@@ -1271,6 +1271,20 @@ html.theme-light {
 .ucard__lend--on { background: rgba(239, 83, 80, 0.2); border-color: var(--bad); }
 .ucard__lend-title { font-weight: 800; font-size: 0.95rem; }
 .ucard__lend-note { font-size: 0.8rem; line-height: 1.3; color: var(--soft); }
+/* a user's TorrServer: neutral (the red above is for the owner's accounts lent); none set — the warning colour text */
+.ucard__ts { display: flex; flex-direction: column; gap: 0.2rem; padding: 0.55rem 0.8rem; border-radius: var(--radius); text-align: left;
+  background: var(--surface2); color: var(--text); min-width: 0; }
+.ucard__ts .ucard__lend-title { overflow-wrap: anywhere; }
+.ucard__ts--none .ucard__lend-title { color: var(--bad); }
+.ucard__ts.focused, .ucard__ts:hover { background: var(--text); color: var(--on-focus); }
+.ucard__ts.focused .ucard__lend-title, .ucard__ts:hover .ucard__lend-title, .ucard__ts.focused .ucard__lend-note, .ucard__ts:hover .ucard__lend-note { color: var(--on-focus); }
+.uhist { display: flex; flex-direction: column; gap: 0.3rem; margin: 0.6rem 0; min-width: 0; max-width: 100%; }
+.uhist__row { min-width: 0; max-width: 100%; overflow: hidden; padding: 0.5rem 0.7rem; border-radius: 0.5rem; background: rgba(255, 255, 255, 0.04); }
+.uhist__row.focused, .uhist__row:hover { background: rgba(255, 255, 255, 0.14); }
+.uhist__title { font-weight: 600; }
+.uhist__ep { color: var(--soft); font-weight: 400; }
+.uhist__done { color: var(--muted); font-weight: 400; }
+.uhist__meta { font-size: 0.8rem; margin-top: 0.15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ucard__lend.focused, .ucard__lend:hover { background: var(--bad); color: #fff; }
 .ucard__lend.focused .ucard__lend-note, .ucard__lend:hover .ucard__lend-note { color: #fff; }
 .ucard__pub { font-size: 0.9rem; }

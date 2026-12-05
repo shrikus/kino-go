@@ -2,8 +2,9 @@
 // private trackers are open to them (public ones are open to everybody; admins have all). Below: the guest login
 // and the home network's pass.
 import { useEffect, useState } from 'preact/hooks'
-import { api, type AuthState, type TrackerAccess, type UserEntry } from '../api'
+import { api, type AuthState, type TrackerAccess, type TsSettings, type UserEntry } from '../api'
 import { roleName } from '../role'
+import type { Watched } from '../store'
 import { Button, Modal, SecretInput, Spinner } from '../ui/parts'
 import { Avatar, AvatarPicker } from '../ui/avatar'
 import { Devices } from './devices'
@@ -20,6 +21,10 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
   const [edit, setEdit] = useState<Edit | null>(null)
   const [picture, setPicture] = useState<UserEntry | null>(null)
   const [devicesOf, setDevicesOf] = useState<UserEntry | null>(null)
+  // each user's own TorrServer (the same on all their devices; a device may have its own over it)
+  const [tsOf, setTsOf] = useState<Record<string, TsSettings>>({})
+  const [tsEdit, setTsEdit] = useState<UserEntry | null>(null)
+  const [historyOf, setHistoryOf] = useState<UserEntry | null>(null)
   const fail = (e: unknown) => flash(String((e as Error).message || e))
 
   const load = async () => {
@@ -30,7 +35,10 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
     const lent: Record<string, boolean> = {}
     const tv: Record<string, boolean> = {}
     const radio: Record<string, boolean> = {}
+    const ts: Record<string, TsSettings> = {}
     await Promise.all([...l.users.map(async (u) => {
+      const t = await api.tsSettings(u.me ? undefined : u.name).catch(() => null)
+      if (t) ts[u.name] = t
       all[u.name] = await api.trackerAccess(u.name).catch(() => [])
       if (!u.admin && !u.kids) lent[u.name] = (await api.trackerLend(u.name).catch(() => ({ on: false }))).on
       if (!u.admin) {
@@ -42,6 +50,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
     setLend(lent)
     setTvTo(tv)
     setRadioTo(radio)
+    setTsOf(ts)
   }
 
   // lending the server's accounts switches the user's private trackers on (their defaults): their chips change too
@@ -97,6 +106,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
                 <Button onClick={() => setEdit({ kind: 'rename', user: u })}>Имя</Button>
                 <Button onClick={() => setEdit({ kind: 'password', user: u })}>Пароль</Button>
                 <Button onClick={() => setDevicesOf(u)}>Устройства</Button>
+                <Button onClick={() => setHistoryOf(u)}>История</Button>
                 {(!u.admin || admins > 1) && !u.kids ? (
                   <Button onClick={() => setEdit({ kind: 'role', user: u })}>{u.admin ? 'Сделать обычным' : 'Сделать админом'}</Button>
                 ) : null}
@@ -115,6 +125,17 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
                   <div class="muted">Только мультфильмы и семейное; фильмы — до {u.age ?? 12}+ (рейтинг TMDB), 18+ никогда</div>
                 </>
               ) : null}
+              <div class="ucard__label">TorrServer</div>
+              <button class={'ucard__ts' + (tsOf[u.name] && !tsOf[u.name].url ? ' ucard__ts--none' : '')} data-f tabIndex={-1} onClick={() => setTsEdit(u)}>
+                <span class="ucard__lend-title">{!tsOf[u.name] ? 'Загрузка…' : tsOf[u.name].url
+                  ? tsOf[u.name].url + (u.owner && tsOf[u.name].url === tsOf[u.name].default_url ? ' (из конфига)' : '')
+                  : 'Не задан'}</span>
+                <span class="ucard__lend-note">
+                  {tsOf[u.name]?.url
+                    ? 'На всех его устройствах, где не задан свой' + (tsOf[u.name].backup_url ? ' · запасной: ' + tsOf[u.name].backup_url : '')
+                    : 'Без него «Смотреть» не работает на его устройствах, где не задан свой. Нажмите, чтобы задать'}
+                </span>
+              </button>
               {/* the admins' shared TV playlists and the radio: an admin has them all */}
               {!u.admin ? (
                 <>
@@ -162,11 +183,19 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
       </div>
       {devicesOf ? (
         <Modal settings title={devicesOf.name === '*' ? 'Все устройства' : 'Устройства: ' + devicesOf.name} onClose={() => setDevicesOf(null)}>
-          <div class="muted">TorrServer, плейлисты ТВ и синхронизация каждого — настраиваются отсюда; устройство возьмёт их в течение пары минут.</div>
+          <div class="muted">Здесь — то, что у каждого устройства своё: TorrServer поверх пользовательского, плейлисты ТВ и синхронизация. Устройство возьмёт их в течение пары минут.</div>
           <Devices me={auth.user ? auth.user.name : ''} of={devicesOf.name} flash={flash} />
           <div class="settings__buttons"><Button onClick={() => setDevicesOf(null)}>Готово</Button></div>
         </Modal>
       ) : null}
+      {historyOf ? <UserHistory user={historyOf} onClose={() => setHistoryOf(null)} /> : null}
+      {tsEdit ? <TsEdit user={tsEdit} ts={tsOf[tsEdit.name]} onClose={(t) => {
+        const u = tsEdit
+        setTsEdit(null)
+        if (!t) return
+        setTsOf((x) => ({ ...x, [u.name]: t }))
+        flash('Сохранено')
+      }} /> : null}
       {picture ? (
         <AvatarPicker title={'Картинка: ' + picture.name} current={picture.avatar} name={picture.name} onClose={() => setPicture(null)}
           onPick={(spec) => {
@@ -263,6 +292,103 @@ function EditUser({ edit, onClose }: { edit: Edit; onClose: (changed: boolean) =
 
 // Chip: a tracker open (✓) or closed to the user (a private one: shared or on their own); the title says whether they
 // switched it on
+// UserHistory: what a user watched, newest first, as their account keeps it — read only. A device with syncing off
+// keeps its history to itself: that is not here.
+function UserHistory({ user, onClose }: { user: UserEntry; onClose: () => void }) {
+  const [list, setList] = useState<Watched[] | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    api.userHistory(user.name).then((d) => {
+      const l = (Array.isArray(d?.history) ? d!.history : []) as Watched[]
+      setList(l.filter((w) => w && w.item && w.item.title).sort((a, b) => (b.at || 0) - (a.at || 0)))
+    }, (e) => setError(String((e as Error).message || e)))
+  }, [user.name])
+  const when = (at: number) => at ? new Date(at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
+  return (
+    <Modal settings title={'История: ' + user.name} onClose={onClose}>
+      <div class="muted">Что он смотрел — с устройств, где включена синхронизация просмотров (Устройства). Только просмотр.</div>
+      {error ? <div class="error">{error}</div> : !list ? <Spinner /> : !list.length ? <div class="muted">Пока ничего не смотрел</div> : (
+        <div class="uhist">
+          {list.map((w, i) => (
+            <div key={i} class="uhist__row" data-f tabIndex={-1} data-autofocus={i === 0 ? '' : undefined}>
+              <div class="uhist__title">
+                {w.item.title}{w.item.year ? <span class="muted"> ({w.item.year})</span> : null}
+                {w.season || w.episode ? <span class="uhist__ep"> S{w.season || 1}E{w.episode || 1}</span> : null}
+                {w.done ? <span class="uhist__done"> · досмотрено</span> : null}
+              </div>
+              <div class="uhist__meta muted">
+                {[when(w.at), w.release ? w.release.source + ': ' + w.release.title : '', w.outside ? 'во внешнем плеере' : ''].filter(Boolean).join(' · ')}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <div class="settings__buttons"><Button onClick={onClose}>Закрыть</Button></div>
+    </Modal>
+  )
+}
+
+// TsEdit: a user's own TorrServer, set up by an admin (what they set themselves in Settings → TorrServer). Not checked
+// from here: it is often reachable only from that user's home network. A password left empty stays as it is.
+function TsEdit({ user, ts, onClose }: { user: UserEntry; ts?: TsSettings; onClose: (saved: TsSettings | null) => void }) {
+  const [v, setV] = useState({
+    url: ts?.url || '', public_url: ts?.public_url || '', user: ts?.user || '', password: '',
+    backup_url: ts?.backup_url || '', backup_public_url: ts?.backup_public_url || '', backup_user: ts?.backup_user || '', backup_password: '',
+  })
+  const [error, setError] = useState('')
+  const scheme = (s: string) => {
+    const t = s.trim().replace(/\/+$/, '')
+    return t && !/^https?:\/\//i.test(t) ? 'http://' + t : t
+  }
+  const save = async () => {
+    // only what changed: the owner's untouched address and login stay the config's (they follow it), not pinned
+    const body: Record<string, string> = {}
+    const now = { ...v, url: scheme(v.url), public_url: scheme(v.public_url), backup_url: scheme(v.backup_url), backup_public_url: scheme(v.backup_public_url) }
+    for (const k of ['url', 'public_url', 'user', 'backup_url', 'backup_public_url', 'backup_user'] as const) {
+      if (now[k].trim() !== ((ts?.[k] as string | undefined) || '')) body[k] = now[k]
+    }
+    if (user.owner && body.url !== undefined && body.url === ts?.default_url) body.url = '' // the config's again
+    if (v.password) body.password = v.password
+    if (v.backup_password) body.backup_password = v.backup_password
+    if (!Object.keys(body).length) return onClose(null)
+    try {
+      onClose(await api.setTsSettings(body, user.me ? undefined : user.name))
+    } catch (e) {
+      setError(String((e as Error).message || e))
+    }
+  }
+  const field = (key: keyof typeof v, label: string, secret = false, first = false) => {
+    const props = {
+      class: 'search__input settings__input', 'data-f': true, 'data-autofocus': first ? '' : undefined, placeholder: label, value: v[key],
+      onInput: (e: Event) => setV({ ...v, [key]: (e.target as HTMLInputElement).value }),
+      onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter') save() },
+    }
+    return secret ? <SecretInput key={key} {...props} />
+      : <input key={key} {...props} spellcheck={false} autocomplete="off" type="text" />
+  }
+  return (
+    <Modal settings title={'TorrServer: ' + user.name} onClose={() => onClose(null)}>
+      <div class="muted">Его TorrServer на всех его устройствах, где не задан свой (Устройства). То же, что он задаёт сам в
+        Настройках → TorrServer. Адрес — как его видят его устройства (дома: http://192.168.x.x:8090).
+        {user.owner ? ' Пусто — адрес из конфига сервера.' : ''}</div>
+      {field('url', 'Адрес: http://…:8090', false, true)}
+      {field('public_url', 'Внешний адрес для плееров вне дома (если есть)')}
+      {field('user', 'Логин (если есть)')}
+      {field('password', ts?.has_password ? 'Пароль: задан, пусто — не менять' : 'Пароль (если есть)', true)}
+      <div class="ucard__label">Запасной — когда основной не отвечает</div>
+      {field('backup_url', 'Адрес: http://…:8090')}
+      {field('backup_public_url', 'Внешний адрес (если есть)')}
+      {field('backup_user', 'Логин (если есть)')}
+      {field('backup_password', ts?.backup_has_password ? 'Пароль: задан, пусто — не менять' : 'Пароль (если есть)', true)}
+      {error ? <div class="error">{error}</div> : null}
+      <div class="settings__buttons">
+        <Button primary onClick={save}>Сохранить</Button>
+        <Button onClick={() => onClose(null)}>Отмена</Button>
+      </div>
+    </Modal>
+  )
+}
+
 function Chip({ t, onClick }: { t: TrackerAccess; onClick: () => void }) {
   return (
     <button class={'chip' + (t.allowed ? ' chip--on' : '')} data-f tabIndex={-1} onClick={onClick}

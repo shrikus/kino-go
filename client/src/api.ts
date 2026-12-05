@@ -510,6 +510,8 @@ export const api = {
   authGuest: (pin?: string) => post<{}>('/api/auth/guest', pin ? { pin } : {}),
   authSwitch: (name: string, pin?: string) => post<{}>('/api/auth/switch', { name, pin }),
   users: () => get<{ guest: boolean; pin: boolean; owner?: string; users: UserEntry[] }>('/api/users', false),
+  // a user's history document as their devices keep it (store.ts: history, searches…; null — none yet), read only
+  userHistory: (name: string) => get<{ history?: unknown[] } | null>('/api/users/' + encodeURIComponent(name) + '/history', false),
   addUser: (name: string, password: string, admin: boolean, kids = false) => post<{ name: string }>('/api/users', { name, password, admin, kids }),
   setPin: (pin: string) => post<{}>('/api/users/pin', { pin }),
   tunables: () => get<Tunable[]>('/api/tunables', false),
@@ -677,10 +679,11 @@ export const api = {
   remoteInput: (id: string, body: Record<string, unknown>) => post<{}>('/m/trackers/' + id + '/browser/input', body),
   remoteDone: (id: string, token: string, force?: boolean) => post<TrackerAccount>('/m/trackers/' + id + '/browser/done', { token, force }),
   remoteClose: (id: string, token: string) => post<{}>('/m/trackers/' + id + '/browser/close', { token }),
-  tsSettings: () => get<TsSettings>('/m/torrserver/settings', false),
+  // user: an admin reads and sets up somebody else's (their card in Users); none — the viewer's own
+  tsSettings: (user?: string) => get<TsSettings>('/m/torrserver/settings' + (user ? '?user=' + encodeURIComponent(user) : ''), false),
   setTsSettings(body: { url?: string; public_url?: string; user?: string; password?: string; save_db?: boolean; ts?: Record<string, number | boolean>
-    backup_url?: string; backup_public_url?: string; backup_user?: string; backup_password?: string }) {
-    return request<TsSettings>('/m/torrserver/settings', {
+    backup_url?: string; backup_public_url?: string; backup_user?: string; backup_password?: string }, of?: string) {
+    return request<TsSettings>('/m/torrserver/settings' + (of ? '?user=' + encodeURIComponent(of) : ''), {
       method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' },
     })
   },

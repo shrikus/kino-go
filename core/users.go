@@ -13,6 +13,8 @@ package core
 //	POST   /api/users/{name}         {"name"?, "password"?, "admin"?, "kids"?, "age"?, "avatar"?}  change (admin)
 //	                                 age: a children's profile's limit — 0, 6, 12 or 16
 //	DELETE /api/users/{name}         remove, with all their data                                 (admin)
+//	GET    /api/users/{name}/history the user's history document as they keep it (null when none) — read only,
+//	                                 a user's card shows what they watched                       (admin)
 //
 // Each user's own data — settings, bookmarks, history, resume points — is kept here as JSON documents, the same on
 // every device they log in from; the client reads them on start and writes back what changes (a guest's are not
@@ -375,6 +377,28 @@ func (a *Auth) userRoutes(mux *http.ServeMux) {
 		WriteJSON(w, 200, map[string]any{})
 	})
 
+	mux.HandleFunc("GET /api/users/{name}/history", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := adminOf(w, r); !ok {
+			return
+		}
+		name := r.PathValue("name")
+		if a.user(name) == nil {
+			WriteJSON(w, http.StatusNotFound, map[string]string{"error": "нет такого пользователя"})
+			return
+		}
+		b, found, err := a.me().KV(r.Context(), name+"/history")
+		if err != nil {
+			WriteJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		if !found {
+			w.Write([]byte("null"))
+			return
+		}
+		w.Write(b)
+	})
 	mux.HandleFunc("GET /api/me/{kind}", func(w http.ResponseWriter, r *http.Request) {
 		v, ok := ViewerOf(r.Context())
 		kind := r.PathValue("kind")

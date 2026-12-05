@@ -154,7 +154,7 @@ function DeviceWindow({ d, all, of, flash, onChanged, onClose }: {
           </div>
           <div class="devw__row">
             <span class="devw__label">TorrServer</span>
-            <span class="devw__value">{ts ? 'Свой: ' + ts : 'Мой (пользователя)'}</span>
+            <span class="devw__value">{ts ? 'Свой: ' + ts : 'Как у пользователя (Настройки → TorrServer)'}</span>
             <Button onClick={() => setStep('ts')}>Изменить</Button>
           </div>
           <div class="devw__row">
