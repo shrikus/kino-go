@@ -222,22 +222,22 @@ async function need(): Promise<Target> {
 // TorrServer's «быстрый режим чтения» (ResponsiveMode, on by default) hands out what a piece has received before the
 // piece is whole; its cache drops pieces still downloading, the torrent client counts their received chunks as had
 // and never fetches them again — such a read gets zeros for up to ~40 s, whatever the cache's size (TorrServer issue
-// #925): the video breaks after a seek. Turned off once per TorrServer address on the first contact, with a word; one
-// the viewer turns on again afterwards is left as they want it (the addresses done: the user's tsFastOff, the same on
-// their devices).
+// #925): the video breaks after a seek. Checked on the first contact each time the client starts and turned off, with
+// a word — once per TorrServer address: one the viewer turns on again after that is left as they want it (the
+// addresses turned off: the user's tsFastDone, the same on their devices). Only a turn-off of ours is remembered: one
+// found off already is checked again next time (a reinstalled TorrServer comes back with it on).
 const fastChecks = new Map<string, Promise<void>>()
 function fastOff(t: Target): Promise<void> {
   let p = fastChecks.get(t.url)
   if (!p) {
     p = (async () => {
-      const done = settings.get().tsFastOff || []
+      const done = settings.get().tsFastDone || []
       if (done.includes(t.url)) return
       const all = await call<Record<string, unknown>>(t, '/settings', { action: 'get' })
-      if (all.ResponsiveMode === true) {
-        await call(t, '/settings', { action: 'set', sets: { ...all, ResponsiveMode: false } })
-        note('Выключили быстрый режим чтения в TorrServer: с ним видео ломается после перемотки')
-      }
-      settings.set({ tsFastOff: [...done.filter((u) => u !== t.url), t.url].slice(-20) })
+      if (all.ResponsiveMode !== true) return
+      await call(t, '/settings', { action: 'set', sets: { ...all, ResponsiveMode: false } })
+      settings.set({ tsFastDone: [...done.filter((u) => u !== t.url), t.url].slice(-20) })
+      note('Выключили быстрый режим чтения в TorrServer: с ним видео ломается после перемотки')
     })().catch(() => {
       fastChecks.delete(t.url) // TorrServer not answering, a login asked: the next contact tries again
     })
