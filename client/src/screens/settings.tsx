@@ -333,6 +333,7 @@ const tsToggles: { key: string; name: string; descr: string }[] = [
   { key: 'DisableUpload', name: 'Не раздавать', descr: 'Только качать (некоторые трекеры за это режут скорость)' },
   { key: 'RemoveCacheOnDrop', name: 'Чистить кеш при удалении раздачи', descr: '' },
 ]
+const fastToggle = tsToggles[0] // ResponsiveMode: shown first (or its warning in its place, when on)
 
 
 const imgQualities: Option<string>[] = [{ label: 'Низкое', value: 'low' }, { label: 'Среднее (по экрану; на ТВ по умолчанию)', value: 'mid' }, { label: 'Высокое (по умолчанию)', value: 'high' }]
@@ -866,13 +867,17 @@ export function Settings({ section, active = true }: { section?: SettingsSection
                 <Param name="Включён быстрый режим чтения" value="Выключить" warn alert
                   descr="TorrServer отдаёт ещё не скачанные куски нулями: после перемотки и пропуска заставки видео ломается («Браузер не может воспроизвести», ошибки декодирования). Нажмите, чтобы выключить"
                   onClick={() => saveOwn({ ResponsiveMode: false }).then(() => flash('Быстрый режим чтения выключен'))} />
-              ) : null}
+              ) : (
+                // first, as it decides whether a seek works; off — its plain switch
+                <Param name={fastToggle.name} value={onOff(false)} descr={fastToggle.descr}
+                  onClick={() => saveOwn({ ResponsiveMode: true })} />
+              )}
               {tsNumbers.map((p) => (
                 <Param key={p.key} name={p.name} value={label(p.options, own.ts![p.key] as number)} descr={p.descr}
                   onClick={() => pick(p.name, p.options, own.ts![p.key], (v) => saveOwn({ [p.key]: v }))} />
               ))}
-              {tsToggles.map((p) => (
-                <Param key={p.key} name={p.name} value={onOff(!!own.ts![p.key])} descr={p.descr} warn={p.key === 'ResponsiveMode' && !!own.ts![p.key]}
+              {tsToggles.filter((p) => p !== fastToggle).map((p) => (
+                <Param key={p.key} name={p.name} value={onOff(!!own.ts![p.key])} descr={p.descr}
                   onClick={() => saveOwn({ [p.key]: !own.ts![p.key] })} />
               ))}
             </>
