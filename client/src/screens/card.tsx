@@ -10,7 +10,7 @@ import { asRelease, bookmarks, episodes as epMarks, history, settings, timecodes
 import { dimTo } from '../glow'
 import { Button, FactTile, Modal, noPoster, Row, Spinner, useDragScroll, Strip } from '../ui/parts'
 import { Behind } from '../ui/layer'
-import { longPress, MarkMenu, WatchBar } from '../ui/watched'
+import { Check, longPress, MarkMenu, WatchBar } from '../ui/watched'
 import { frameBehind } from '../ui/ambient'
 import { IconBookmark, IconBookmarkEmpty, IconInfo } from '../ui/icons'
 import { playHls, TrailerView } from '../ui/trailerview'
@@ -545,6 +545,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
                       : card && card.shots && card.shots.length ? <img src={img('w300', card.shots[(e.n - 1) % card.shots.length])} decoding="async" alt="" />
                       : c.backdrop ? <img class="episode__fill" src={img('w300', c.backdrop)} decoding="async" alt="" /> : null}
                     <span class="episode__n">{e.n}</span>
+                    {epMarks.part(c, season, e.n) >= 1 ? <Check small /> : null}
                     <WatchBar part={epMarks.part(c, season, e.n)} />
                   </div>
                   <div class="episode__name">{e.name}</div>

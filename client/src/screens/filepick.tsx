@@ -8,7 +8,7 @@ import { api, img, sizeText, type Episode, type Item, type TorrentFile } from '.
 import { focus } from '../nav'
 import { episodes, timecodes } from '../store'
 import { Button } from '../ui/parts'
-import { longPress, MarkMenu, WatchBar } from '../ui/watched'
+import { Check, longPress, MarkMenu, WatchBar } from '../ui/watched'
 
 function clock(t: number) {
   const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = Math.floor(t % 60)
@@ -106,7 +106,7 @@ function FilePickList(props: Props) {
             <div class="fpick__img">
               {r.ep && r.ep.still ? <img src={img('w300', r.ep.still)} alt="" decoding="async" />
                 : item.backdrop ? <img class="fpick__fill" src={img('w300', item.backdrop)} alt="" decoding="async" /> : null}
-              {r.part >= 1 ? <span class="fpick__check">✓</span> : null}
+              {r.part >= 1 ? <Check small /> : null}
               <WatchBar part={r.part} />
             </div>
             <div class="fpick__main">
