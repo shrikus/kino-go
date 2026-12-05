@@ -329,7 +329,7 @@ const tsNumbers: { key: string; name: string; descr: string; options: Option<num
     options: [0, 250, 625, 1250, 2500].map((n) => ({ label: n ? n / 125 + ' Мбит/с' : 'Без ограничения', value: n })) },
 ]
 const tsToggles: { key: string; name: string; descr: string }[] = [
-  { key: 'ResponsiveMode', name: 'Отзывчивый режим', descr: 'Отдаёт данные, не дожидаясь докачки кусков: недокачанное приходит нулями, и видео после перемотки ломается. Лучше выключить' },
+  { key: 'ResponsiveMode', name: 'Быстрый режим чтения', descr: 'Отдаёт данные, не дожидаясь докачки кусков: недокачанное приходит нулями, и видео после перемотки ломается. KinoGo выключает его сам один раз; включите, только если знаете зачем' },
   { key: 'DisableUpload', name: 'Не раздавать', descr: 'Только качать (некоторые трекеры за это режут скорость)' },
   { key: 'RemoveCacheOnDrop', name: 'Чистить кеш при удалении раздачи', descr: '' },
 ]
@@ -863,9 +863,9 @@ export function Settings({ section, active = true }: { section?: SettingsSection
               {/* TorrServer's «responsive» reads hand a piece not downloaded yet as zeros: the video breaks after a seek
                   (a browser: «cannot play», a box's decoder errors) — said first, with the way out */}
               {own.ts.ResponsiveMode ? (
-                <Param name="Включён отзывчивый режим" value="Выключить" warn alert
+                <Param name="Включён быстрый режим чтения" value="Выключить" warn alert
                   descr="TorrServer отдаёт ещё не скачанные куски нулями: после перемотки и пропуска заставки видео ломается («Браузер не может воспроизвести», ошибки декодирования). Нажмите, чтобы выключить"
-                  onClick={() => saveOwn({ ResponsiveMode: false }).then(() => flash('Отзывчивый режим выключен'))} />
+                  onClick={() => saveOwn({ ResponsiveMode: false }).then(() => flash('Быстрый режим чтения выключен'))} />
               ) : null}
               {tsNumbers.map((p) => (
                 <Param key={p.key} name={p.name} value={label(p.options, own.ts![p.key] as number)} descr={p.descr}

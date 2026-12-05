@@ -347,6 +347,8 @@ export interface Settings {
   // the side menu: the sections' order and the hidden ones (the user's; menu.ts)
   menuOrder?: string[]
   menuHidden?: string[]
+  // TorrServer addresses where the client turned its «быстрый режим чтения» off once (torr.ts fastOff): not again
+  tsFastOff?: string[]
   // the home screen's rows: their order and the hidden ones (the user's; menu.ts homeRows)
   homeOrder?: string[]
   homeHidden?: string[]

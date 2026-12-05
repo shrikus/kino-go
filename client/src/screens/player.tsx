@@ -204,6 +204,7 @@ export function Player({ launch }: { launch: Launch }) {
   const [note, setNote] = useState('')
   const [failed, setFailed] = useState(false)
   const [failInfo, setFailInfo] = useState('')
+  const [fastOn, setFastOn] = useState(false) // TorrServer's «быстрый режим чтения» is on: the likely cause (torr.ts fastOff)
   const [disc, setDisc] = useState(false) // a disc's image (.iso): only a box's player or VLC plays it
   const [nexting, setNexting] = useState<number | null>(null)
   const [volume, setVolume] = useState(() => Number(localStorage.getItem('kg_volume') || '1'))
@@ -308,6 +309,7 @@ export function Player({ launch }: { launch: Launch }) {
   async function start(fileId?: number, knownHash?: string) {
     radio.stop() // a film: the radio stops
     setFailed(false)
+    setFastOn(false)
     setError(null)
     // the TorrServe app as «Клиент TorrServer» (set while this page was open, «Повторить»): it plays, not this page
     if (handOff(launch)) {
@@ -569,6 +571,24 @@ export function Player({ launch }: { launch: Launch }) {
       setWaiting(true)
     } else if (video.current) video.current.currentTime = to
   }
+  // fastRetry: TorrServer's «быстрый режим чтения» off, the video again from where it broke
+  async function fastRetry() {
+    try {
+      await torr.fastReadOff()
+    } catch (e) {
+      flash('Не удалось выключить: ' + String((e as Error).message || e))
+      return
+    }
+    const at = posNow()
+    setFailed(false)
+    setFastOn(false)
+    setWaiting(true)
+    if (remux) seek(at + 1) // a new remux from there (the same offset would not start one)
+    else if (video.current) {
+      resumeAt.current = at
+      video.current.load()
+    }
+  }
   function toggle() {
     const v = video.current
     if (v) v.paused ? v.play() : v.pause()
@@ -672,9 +692,11 @@ export function Player({ launch }: { launch: Launch }) {
     if (r.end === 'error' && a.stream) {
       setPhase('buffer')
       const why = await streamCheck(a.stream, r.error || 'ошибка')
+      const fast = await torr.fastRead()
       if (gone.current) return
       setBox(false)
-      setError(new Error(why))
+      // TorrServer's «быстрый режим чтения» on (the viewer turned it on again): said, with a way to turn it off
+      setError(fast ? Object.assign(new Error(why + '. В TorrServer включён быстрый режим чтения: после перемотки он отдаёт пустые куски, и видео ломается'), { fastRead: true }) : new Error(why))
       setPhase('error')
       return
     }
@@ -865,6 +887,7 @@ export function Player({ launch }: { launch: Launch }) {
             const codes = ['', 'прервано', 'сеть', 'декодирование', 'формат не поддерживается']
             setFailInfo((remux ? 'пересборка, ' : 'напрямую, ') + (err ? codes[err.code] || 'код ' + err.code : '') + (err && err.message ? ' — ' + err.message : ''))
             setFailed(true); setWaiting(false); setPhase('play')
+            torr.fastRead().then(setFastOn)
           }}>
           {sub && sub.file && hash && subSrc ? <track kind="subtitles" src={subSrc} srcLang={sub.lang || 'ru'} label={trackName(sub)} default /> : null}
         </video>
@@ -1009,11 +1032,13 @@ export function Player({ launch }: { launch: Launch }) {
             ? 'Браузер не умеет этот формат видео или звука (часто HEVC, 10 бит, DTS или TrueHD).'
             : /сеть/.test(failInfo) ? 'Поток оборвался: TorrServer перестал отдавать файл или пропала сеть.'
               : 'Браузер не смог воспроизвести этот файл.'}</div>
+          {fastOn ? <div class="errview__text">В TorrServer включён быстрый режим чтения: после перемотки он отдаёт пустые куски, и видео ломается. Выключите его — и смотрите дальше с этого места.</div> : null}
           <div class="errview__hint">{canSwitch && !remux ? 'Пересоберите для браузера или откройте ссылку в VLC или другом плеере:' : 'Откройте ссылку в VLC или другом плеере:'}</div>
           {failInfo ? <div class="errview__detail">Подробности: {failInfo}</div> : null}
           <div class="player__url">{direct}</div>
           <div class="player__actions">
-            <Button autofocus onClick={() => copyText(direct).then((ok) => flash(ok ? 'Ссылка скопирована' : 'Браузер не дал скопировать — выделите ссылку'))}>Копировать ссылку</Button>
+            {fastOn ? <Button primary autofocus onClick={fastRetry}>Выключить быстрый режим и повторить</Button> : null}
+            <Button autofocus={!fastOn} onClick={() => copyText(direct).then((ok) => flash(ok ? 'Ссылка скопирована' : 'Браузер не дал скопировать — выделите ссылку'))}>Копировать ссылку</Button>
             {canSwitch && !remux ? <Button onClick={() => { setFailed(false); setRemux(true); setOffset(posNow()); setWaiting(true) }}>Пересобрать для браузера</Button> : null}
             {remux ? <Button onClick={() => { setFailed(false); setRemux(false); setWaiting(true) }}>Попробовать напрямую</Button> : null}
             <Button onClick={leave}>Назад</Button>
@@ -1075,6 +1100,7 @@ function Launcher({ item, release, where, phase, progress, stat, speeds, error, 
   hash: string; season?: number
   onChoose: (id: number) => void; onRetry: () => void; onLeave: () => void
 }) {
+  const fastRead = !!(error && (error as { fastRead?: boolean }).fastRead) // TorrServer's «быстрый режим чтения» broke the TV's player
   const [copied, setCopied] = useState<'' | 'ok' | 'no'>('')
   // the title's logo from TMDB (Russian first): the card has it; launched without the card — ask for it
   const [logo, setLogo] = useState((item as Card).logo || '')
@@ -1141,11 +1167,12 @@ function Launcher({ item, release, where, phase, progress, stat, speeds, error, 
           <Modal title={explain(error).title} onClose={onLeave}>
             <ErrorView e={error} title={false} />
             <div class="player__actions">
-              {explain(error).torrServe ? <Button primary autofocus onClick={() => openTorrServe()}>Открыть TorrServe</Button> : null}
+              {fastRead ? <Button primary autofocus onClick={() => torr.fastReadOff().then(onRetry, () => onRetry())}>Выключить быстрый режим и повторить</Button> : null}
+              {explain(error).torrServe ? <Button primary autofocus={!fastRead} onClick={() => openTorrServe()}>Открыть TorrServe</Button> : null}
               {explain(error).settings ? (
-                <Button autofocus={!explain(error).torrServe} onClick={() => go({ name: 'settings', section: 'torrserver' })}>Настройки → TorrServer</Button>
+                <Button autofocus={!fastRead && !explain(error).torrServe} onClick={() => go({ name: 'settings', section: 'torrserver' })}>Настройки → TorrServer</Button>
               ) : null}
-              <Button autofocus={!explain(error).settings} onClick={onLeave}>Выбрать другую раздачу</Button>
+              <Button autofocus={!fastRead && !explain(error).settings} onClick={onLeave}>Выбрать другую раздачу</Button>
               <Button onClick={onRetry}>Ещё раз</Button>
             </div>
           </Modal>

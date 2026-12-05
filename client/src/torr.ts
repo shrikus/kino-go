@@ -8,7 +8,7 @@
 // A browser lets an https page call an http address only for home addresses and only in Chrome (Local Network
 // Access, after the viewer allows it); Safari never does. A TorrServer for browsers should be https.
 import { api, ApiError, type PlayResult, type Probe, type TorrentFile, type TorrentStat, type Tracks, type TsTorrent } from './api'
-import { deviceTS } from './store'
+import { deviceTS, settings } from './store'
 import { shellReady, tvShell } from './shell'
 
 interface Target {
@@ -214,7 +214,45 @@ export const NOT_SET = 'TorrServer не задан: задайте свой в �
 async function need(): Promise<Target> {
   const t = await target()
   if (!t) throw new ApiError(NOT_SET, 503, {})
+  // not waited for long: a TorrServer slow to answer is the request's own business, the check goes on behind it
+  await Promise.race([fastOff(t), new Promise((r) => setTimeout(r, 4000))])
   return t
+}
+
+// TorrServer's «быстрый режим чтения» (ResponsiveMode, on by default) hands out what a piece has received before the
+// piece is whole; its cache drops pieces still downloading, the torrent client counts their received chunks as had
+// and never fetches them again — such a read gets zeros for up to ~40 s, whatever the cache's size (TorrServer issue
+// #925): the video breaks after a seek. Turned off once per TorrServer address on the first contact, with a word; one
+// the viewer turns on again afterwards is left as they want it (the addresses done: the user's tsFastOff, the same on
+// their devices).
+const fastChecks = new Map<string, Promise<void>>()
+function fastOff(t: Target): Promise<void> {
+  let p = fastChecks.get(t.url)
+  if (!p) {
+    p = (async () => {
+      const done = settings.get().tsFastOff || []
+      if (done.includes(t.url)) return
+      const all = await call<Record<string, unknown>>(t, '/settings', { action: 'get' })
+      if (all.ResponsiveMode === true) {
+        await call(t, '/settings', { action: 'set', sets: { ...all, ResponsiveMode: false } })
+        note('Выключили быстрый режим чтения в TorrServer: с ним видео ломается после перемотки')
+      }
+      settings.set({ tsFastOff: [...done.filter((u) => u !== t.url), t.url].slice(-20) })
+    })().catch(() => {
+      fastChecks.delete(t.url) // TorrServer not answering, a login asked: the next contact tries again
+    })
+    fastChecks.set(t.url, p)
+  }
+  return p
+}
+
+// note: a word at the bottom of the screen for a few seconds, over whatever is on it
+function note(text: string) {
+  const el = document.createElement('div')
+  el.className = 'settings__note'
+  el.textContent = text
+  document.body.appendChild(el)
+  setTimeout(() => el.remove(), 7000)
 }
 
 const headers = (t: Target, json = false): Record<string, string> => ({
@@ -661,6 +699,22 @@ export const torr = {
     } catch (e) {
       return { url: w.backup.url, error: String((e as Error).message || e), backup: true }
     }
+  },
+
+  // fastRead: TorrServer's «быстрый режим чтения» is on (turned on again by the viewer: a broken video says so)
+  async fastRead(): Promise<boolean> {
+    try {
+      const all = await call<Record<string, unknown>>(await need(), '/settings', { action: 'get' })
+      return all.ResponsiveMode === true
+    } catch {
+      return false
+    }
+  },
+  // fastReadOff: turns it off (the viewer's own choice, from a broken video's window)
+  async fastReadOff(): Promise<void> {
+    const t = await need()
+    const all = await call<Record<string, unknown>>(t, '/settings', { action: 'get' })
+    await call(t, '/settings', { action: 'set', sets: { ...all, ResponsiveMode: false } })
   },
 
   // TorrServer's own settings (cache, preload, connections…)
