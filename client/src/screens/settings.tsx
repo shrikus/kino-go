@@ -408,6 +408,10 @@ export function Settings({ section, active = true }: { section?: SettingsSection
   }
   useEffect(() => {
     loadOwn()
+    // the client turned TorrServer's «быстрый режим чтения» off meanwhile (torr.ts fastOff): its warning goes
+    const again = () => torr.settings().then((sets) => setOwn((o) => (o && o.ts ? { ...o, ts: sets } : o)), () => {})
+    window.addEventListener('kg-ts-sets', again)
+    return () => window.removeEventListener('kg-ts-sets', again)
   }, [])
   // the device's TorrServer changed: the client forgets what it learnt and asks it again
   const deviceChanged = async () => {
@@ -506,10 +510,14 @@ export function Settings({ section, active = true }: { section?: SettingsSection
   // TorrServer's own settings, written on the TorrServer this device uses (from here)
   const saveOwn = async (patch: Record<string, number | boolean>) => {
     setTsBusy(true)
+    const was = own && own.ts
+    // shown at once (TorrServer takes seconds over a write), put back if it refuses
+    setOwn((o) => (o && o.ts ? { ...o, ts: { ...o.ts, ...patch } } : o))
     try {
       const sets = await torr.setSettings(patch)
       setOwn((o) => ({ ...(o || {}), ts: sets }))
     } catch (e) {
+      setOwn((o) => ({ ...(o || {}), ts: was || undefined }))
       flash(String((e as Error).message || e))
     } finally {
       setTsBusy(false)

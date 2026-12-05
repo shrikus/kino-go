@@ -235,14 +235,31 @@ function fastOff(t: Target): Promise<void> {
       if (done.includes(t.url)) return
       const all = await call<Record<string, unknown>>(t, '/settings', { action: 'get' })
       if (all.ResponsiveMode !== true) return
-      await call(t, '/settings', { action: 'set', sets: { ...all, ResponsiveMode: false } })
+      await writeSets(t, { ResponsiveMode: false })
       settings.set({ tsFastDone: [...done.filter((u) => u !== t.url), t.url].slice(-20) })
       note('Выключили быстрый режим чтения в TorrServer: с ним видео ломается после перемотки')
+      window.dispatchEvent(new Event('kg-ts-sets')) // Settings open on it read them again: its warning goes
     })().catch(() => {
       fastChecks.delete(t.url) // TorrServer not answering, a login asked: the next contact tries again
     })
     fastChecks.set(t.url, p)
   }
+  return p
+}
+
+// writeSets: TorrServer's settings changed by a patch. A write costs TorrServer seconds (it drops every torrent and
+// reconnects, retrying while its port is busy) and two at once overlap there: writes go one after another, and one
+// that changes nothing is not sent. Gives the settings as TorrServer has them after.
+let writing: Promise<unknown> = Promise.resolve()
+function writeSets(t: Target, patch: Record<string, unknown>): Promise<Record<string, number | boolean>> {
+  const run = async () => {
+    const all = await call<Record<string, unknown>>(t, '/settings', { action: 'get' })
+    if (Object.keys(patch).every((k) => all[k] === patch[k])) return all as Record<string, number | boolean>
+    await call(t, '/settings', { action: 'set', sets: { ...all, ...patch } })
+    return call<Record<string, number | boolean>>(t, '/settings', { action: 'get' })
+  }
+  const p = writing.then(run, run)
+  writing = p.catch(() => {})
   return p
 }
 
@@ -712,17 +729,12 @@ export const torr = {
   },
   // fastReadOff: turns it off (the viewer's own choice, from a broken video's window)
   async fastReadOff(): Promise<void> {
-    const t = await need()
-    const all = await call<Record<string, unknown>>(t, '/settings', { action: 'get' })
-    await call(t, '/settings', { action: 'set', sets: { ...all, ResponsiveMode: false } })
+    await writeSets(await need(), { ResponsiveMode: false })
   },
 
   // TorrServer's own settings (cache, preload, connections…)
   settings: async (): Promise<Record<string, number | boolean>> => call(await need(), '/settings', { action: 'get' }),
   async setSettings(patch: Record<string, number | boolean>): Promise<Record<string, number | boolean>> {
-    const t = await need()
-    const all = await call<Record<string, unknown>>(t, '/settings', { action: 'get' })
-    await call(t, '/settings', { action: 'set', sets: { ...all, ...patch } })
-    return call(t, '/settings', { action: 'get' })
+    return writeSets(await need(), patch)
   },
 }
