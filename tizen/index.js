@@ -433,8 +433,21 @@
           showState('');
           poke();
         };
-        if (position > 5) avplay.seekTo(Math.floor(position * 1000), go, go);
-        else go();
+        // where it stopped (maybe in another release of the episode: past this file's end is from the start). A seek the
+        // TV refuses (Tizen 5.5 threw TypeMismatchError here, and the start failed whole): it plays, then seeks once more
+        var pos = +position || 0;
+        var at = pos > 5 && (!(length > 0) || pos < length - 10) ? Math.floor(pos * 1000) : 0;
+        if (!at) go();
+        else {
+          try { avplay.seekTo(at, go, go); } catch (e) {
+            mark('avplay-seek:' + (e && (e.name || e.message)));
+            go();
+            setTimeout(function () {
+              if (!live()) return;
+              try { avplay.seekTo(at, function () { current = at / 1000; draw(); }, function () {}); } catch (x) { mark('avplay-seek2:' + (x && x.name)); }
+            }, 1500);
+          }
+        }
       }, function (e) {
         if (!live()) return;
         mark('avplay-prepare:' + (e && e.name));
