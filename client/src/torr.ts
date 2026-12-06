@@ -387,8 +387,9 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, 
 })
 
 // the poster as a whole address: ours are this server's paths (/img/…), which TorrServer's own page took as its own
-async function addOn(t: Target, link: string, title: string, poster?: string): Promise<string> {
-  const r = await call<TsT>(t, '/torrents', { action: 'add', link: absolute(link), title: '[KinoGo] ' + title, poster: poster ? absolute(poster) : '', save_to_db: !!t.saveDB })
+// keep: saved in TorrServer's list whatever the user's setting (a release added there by hand, not to play now)
+async function addOn(t: Target, link: string, title: string, poster?: string, keep?: boolean): Promise<string> {
+  const r = await call<TsT>(t, '/torrents', { action: 'add', link: absolute(link), title: '[KinoGo] ' + title, poster: poster ? absolute(poster) : '', save_to_db: !!(keep || t.saveDB) })
   fixPoster(t, r) // one there already keeps what it had
   return r.hash
 }
@@ -470,9 +471,9 @@ async function statusOf(t: Target): Promise<TsStatus> {
 }
 
 export const torr = {
-  add: async (body: { link: string; title: string; poster?: string }) => {
+  add: async (body: { link: string; title: string; poster?: string; keep?: boolean }) => {
     fresh()
-    return { hash: await addOn(await need(), body.link, body.title, body.poster) }
+    return { hash: await addOn(await need(), body.link, body.title, body.poster, body.keep) }
   },
 
   // play: add (unless added), wait for the file list, let the server pick the file, build the players' link

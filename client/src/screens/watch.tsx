@@ -6,11 +6,13 @@ import { torr } from '../torr'
 import { showTitle } from '../titles'
 import { Badges, Button, Modal, Spinner } from '../ui/parts'
 import { ErrorView } from '../ui/errors'
+import { longPress } from '../ui/watched'
 
 // The release list. Every release shows its audio: what its file really holds when somebody has read it (a
 // TorrServer's ffprobe, kept on the server for everybody — «из файла»), else what its title lists («по названию»).
-// «Проверить дорожки» reads the files of the releases on screen from this device's TorrServer, a few at a time; a
-// long OK (right click, «дорожки» with a pointer) reads one.
+// «Проверить дорожки» reads the files of the releases on screen from this device's TorrServer, a few at a time. A
+// long OK (a right click with a pointer) opens a release's menu: watch it, add it to the viewer's TorrServer (kept in
+// its list), read its tracks.
 
 type Sort = 'best' | 'seeders' | 'size' | 'small' | 'date'
 const sorts: { id: Sort; title: string; cmp: (a: Release, b: Release) => number }[] = [
@@ -197,6 +199,8 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
     setSortState(v)
   }
   const [sorting, setSorting] = useState(false) // the sort menu is open
+  const [menu, setMenu] = useState<Release | null>(null) // a release's long-OK menu
+  const [adding, setAdding] = useState<string | null>(null) // its «Добавить в TorrServer»: '' — adding, else the outcome
   const [probes, setProbes] = useState<Record<string, Probe>>({}) // by ref
   const startedOf = useMemo(() => started.index(), []) // the releases this viewer started (an eye on them)
   const probesNow = useRef(probes) // the same, for a batch running across renders
@@ -373,6 +377,22 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
 
   const unread = toRead(list).length // what «Проверить дорожки» would read: none — no button
 
+  const openMenu = (r: Release) => {
+    setAdding(null)
+    setMenu(r)
+  }
+  // addToTs: the release into the viewer's TorrServer to stay in its list (watched from TorrServer's own page or a
+  // player later), named as KinoGo names what it plays, with the title's poster
+  const addToTs = async (r: Release) => {
+    setAdding('')
+    try {
+      const c = card || item
+      await torr.add({ link: r.magnet || r.link, title: c.title + ' — ' + r.title, poster: c.poster ? img('w342', c.poster) : undefined, keep: true })
+      alive.current && setAdding('ok')
+    } catch (e) {
+      alive.current && setAdding(String((e as Error).message || e))
+    }
+  }
   const start = (release: Release) => go({ name: 'player', launch: { item: card || item, release, season, episode } })
 
   return (
@@ -472,19 +492,25 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
           ))}
         </Modal>
       ) : null}
+      {menu ? (
+        <Modal title={showTitle(menu.title, settings.get().titles || 2, menu.features.name, menu.features.voices)} onClose={() => setMenu(null)}>
+          <div class="muted relmenu__sub">{sizeText(menu.size)} · {trackerNames[menu.source] || menu.source}</div>
+          <Button primary autofocus={adding === null} icon="▶" onClick={() => { setMenu(null); start(menu) }}>Смотреть</Button>
+          {adding === 'ok' ? <Button autofocus icon="✓" onClick={() => setMenu(null)}>Добавлено в TorrServer</Button>
+            : <Button icon="+" onClick={() => adding !== '' && addToTs(menu)}>{adding === '' ? 'Добавляю…' : 'Добавить в TorrServer'}</Button>}
+          {adding && adding !== 'ok' ? <div class="error">{adding}</div> : null}
+          {!probes[menu.ref] && probing[menu.ref] !== '' ? (
+            <Button icon={<Mic />} onClick={() => { setMenu(null); probeOne(menu) }}>Проверить дорожки</Button>
+          ) : null}
+        </Modal>
+      ) : null}
       <div class={'releases' + (settings.get().releaseInfo === 'left' ? ' releases--left' : '')} data-center>
         {list.slice(0, shown).map((r, i) => (
           <div key={r.source + r.link} class="release" data-f tabIndex={-1} data-autofocus={i === 0 ? '' : undefined} onClick={() => start(r)}
-            ref={(el) => {
-              // a long OK on the remote: read this release's file
-              if (el && !(el as any).__probe) {
-                ;(el as any).__probe = true
-                el.addEventListener('longpress', () => probeOne(r))
-              }
-            }}
+            ref={longPress(() => openMenu(r))}
             onContextMenu={(e) => {
               e.preventDefault()
-              probeOne(r)
+              openMenu(r)
             }}>
             {/* freeleech: a faint corner under the quality — gold FL (not counted), silver ½ (half) */}
             {r.freeleech ? <div class={'release__fl' + (r.freeleech === 'silver' ? ' release__fl--half' : '')} title={r.freeleech === 'gold' ? 'Фрилич: скачанное не идёт в рейтинг' : 'Серебро: в рейтинг идёт половина скачанного'}><span>{r.freeleech === 'gold' ? 'FL' : '½'}</span></div> : null}
