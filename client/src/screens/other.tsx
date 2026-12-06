@@ -43,23 +43,39 @@ export function Search({ initial = '', active }: { initial?: string; active: boo
     else input.current?.focus()
   }, [items])
 
+  // typing waits 3 s after the last letter before searching (the old results stay meanwhile, no spinner); Enter or a
+  // past search picked searches at once; an older search answering late is dropped
+  const [waiting, setWaiting] = useState(false)
+  const seq = useRef(0)
+  const run = (t: string) => {
+    clearTimeout(timer.current)
+    setWaiting(false)
+    const n = ++seq.current
+    setItems(null)
+    setPeople([])
+    api.kinodbSearch(t).then((r) => { if (n === seq.current) setItems(r.items) },
+      (e) => { if (n === seq.current) { setItems([]); setError(String(e.message || e)) } })
+    if (t.split(/\s+/).length >= 2) api.kinodbPeople(t).then((p) => { if (n === seq.current) setPeople(p) }, () => {})
+  }
   useEffect(() => {
     clearTimeout(timer.current)
     setError('')
     const t = text.trim()
-    setPeople([])
-    if (!t) return setItems([])
-    setItems(null)
-    timer.current = window.setTimeout(() => {
-      api.kinodbSearch(t).then((r) => setItems(r.items), (e) => { setItems([]); setError(String(e.message || e)) })
-      if (t.split(/\s+/).length >= 2) api.kinodbPeople(t).then(setPeople, () => setPeople([]))
-    }, 1000) // a second after the last letter: a remote types slowly, and 0.3 s searched after nearly every one
+    if (!t) {
+      seq.current++
+      setWaiting(false)
+      setPeople([])
+      return setItems([])
+    }
+    if (jump.current) return run(t)
+    setWaiting(true)
+    timer.current = window.setTimeout(() => run(t), 3000)
   }, [text])
 
   return (
     <div class="page">
       <input class="search__input" data-f data-autofocus placeholder="Фильм, сериал или имя и фамилия" value={text} ref={input}
-        onInput={(e) => setText((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter') keep() }} />
+        onInput={(e) => setText((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter') { keep(); if (waiting && text.trim()) run(text.trim()) } }} />
       {!text.trim() && past.length ? (
         <div class="search__recent" data-line>
           <h2 class="search__title">Вы искали</h2>
@@ -84,7 +100,7 @@ export function Search({ initial = '', active }: { initial?: string; active: boo
           <Grid items={items} onFocus={glow} />
         </div>
       ) : null}
-      {error ? <div class="error">Поиск не удался: {error}</div> : items && !items.length && !people.length && text.trim() ? <div class="muted">Ничего не нашлось</div> : null}
+      {error ? <div class="error">Поиск не удался: {error}</div> : items && !items.length && !people.length && text.trim() && !waiting ? <div class="muted">Ничего не нашлось</div> : null}
     </div>
   )
 }
