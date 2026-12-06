@@ -394,12 +394,12 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   useEffect(() => { if (active) frameBehind({ backdrop, poster: c.poster }) }, [active, backdrop])
   const oneSeason = !!card && !!card.seasons && card.seasons.length === 1
   // landOn: the episode the remote lands on coming down to the season — the first not watched through (by number,
-  // whichever way the row runs) among those out (no date counts as out); all watched: the one last watched, else the first
+  // whichever way the row runs), one not out yet too (every one out watched: the next to come); all watched: the one
+  // last watched, else the first
   const landOn = (() => {
     if (!episodes || !episodes.length) return 0
     const byN = [...episodes].sort((a, b) => a.n - b.n)
-    const today = new Date().toISOString().slice(0, 10)
-    const open = byN.find((e) => (!e.date || e.date.slice(0, 10) <= today) && epMarks.part(c, season, e.n) < 1)
+    const open = byN.find((e) => epMarks.part(c, season, e.n) < 1)
     if (open) return open.n
     if (last && last.season === season && byN.some((e) => e.n === last.episode)) return last.episode!
     return byN[0].n
