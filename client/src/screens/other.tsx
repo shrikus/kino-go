@@ -69,7 +69,7 @@ export function Search({ initial = '', active }: { initial?: string; active: boo
       setPeople([])
       return setItems([])
     }
-    if (jump.current) return run(t)
+    if (jump.current || t === initial.trim()) return run(t) // a past search, or the text it was opened with: at once
     setWaiting(true)
     timer.current = window.setTimeout(() => run(t, 500), 2000)
   }, [text])
