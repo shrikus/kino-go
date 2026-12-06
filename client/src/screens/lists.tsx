@@ -11,8 +11,9 @@ import { focus } from '../nav'
 import { Button, FactTile, Modal, Poster, Row, Spinner, Strip } from '../ui/parts'
 import { PosterView } from '../ui/posterview'
 
-// usePaged loads pages while the end of the list nears the screen (two screens ahead)
-function usePaged<T>(load: (page: number) => Promise<{ list: T[]; more: boolean }>) {
+// usePaged loads pages while the end of the list nears the screen (two screens ahead, or ahead: how many screens);
+// first: how many pages come at once, one after another, before any scrolling (a grid the viewer runs down at once)
+function usePaged<T>(load: (page: number) => Promise<{ list: T[]; more: boolean }>, { first = 1, ahead = 2 }: { first?: number; ahead?: number } = {}) {
   const [list, setList] = useState<T[] | null>(null)
   const [error, setError] = useState('')
   const state = useRef({ page: 0, more: true, busy: false })
@@ -26,6 +27,7 @@ function usePaged<T>(load: (page: number) => Promise<{ list: T[]; more: boolean 
       s.more = r.more
       s.busy = false
       setList((prev) => [...(prev || []), ...r.list])
+      if (s.page < first) more()
     }, (e) => {
       s.busy = false
       if (!s.page) setError(String(e.message || e))
@@ -36,7 +38,7 @@ function usePaged<T>(load: (page: number) => Promise<{ list: T[]; more: boolean 
     const el = end.current
     const screen = el && el.closest('.screen')
     if (!el || !screen) return
-    const io = new IntersectionObserver((e) => { if (e[0].isIntersecting) more() }, { root: screen, rootMargin: '0px 0px 200% 0px' })
+    const io = new IntersectionObserver((e) => { if (e[0].isIntersecting) more() }, { root: screen, rootMargin: `0px 0px ${ahead * 100}% 0px` })
     io.observe(el)
     return () => io.disconnect()
   }, [list])
@@ -365,7 +367,9 @@ export function Releases({ active }: { active: boolean }) {
 // RowList: a row of a section (home, a category, a genre) whole — its «Ещё»: a grid paged as the end nears
 export function RowList({ cat, genre, id, title, active }: { cat: string; genre: string; id: string; title: string; active: boolean }) {
   const glow = useAmbient(active)
-  const { list, error, end } = usePaged((page) => api.row(cat, genre, id, page).then((r) => ({ list: r.items, more: r.more })))
+  // five pages (a hundred titles) at once, then four screens ahead: running down the grid, the posters are there
+  // before the remote gets to them (they came in under its eyes)
+  const { list, error, end } = usePaged((page) => api.row(cat, genre, id, page).then((r) => ({ list: r.items, more: r.more })), { first: 5, ahead: 4 })
   return (
     <div class="page">
       <h1 class="page__title">{title}</h1>

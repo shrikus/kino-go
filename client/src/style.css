@@ -110,7 +110,9 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .poster--wide { flex-basis: 20rem; }
 .poster__img { position: relative; aspect-ratio: 2 / 3; border-radius: var(--radius); overflow: hidden; background: var(--surface); transition: transform 0.15s, box-shadow 0.15s; }
 .poster--wide .poster__img { aspect-ratio: 16 / 9; }
-/* a row's «Ещё»: a poster-sized tile, the word in its middle */
+/* a row's «Ещё»: a poster-sized tile, the word in its middle — faint (it is not a title), whole in focus */
+.poster--more { opacity: 0.55; transition: opacity 0.15s; }
+.poster--more.focused { opacity: 1; }
 .poster--more .poster__img { display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.06); }
 .poster__more { display: flex; flex-direction: column; align-items: center; gap: 0.4rem; font-size: 1.3rem; font-weight: 700; color: var(--muted); }
 .poster__more-arrow { font-size: 2rem; line-height: 1; }
