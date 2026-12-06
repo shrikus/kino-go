@@ -771,6 +771,9 @@ html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-s
   background: radial-gradient(circle closest-side, rgba(var(--bg-rgb), 0.92) 55%, rgba(var(--bg-rgb), 0.6) 75%, rgba(var(--bg-rgb), 0));
   opacity: 0; transition: opacity 0.15s;
 }
+/* rows with no caption under their tiles (facts, awards, stills, details): the arrow in the tiles' middle, the list's
+   padding only above and below */
+.mode-desktop .card__facts .row__arrow, .mode-desktop .card__stills .row__arrow, .mode-desktop .card__details .row__arrow { top: 0.8rem; bottom: 0.8rem; }
 .mode-desktop .row__arrow--left { left: -0.4rem; }
 .mode-desktop .row__arrow--right { right: -0.4rem; }
 .mode-desktop .row__wrap:hover .row__arrow { opacity: 1; }
