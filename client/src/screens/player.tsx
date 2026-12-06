@@ -75,6 +75,13 @@ function pickSubs(list: Track[], mode: 'off' | 'rus' | 'any' | 'forced'): Track 
   return rus.find(full) || rus[0] || (mode === 'any' ? usable.find(full) || usable[0] || null : null)
 }
 
+// avc10: the video is H.264 at 10 bit (High 10, High 4:4:4 — «[10-bit]» BDRips): a TV's chip does not decode it, its
+// player only says it could not open the file. By the file's own look (the server's ffprobe), else the release's name
+function avc10(video: string | undefined, title: string): boolean {
+  if (video) return /^H\.?264|^AVC/i.test(video) && /High 10|4:4:4|10.?bit/i.test(video)
+  return /H\.?264|AVC|x264/i.test(title) && /10.?bit/i.test(title)
+}
+
 // trackKey: a track as the viewer chose it — the same in the next episode's file even where the order differs
 const trackKey = (t: Track) => [t.lang || '', (t.title || '').toLowerCase(), t.forced ? 'f' : ''].join('|')
 // chosen: the track picked in this release before — by its key, else at its number when that one is still there
@@ -710,7 +717,14 @@ export function Player({ launch }: { launch: Launch }) {
     // the TV's player failed: why, in words (its own error says little), on this screen with its «again»
     if (r.end === 'error' && a.stream) {
       setPhase('buffer')
-      const why = await streamCheck(a.stream, r.error || 'ошибка')
+      let why = await streamCheck(a.stream, r.error || 'ошибка')
+      // TorrServer gives the file and the player refused it: a video the TV cannot decode, said as such (the file's
+      // look, read before or now — 8 s at most, else the release's name alone)
+      if (/отвечает, а плеер/.test(why)) {
+        const t = await Promise.race([torr.tracks(a.hash, a.file.id).catch(() => null), new Promise<null>((ok) => setTimeout(() => ok(null), 8000))])
+        if (avc10(t && t.video ? t.video : undefined, release.title))
+          why = 'Телевизор не умеет воспроизводить H.264 в 10 бит — так сжато видео этой раздачи. Выберите другую: с обычным H.264, HEVC или Remux'
+      }
       const fast = await torr.fastRead()
       if (gone.current) return
       setBox(false)
