@@ -393,6 +393,17 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   // the same frame behind the screens' blurred background (unseen here): a person's page opened from the card keeps it
   useEffect(() => { if (active) frameBehind({ backdrop, poster: c.poster }) }, [active, backdrop])
   const oneSeason = !!card && !!card.seasons && card.seasons.length === 1
+  // landOn: the episode the remote lands on coming down to the season — the first not watched through (by number,
+  // whichever way the row runs) among those out (no date counts as out); all watched: the one last watched, else the first
+  const landOn = (() => {
+    if (!episodes || !episodes.length) return 0
+    const byN = [...episodes].sort((a, b) => a.n - b.n)
+    const today = new Date().toISOString().slice(0, 10)
+    const open = byN.find((e) => (!e.date || e.date.slice(0, 10) <= today) && epMarks.part(c, season, e.n) < 1)
+    if (open) return open.n
+    if (last && last.season === season && byN.some((e) => e.n === last.episode)) return last.episode!
+    return byN[0].n
+  })()
   const watch = (s?: number, e?: number) => go({ name: 'watch', item: c, card: card || undefined, season: s, episode: e })
   const cont = card ? continueOf(last, card, watch) : null
   // «Смотреть S2E8» comes once the card and the history are in: the focus the screen put on «Смотреть» meanwhile
@@ -529,11 +540,11 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
               On a TV the tabs' last row stays in sight over a focused episode (data-lead: nav.ts leadOf) */}
           <div class="episodes__clip" data-up={oneSeason ? (plotStop ? '.card__overview[data-f]' : '.card__buttons .btn') : '.seasons__tabs .tab--on'} data-exact data-lead=".seasons__tabs > :last-child">
           <div class="episodes" key={season} ref={episodesRef} data-line data-track>
-            {episodes === null ? <Spinner /> : (settings.get().episodesNewFirst ? [...episodes].reverse() : episodes).map((e, i, all) => {
+            {episodes === null ? <Spinner /> : (settings.get().episodesNewFirst ? [...episodes].reverse() : episodes).map((e) => {
               const seen = last && last.season === season && last.episode === e.n
-              // down from the seasons (one season: from the buttons) lands here — the episode last watched, else the row's
-              // first; never the one that happens to stand under the season's tab
-              const land = seen || (i === 0 && !all.some((x) => last && last.season === season && last.episode === x.n))
+              // down from the seasons (one season: from the buttons) lands here — never the one that happens to stand
+              // under the season's tab
+              const land = e.n === landOn
               return (
                 <div key={e.n} class={'episode' + (seen ? ' episode--last' : '')} data-f tabIndex={-1} data-land={land ? '' : undefined}
                   onClick={() => watch(season, e.n)} ref={longPress(() => setEpMenu(e))}
