@@ -8,16 +8,19 @@
 //	                                                              own page, which no such rule binds (fetch: it can)
 //	app → client  {kg: 'fetched', id, status, body} | {kg: 'fetched', id, error}   its answer (body: an ArrayBuffer)
 //	client → app  {kg: 'fetch-abort', id}                         not wanted any more
-//	client → app  {kg: 'play', url, title, position, alt, sub, poster}   play it full screen (the frame hides meanwhile);
-//	                                                              alt: the same at another address, tried when url fails;
-//	                                                              sub, poster: the player's heading, as the client's own
+//	client → app  {kg: 'play', url, title, position, alt, sub, poster, tracks}   play it full screen (the frame hides
+//	                                                              meanwhile); alt: the same at another address, tried when url
+//	                                                              fails; sub, poster: the player's heading, as the client's own;
+//	                                                              tracks {a, t}: the sound and subtitles chosen in this release
+//	                                                              before, by AVPlay's order of each kind (t -1: off)
 //	app → client  {kg: 'length', duration}                       the video's length, once it is open (seconds)
 //	client → app  {kg: 'marks', marks: {intro, recap, credits}, next}   where to skip (KinoDB, for that length), and whether
 //	                                                              a next episode follows: the TV's player shows the skip button
 //	client → app  {kg: 'tracks', audio, subs}                     the file's tracks in words ([{name, codec}], the file's order;
 //	                                                              subs: those inside the file) — AVPlay names subtitles by number
-//	app → client  {kg: 'done', result: {ok, elapsed, position, duration, end, error}}   stopped (Back, Stop, the end, an error:
-//	                                                              AVPlay's; end 'next': «Следующая серия» pressed)
+//	app → client  {kg: 'done', result: {ok, elapsed, position, duration, end, error, tracks}}   stopped (Back, Stop, the end,
+//	                                                              an error: AVPlay's; end 'next': «Следующая серия» pressed);
+//	                                                              tracks {a?, t?}: what the viewer switched to in this play
 //	client → app  {kg: 'exit'}                                    Back with nothing left to go back to: leave the app
 //
 // The player screen treats it like our Android app's box player (screens/player.tsx: kgPlayerDone).
@@ -37,8 +40,8 @@ const fetches = new Map<number, { resolve: (r: Response) => void; reject: (e: Er
 // tvShell: the TV app's player, when this client runs in it
 export const tvShell = {
   has: () => framed && avplay,
-  play(url: string, title: string, position: number, alt?: string, head?: { sub: string; poster: string }) {
-    window.parent.postMessage({ kg: 'play', url, title, position, alt, sub: head?.sub || '', poster: head?.poster || '' }, '*')
+  play(url: string, title: string, position: number, alt?: string, head?: { sub: string; poster: string }, tracks?: { a?: number; t?: number }) {
+    window.parent.postMessage({ kg: 'play', url, title, position, alt, sub: head?.sub || '', poster: head?.poster || '', tracks: tracks || {} }, '*')
   },
   marks(marks: { intro?: [number, number]; recap?: [number, number]; credits?: [number, number] }, next: boolean) {
     window.parent.postMessage({ kg: 'marks', marks, next }, '*')

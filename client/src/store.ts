@@ -295,6 +295,29 @@ export const timecodes = {
   },
 }
 
+// TrackPick: the sound and subtitles a viewer chose in a release (a series' pack: every episode the same), taken again
+// for its next file. Browser: a track by its language, title and kind (key), its number when the key is not found;
+// subs null — turned off. tv: what our Samsung TV app's player chose, by its own order of each kind (AVPlay's), t -1 —
+// subtitles off. Kept with the resume points (the same document, synced as they are).
+export interface TrackPick {
+  a?: { key: string; n: number }
+  s?: { key: string; n: number; file: boolean } | null
+  tv?: { a?: number; t?: number }
+  at: number
+}
+
+export const trackPicks = {
+  get: (hash: string): TrackPick | undefined => read<Record<string, TrackPick>>('trackpicks', {})[hash],
+  set(hash: string, change: Partial<TrackPick>) {
+    const all = read<Record<string, TrackPick>>('trackpicks', {})
+    const cur = all[hash] || { at: 0 }
+    all[hash] = { ...cur, ...change, tv: change.tv ? { ...cur.tv, ...change.tv } : cur.tv, at: Date.now() }
+    const keys = Object.keys(all)
+    if (keys.length > 200) keys.sort((x, y) => all[x].at - all[y].at).slice(0, keys.length - 200).forEach((k) => delete all[k])
+    write('trackpicks', all)
+  },
+}
+
 // Settings (the Settings screen). The shared TorrServer's are on the server: api.tsSettings.
 // TvState: live TV — favourite channels, the last channel and group
 export interface TvState {
@@ -550,7 +573,7 @@ const parts: Record<Kind, string[]> = {
   settings: ['settings'],
   bookmarks: ['bookmarks'],
   history: ['history', 'searches', 'started', 'episodes', 'seen'], // what they watched, started and looked for: syncing off keeps them on the device
-  timecodes: ['timecodes'],
+  timecodes: ['timecodes', 'trackpicks'],
   tv: ['tv'],
 }
 const kindOf: Record<string, Kind> = {}

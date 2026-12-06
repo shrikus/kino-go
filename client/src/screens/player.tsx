@@ -6,7 +6,7 @@ import { api, ApiError, img, sized, sizeText, type Card, type Markers, type Torr
 import { isBackKey, pushBack } from '../nav'
 import { copyText, externalName, openExternal, type External } from '../external'
 import { back, go, top, type Launch } from '../router'
-import { episodes, history, settings, timecodes } from '../store'
+import { episodes, history, settings, timecodes, trackPicks } from '../store'
 import { isTV } from '../platform'
 import { IconArrowBack, IconAudio, IconBack10, IconEpisodes, IconFull, IconFwd10, IconInfo, IconMute, IconNext, IconPause, IconPlay, IconPrev, IconSubs, IconVolume } from '../ui/icons'
 import { FilePick } from './filepick'
@@ -24,7 +24,8 @@ import { handOff } from '../handoff'
 type Phase = 'add' | 'meta' | 'tracks' | 'buffer' | 'play' | 'choose' | 'error' | 'ready' | 'away'
 
 // PlayerDone: what our Android app says when the box's player closes (AndroidJS.playerResults) — seconds
-type PlayerDone = { ok: boolean; elapsed: number; position?: number; duration?: number; end?: string; error?: string; url?: string }
+// tracks: our Samsung TV app's — the sound and subtitles switched to in that play (shell.ts)
+type PlayerDone = { ok: boolean; elapsed: number; position?: number; duration?: number; end?: string; error?: string; url?: string; tracks?: { a?: number; t?: number } }
 
 function clock(t: number) {
   if (!isFinite(t) || t < 0) t = 0
@@ -72,6 +73,13 @@ function pickSubs(list: Track[], mode: 'off' | 'rus' | 'any' | 'forced'): Track 
   const full = (t: Track) => !t.forced
   const rus = usable.filter((t) => t.lang === 'rus')
   return rus.find(full) || rus[0] || (mode === 'any' ? usable.find(full) || usable[0] || null : null)
+}
+
+// trackKey: a track as the viewer chose it — the same in the next episode's file even where the order differs
+const trackKey = (t: Track) => [t.lang || '', (t.title || '').toLowerCase(), t.forced ? 'f' : ''].join('|')
+// chosen: the track picked in this release before — by its key, else at its number when that one is still there
+function chosen(list: Track[], p: { key: string; n: number }): Track | undefined {
+  return list.find((t) => trackKey(t) === p.key) || list.find((t) => t.n === p.n)
 }
 
 function nextFile(files: TorrentFile[], cur: TorrentFile): TorrentFile | undefined {
@@ -362,7 +370,7 @@ export function Player({ launch }: { launch: Launch }) {
         const ep = f.episode || launch.episode, se = f.season || launch.season
         const poster = item.poster ? new URL(img('w185', item.poster), location.href).href : ''
         tvShell.play(p.stream, item.title, saved, p.alt, {
-          sub: [ep ? `${se ? 'Сезон ' + se + ', ' : ''}серия ${ep}` : '', f.name].filter(Boolean).join(' · '), poster })
+          sub: [ep ? `${se ? 'Сезон ' + se + ', ' : ''}серия ${ep}` : '', f.name].filter(Boolean).join(' · '), poster }, (trackPicks.get(p.hash) || { tv: undefined }).tv)
         away.current = { hash: p.hash, file: f, stream: p.stream }
         setPhase('away')
         return
@@ -451,16 +459,25 @@ export function Player({ launch }: { launch: Launch }) {
       setTracks(t)
       const canRemux = !!t && t.remux && !android
       const useRemux = canRemux && (prefs.browserAudio === 'remux' || (prefs.browserAudio === 'auto' && !t!.browser))
-      const a = t ? (prefs.audio === 'orig' ? pickOriginal(t.audio) ?? pickAudio(t.audio, release.title) : pickAudio(t.audio, release.title)) : 0
+      // what the viewer chose in this release before (an earlier episode) over the settings' choice
+      const pick = trackPicks.get(p.hash)
+      const pickedA = t && pick && pick.a ? chosen(t.audio, pick.a) : undefined
+      const a = pickedA ? pickedA.n : t ? (prefs.audio === 'orig' ? pickOriginal(t.audio) ?? pickAudio(t.audio, release.title) : pickAudio(t.audio, release.title)) : 0
       setAudio(a)
-      setRemux(useRemux)
-      if (t) setSub(pickSubs(t.subs, prefs.subs))
+      // a track other than the file's default, chosen before: the remux plays it, as when it was switched to
+      const def = t ? (t.audio.find((x) => x.default) || t.audio[0]) : undefined
+      const remuxing = useRemux || (canRemux && !!pickedA && !!def && pickedA.n !== def.n)
+      setRemux(remuxing)
+      if (t) {
+        const ps = pick ? pick.s : undefined
+        setSub(ps === null ? null : ps ? chosen(t.subs.filter((x) => x.file === ps.file), ps) || pickSubs(t.subs, prefs.subs) : pickSubs(t.subs, prefs.subs))
+      }
       let saved = 0
       if (prefs.resume) try {
         saved = resumeOf(p.hash, f)
       } catch { /* bad value */ }
-      resumeAt.current = useRemux ? 0 : saved
-      setOffset(useRemux ? saved : 0)
+      resumeAt.current = remuxing ? 0 : saved
+      setOffset(remuxing ? saved : 0)
       if (saved) flash('Продолжаю с ' + clock(saved))
       setTime(0)
       setPhase('buffer')
@@ -688,6 +705,8 @@ export function Player({ launch }: { launch: Launch }) {
     const a = away.current
     if (!a || gone.current) return
     away.current = null
+    // the sound or subtitles switched in the TV's player: the next file of this release starts with them
+    if (r.tracks && (r.tracks.a !== undefined || r.tracks.t !== undefined)) trackPicks.set(a.hash, { tv: r.tracks })
     // the TV's player failed: why, in words (its own error says little), on this screen with its «again»
     if (r.end === 'error' && a.stream) {
       setPhase('buffer')
@@ -1000,6 +1019,7 @@ export function Player({ launch }: { launch: Launch }) {
                 if (!canSwitch) return flash(android ? 'Дорожки переключает плеер приставки' : 'Переключение недоступно: на сервере нет ffmpeg')
                 setMenu('')
                 setAudio(t.n)
+                if (hash) trackPicks.set(hash, { a: { key: trackKey(t), n: t.n } })
                 setOffset(posNow()); setTime(0); setRemux(true); setWaiting(true)
                 flash(trackName(t))
               }}>
@@ -1014,10 +1034,10 @@ export function Player({ launch }: { launch: Launch }) {
       {menu === 'subs' ? (
         <Modal title="Субтитры" onClose={() => setMenu('')}>
           <button class={'file' + (!sub ? ' file--on' : '')} data-f tabIndex={-1} data-autofocus={!sub ? '' : undefined}
-            onClick={() => { setSub(null); setMenu('') }}>Выключены</button>
+            onClick={() => { setSub(null); if (hash) trackPicks.set(hash, { s: null }); setMenu('') }}>Выключены</button>
           {tracks ? tracks.subs.map((t) => (
             <button key={(t.file ? 'f' : 'e') + t.n} class={'file' + (sub === t ? ' file--on' : '') + (t.file ? '' : ' file--off')} data-f tabIndex={-1}
-              onClick={() => { if (t.file) { setSub(t); setMenu('') } else flash('Встроенные субтитры — в плеере ТВ') }}>
+              onClick={() => { if (t.file) { setSub(t); if (hash) trackPicks.set(hash, { s: { key: trackKey(t), n: t.n, file: true } }); setMenu('') } else flash('Встроенные субтитры — в плеере ТВ') }}>
               <span>{trackName(t)}</span><span class="muted">{t.file ? 'файл' : 'встроенные'} · {(t.codec || '').toUpperCase()}</span>
             </button>
           )) : null}

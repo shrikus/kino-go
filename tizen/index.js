@@ -167,7 +167,7 @@
       mark('hello:avplay=' + !!avplay);
     } else if (d.kg === 'play' && avplay && typeof d.url === 'string') {
       play(d.url, String(d.title || ''), +d.position || 0, typeof d.alt === 'string' ? d.alt : '',
-        { sub: String(d.sub || ''), poster: typeof d.poster === 'string' ? d.poster : '' });
+        { sub: String(d.sub || ''), poster: typeof d.poster === 'string' ? d.poster : '' }, d.tracks && typeof d.tracks === 'object' ? d.tracks : {});
     } else if (d.kg === 'marks' && playing) {
       marks = d.marks && typeof d.marks === 'object' ? d.marks : {};
       hasNext = !!d.next;
@@ -365,8 +365,13 @@
   var lastMeta = { sub: '', poster: '' };
   var attempt = 0; // a play's number: a callback of an earlier one (AVPlay often reports one failure twice) is ignored
   var failTimer = 0;
-  function play(url, title, position, alt, meta) {
+  // want: the sound and subtitles chosen in this release before ({a, t}: the n-th of each kind, t -1: off), set as the
+  // video opens; picked: what the viewer switches to in this play, told to the client when it stops
+  var want = {}, picked = {};
+  function play(url, title, position, alt, meta, tracks) {
     var my = ++attempt;
+    if (tracks) want = tracks; // a retry at the other address (tryAlt) keeps them
+    picked = {};
     var live = function () { return my === attempt && playing; };
     clearTimeout(failTimer);
     clearTimeout(seekTimer);
@@ -435,6 +440,7 @@
         };
         // where it stopped (maybe in another release of the episode: past this file's end is from the start). A seek the
         // TV refuses (Tizen 5.5 threw TypeMismatchError here, and the start failed whole): it plays, then seeks once more
+        applyTracks();
         var pos = +position || 0;
         var at = pos > 5 && (!(length > 0) || pos < length - 10) ? Math.floor(pos * 1000) : 0;
         if (!at) go();
@@ -512,7 +518,7 @@
     frame.hidden = false;
     try { frame.focus(); } catch (e) { /* nothing */ }
     mark('stop:' + end + '@' + Math.round(pos));
-    toClient({ kg: 'done', result: { ok: end !== 'error', elapsed: (Date.now() - startedAt) / 1000, position: pos, duration: length, end: end, error: end === 'error' ? failed : undefined } });
+    toClient({ kg: 'done', result: { ok: end !== 'error', elapsed: (Date.now() - startedAt) / 1000, position: pos, duration: length, end: end, error: end === 'error' ? failed : undefined, tracks: picked } });
     failed = '';
   }
 
@@ -620,8 +626,32 @@
     }
   }
 
+  // applyTracks: the chosen ones, if this file has them (the n-th of the kind)
+  function applyTracks() {
+    var all = [];
+    try { all = avplay.getTotalTrackInfo() || []; } catch (e) { return; }
+    var nth = function (kind, n) {
+      for (var i = 0, k = 0; i < all.length; i++) if (all[i].type === kind && k++ === n) return all[i];
+      return null;
+    };
+    try {
+      var a = typeof want.a === 'number' ? nth('AUDIO', want.a) : null;
+      if (a) avplay.setSelectTrack('AUDIO', a.index);
+      if (want.t === -1) { avplay.setSilentSubtitle(true); subsOff = true; }
+      else if (typeof want.t === 'number') {
+        var t = nth('TEXT', want.t);
+        if (t) { avplay.setSelectTrack('TEXT', t.index); avplay.setSilentSubtitle(false); subsOff = false; }
+      }
+    } catch (e) { mark('tracks-apply:' + (e && (e.name || e.message))); }
+  }
+
   function pickMenu() {
     var it = menuItems.list[menuPick];
+    // its place among the tracks of its kind (the subtitles' list starts with «Выключены»)
+    var ord = menuItems.kind === 'TEXT' ? menuPick - 1 : menuPick;
+    if (menuItems.kind === 'AUDIO') picked.a = ord;
+    else picked.t = it.off ? -1 : ord;
+    want = { a: picked.a !== undefined ? picked.a : want.a, t: picked.t !== undefined ? picked.t : want.t };
     try {
       if (it.off) {
         avplay.setSilentSubtitle(true);
