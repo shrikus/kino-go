@@ -362,11 +362,11 @@ export function Releases({ active }: { active: boolean }) {
 
 // ---- a section's row whole ----
 
-const ROW_PER = 2 // the server's pages (TMDB's 20 titles) on one page of the screen
+const ROW_PER = 4 // the server's pages (TMDB's 20 titles) on one page of the screen
 
 type RowPage = { items: Item[]; more: boolean; pages: number }
 
-// RowList: a row of a section (home, a category, a genre) whole — its «Ещё»: page by page (40 titles), the tiles
+// RowList: a row of a section (home, a category, a genre) whole — its «Ещё»: page by page (80 titles), the tiles
 // «← Назад» first and «Дальше →» last in the grid; the next page and its posters are fetched while this one is looked at, so it comes at once
 // (a grid growing as the remote ran down it showed the posters coming in)
 export function RowList({ cat, genre, id, title, active }: { cat: string; genre: string; id: string; title: string; active: boolean }) {
@@ -380,15 +380,15 @@ export function RowList({ cat, genre, id, title, active }: { cat: string; genre:
     let p = pages.current.get(k)
     if (!p) {
       p = (async () => {
+        // the first of its server pages says how many there are; the rest of them together
+        const first = await api.row(cat, genre, id, k * ROW_PER)
+        const total = first.pages || 0
+        const rest = first.more ? Array.from({ length: Math.min(ROW_PER - 1, total - k * ROW_PER - 1) }, (_, i) => k * ROW_PER + 1 + i) : []
+        const all = [first, ...(await Promise.all(rest.map((x) => api.row(cat, genre, id, x))))]
         const seen = new Set<string>()
-        const out: RowPage = { items: [], more: true, pages: 0 }
-        for (let i = 0; i < ROW_PER && out.more; i++) {
-          const r = await api.row(cat, genre, id, k * ROW_PER + i)
-          for (const x of r.items) if (!seen.has(x.type + ':' + x.id)) { seen.add(x.type + ':' + x.id); out.items.push(x) }
-          out.more = r.more
-          out.pages = Math.ceil((r.pages || 0) / ROW_PER)
-        }
-        return out
+        const items: Item[] = []
+        for (const r of all) for (const x of r.items) if (!seen.has(x.type + ':' + x.id)) { seen.add(x.type + ':' + x.id); items.push(x) }
+        return { items, more: all[all.length - 1].more, pages: Math.ceil(total / ROW_PER) }
       })()
       p.catch(() => pages.current.delete(k)) // asked again next time
       pages.current.set(k, p)
