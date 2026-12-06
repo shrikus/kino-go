@@ -774,6 +774,9 @@ html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-s
 /* rows with no caption under their tiles (facts, awards, stills, details): the arrow in the tiles' middle, the list's
    padding only above and below */
 .mode-desktop .card__facts .row__arrow, .mode-desktop .card__stills .row__arrow, .mode-desktop .card__details .row__arrow { top: 0.8rem; bottom: 0.8rem; }
+/* people's rows: a group's title above the photos, names and roles below: the arrow in the photo's middle (the list's
+   0.8rem padding + the title's 0.96rem line + the 0.6rem gap + half the 9rem photo, less half the arrow's 4.4rem) */
+.mode-desktop .card__actors .row__arrow { top: 4.66rem; bottom: auto; margin: 0; }
 .mode-desktop .row__arrow--left { left: -0.4rem; }
 .mode-desktop .row__arrow--right { right: -0.4rem; }
 .mode-desktop .row__wrap:hover .row__arrow { opacity: 1; }
@@ -1114,7 +1117,7 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 .card__actors-list { gap: 2.2rem; }
 .card__actors-list .person { flex: 0 0 9rem; }
 .pgroup { display: flex; flex-direction: column; gap: 0.6rem; flex: none; }
-.pgroup__title { font-size: 0.8rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding-left: 0.2rem; }
+.pgroup__title { font-size: 0.8rem; line-height: 1.2; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding-left: 0.2rem; }
 .pgroup__list { display: flex; gap: 1.3rem; }
 /* search: titles and people; people first when a name was typed */
 .search__results { display: flex; flex-direction: column; gap: 1.4rem; }
