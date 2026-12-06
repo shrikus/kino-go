@@ -475,5 +475,6 @@ func (m *Module) handleRow(w http.ResponseWriter, r *http.Request) {
 		items = append(items, t.item(def.kind))
 	}
 	withKinoDBPictures(r.Context(), items)
-	core.WriteJSON(w, 200, map[string]any{"title": def.title, "items": items, "more": page+1 < min(res.Pages, 500)})
+	// pages: how many there are (TMDB gives 500 at most)
+	core.WriteJSON(w, 200, map[string]any{"title": def.title, "items": items, "more": page+1 < min(res.Pages, 500), "pages": min(res.Pages, 500)})
 }

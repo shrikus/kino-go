@@ -149,6 +149,7 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr)); gap: 1.6rem 1.2rem; }
 .grid .poster { flex: none; }
+.grid--wait { opacity: 0.5; } /* a page asked for, not here yet: the one shown waits faded */
 
 /* ---- buttons, tabs ---- */
 .btn {

@@ -133,11 +133,12 @@ export function Row({ title, items, onFocus, wide, icon, photo, notes, onMenu, a
   )
 }
 
-// MoreTile: a row's end — a poster-sized tile «Ещё →» that opens the row whole
-function MoreTile({ wide, onClick }: { wide?: boolean; onClick: () => void }) {
+// MoreTile: a poster-sized tile with a word and an arrow — a row's end «Ещё →» that opens the row whole, a paged
+// grid's «← Назад» and «Дальше →»
+export function MoreTile({ wide, onClick, label = 'Ещё', arrow = '→', autofocus }: { wide?: boolean; onClick: () => void; label?: string; arrow?: string; autofocus?: boolean }) {
   return (
-    <div class={'poster poster--more' + (wide ? ' poster--wide' : '')} data-f tabIndex={-1} onClick={onClick}>
-      <div class="poster__img"><span class="poster__more">Ещё<span class="poster__more-arrow">→</span></span></div>
+    <div class={'poster poster--more' + (wide ? ' poster--wide' : '')} data-f tabIndex={-1} onClick={onClick} data-autofocus={autofocus ? '' : undefined}>
+      <div class="poster__img"><span class="poster__more">{label}<span class="poster__more-arrow">{arrow}</span></span></div>
     </div>
   )
 }

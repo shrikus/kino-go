@@ -2,18 +2,17 @@
 // TorrServer holds.
 import { useAmbient } from '../ui/ambient'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { api, img, posterSize, sized, sizeText, type Genre, type Fact, type Item, type Kind, type KPPerson, type Person as P, type PersonPage, type Release, type TsTorrent } from '../api'
+import { api, img, posterSize, rowPoster, sized, sizeText, type Genre, type Fact, type Item, type Kind, type KPPerson, type Person as P, type PersonPage, type Release, type TsTorrent } from '../api'
 import { torr } from '../torr'
 import { history, settings } from '../store'
 import { go } from '../router'
 import { isTV } from '../platform'
 import { focus } from '../nav'
-import { Button, FactTile, Modal, Poster, Row, Spinner, Strip } from '../ui/parts'
+import { Button, FactTile, Modal, MoreTile, Poster, Row, Spinner, Strip } from '../ui/parts'
 import { PosterView } from '../ui/posterview'
 
-// usePaged loads pages while the end of the list nears the screen (two screens ahead, or ahead: how many screens);
-// first: how many pages come at once, one after another, before any scrolling (a grid the viewer runs down at once)
-function usePaged<T>(load: (page: number) => Promise<{ list: T[]; more: boolean }>, { first = 1, ahead = 2 }: { first?: number; ahead?: number } = {}) {
+// usePaged loads pages while the end of the list nears the screen (two screens ahead)
+function usePaged<T>(load: (page: number) => Promise<{ list: T[]; more: boolean }>) {
   const [list, setList] = useState<T[] | null>(null)
   const [error, setError] = useState('')
   const state = useRef({ page: 0, more: true, busy: false })
@@ -27,7 +26,6 @@ function usePaged<T>(load: (page: number) => Promise<{ list: T[]; more: boolean 
       s.more = r.more
       s.busy = false
       setList((prev) => [...(prev || []), ...r.list])
-      if (s.page < first) more()
     }, (e) => {
       s.busy = false
       if (!s.page) setError(String(e.message || e))
@@ -38,7 +36,7 @@ function usePaged<T>(load: (page: number) => Promise<{ list: T[]; more: boolean 
     const el = end.current
     const screen = el && el.closest('.screen')
     if (!el || !screen) return
-    const io = new IntersectionObserver((e) => { if (e[0].isIntersecting) more() }, { root: screen, rootMargin: `0px 0px ${ahead * 100}% 0px` })
+    const io = new IntersectionObserver((e) => { if (e[0].isIntersecting) more() }, { root: screen, rootMargin: '0px 0px 200% 0px' })
     io.observe(el)
     return () => io.disconnect()
   }, [list])
@@ -364,18 +362,69 @@ export function Releases({ active }: { active: boolean }) {
 
 // ---- a section's row whole ----
 
-// RowList: a row of a section (home, a category, a genre) whole — its «Ещё»: a grid paged as the end nears
+const ROW_PER = 2 // the server's pages (TMDB's 20 titles) on one page of the screen
+
+type RowPage = { items: Item[]; more: boolean; pages: number }
+
+// RowList: a row of a section (home, a category, a genre) whole — its «Ещё»: page by page (40 titles), the tiles
+// «← Назад» first and «Дальше →» last in the grid; the next page and its posters are fetched while this one is looked at, so it comes at once
+// (a grid growing as the remote ran down it showed the posters coming in)
 export function RowList({ cat, genre, id, title, active }: { cat: string; genre: string; id: string; title: string; active: boolean }) {
   const glow = useAmbient(active)
-  // five pages (a hundred titles) at once, then four screens ahead: running down the grid, the posters are there
-  // before the remote gets to them (they came in under its eyes)
-  const { list, error, end } = usePaged((page) => api.row(cat, genre, id, page).then((r) => ({ list: r.items, more: r.more })), { first: 5, ahead: 4 })
+  const pages = useRef(new Map<number, Promise<RowPage>>())
+  const [n, setN] = useState(0)
+  const [shown, setShown] = useState<{ n: number; page: RowPage } | null>(null)
+  const [error, setError] = useState('')
+  const box = useRef<HTMLDivElement>(null)
+  const fetchPage = (k: number): Promise<RowPage> => {
+    let p = pages.current.get(k)
+    if (!p) {
+      p = (async () => {
+        const seen = new Set<string>()
+        const out: RowPage = { items: [], more: true, pages: 0 }
+        for (let i = 0; i < ROW_PER && out.more; i++) {
+          const r = await api.row(cat, genre, id, k * ROW_PER + i)
+          for (const x of r.items) if (!seen.has(x.type + ':' + x.id)) { seen.add(x.type + ':' + x.id); out.items.push(x) }
+          out.more = r.more
+          out.pages = Math.ceil((r.pages || 0) / ROW_PER)
+        }
+        return out
+      })()
+      p.catch(() => pages.current.delete(k)) // asked again next time
+      pages.current.set(k, p)
+    }
+    return p
+  }
+  // the next page and its posters, quietly (the browser keeps the pictures: they show at once)
+  const warm = (k: number) => fetchPage(k).then((r) => { for (const i of r.items) if (i.poster) new Image().src = img(rowPoster(), i.poster) }, () => {})
+  useEffect(() => {
+    let alive = true
+    setError('')
+    fetchPage(n).then((page) => {
+      if (!alive) return
+      setShown({ n, page })
+      if (page.more) warm(n + 1)
+    }, (e) => alive && setError(String(e.message || e)))
+    return () => { alive = false }
+  }, [n])
+  // a new page: the focus to its first title (past «Назад»; the top of the page in sight)
+  useEffect(() => {
+    if (!shown || !box.current) return
+    if (shown.n > 0 || isTV) focus(box.current.querySelector<HTMLElement>('.poster:not(.poster--more)'))
+  }, [shown && shown.n])
+  const page = shown && shown.n === n ? shown.page : null
+  const total = page && page.pages > 1 ? page.pages : 0
   return (
-    <div class="page">
+    <div class="page" ref={box}>
       <h1 class="page__title">{title}</h1>
-      {list ? <div class="grid">{list.map((i, n) => <Poster key={i.type + i.id + ':' + n} item={i} onFocus={glow} autofocus={isTV && n === 0} />)}</div>
-        : error ? <div class="error">{error}</div> : <Spinner />}
-      <div ref={end} />
+      {n > 0 || (shown && shown.page.more) ? <div class="muted page__hint">Страница {n + 1}{total ? ' из ' + total : ''}</div> : null}
+      {error ? <div class="error">{error}</div> : !shown ? <Spinner /> : (
+        <div class={'grid' + (page ? '' : ' grid--wait')}>
+          {n > 0 ? <MoreTile label="Назад" arrow="←" onClick={() => setN(n - 1)} /> : null}
+          {shown.page.items.map((i) => <Poster key={i.type + i.id} item={i} onFocus={glow} />)}
+          {shown.page.more ? <MoreTile label="Дальше" onClick={() => setN(n + 1)} /> : null}
+        </div>
+      )}
     </div>
   )
 }

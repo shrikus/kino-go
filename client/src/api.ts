@@ -587,7 +587,7 @@ export const api = {
   authLan: (trusted: boolean) => post<{ lan_trusted: boolean }>('/api/auth/lan', { trusted }),
   // row: one row of a section whole, a page at a time (its «Ещё» screen)
   row: (cat: string, genre: string, id: string, page: number) =>
-    get<{ title: string; items: Item[]; more: boolean }>(`/m/tmdb/row?cat=${cat}&genre=${genre}&id=${encodeURIComponent(id)}&page=${page}`),
+    get<{ title: string; items: Item[]; more: boolean; pages?: number }>(`/m/tmdb/row?cat=${cat}&genre=${genre}&id=${encodeURIComponent(id)}&page=${page}`),
   home: (cat = '', page = 0, genre = '') => get<{ rows: Row[]; more: boolean }>(`/m/tmdb/home?cat=${cat}&page=${page}${genre ? '&genre=' + genre : ''}`),
   discover: (kind: Kind, params: Record<string, string>, page: number) =>
     get<{ items: Item[]; more: boolean }>(`/m/tmdb/discover/${kind}?page=${page}&` + new URLSearchParams(params).toString()),

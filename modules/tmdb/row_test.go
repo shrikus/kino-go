@@ -34,7 +34,7 @@ func TestRow(t *testing.T) {
 		return w.Code, out
 	}
 	code, out := get("cat=tv&id=tv_top&page=1")
-	if code != 200 || out["title"] != "Топ сериалы" || out["more"] != true || len(out["items"].([]any)) != 2 {
+	if code != 200 || out["title"] != "Топ сериалы" || out["more"] != true || out["pages"] != float64(3) || len(out["items"].([]any)) != 2 {
 		t.Fatalf("tv_top page 1: %d %v", code, out)
 	}
 	if p := asked["tv/top_rated"]; p != "2" {
