@@ -5,6 +5,7 @@ import { bookmarks, history, settings, timecodes } from '../store'
 import { arrangeBy, homeRows } from '../menu'
 import { Button, Modal, Row, Spinner } from '../ui/parts'
 import { ErrorView } from '../ui/errors'
+import { go } from '../router'
 import { resumeOf } from './card'
 import { caughtUp } from '../ui/seen'
 
@@ -156,6 +157,13 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
     soonNotes[i.type + ':' + i.id] = { text: new Date(i.date + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '') }
   }
 
+  // moreOf: a row's «Ещё» — a person's row opens the person's page (all their works), the others the row whole
+  const moreOf = (r: RowT): (() => void) | undefined => {
+    const person = /_p(\d+)$/.exec(r.id)
+    if (person && r.photo) return () => go({ name: 'person', id: +person[1], title: r.title })
+    if (!r.more) return undefined
+    return () => go({ name: 'row', cat: cat || '', genre: genre || '', id: r.id, title: r.title })
+  }
   let waiting = false // a row of the viewer's order not in yet: the rows after it wait (render)
   return (
     <div class="home home--section">
@@ -165,7 +173,8 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
       <div class="rows">
         {(layout || ['continue', 'bookmarks', 'mix']).map((id) => {
           if (waiting) return null
-          const server = (r: RowT) => <Row key={r.id} title={r.title} items={r.items} onFocus={glow} icon={r.icon} photo={r.photo} wide={r.wide} />
+          const server = (r: RowT) => <Row key={r.id} title={r.title} items={r.items} onFocus={glow} icon={r.icon} photo={r.photo} wide={r.wide}
+            onMore={moreOf(r)} />
           if (id === 'continue') return <Row key={id} title="Продолжить просмотр" items={cont} onFocus={glow} notes={contNotes} onMenu={setMenuOf} />
           if (id === 'bookmarks') return <Row key={id} title="Закладки" items={marks} onFocus={glow} />
           if (id === 'calendar') return <Row key={id} title="Скоро выйдет" items={soon} onFocus={glow} notes={soonNotes} />

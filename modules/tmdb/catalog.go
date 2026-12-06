@@ -46,6 +46,7 @@ type Row struct {
 	Photo string `json:"photo,omitempty"` // a person's row: their photo before the name
 	Wide  bool   `json:"wide,omitempty"`  // wide cards (backdrops)
 	Items []Item `json:"items"`
+	More  bool   `json:"more,omitempty"` // it has more than this (handleRow gives it whole)
 	err   error  // the row did not come (handleHome: when none came, the screen is told why)
 }
 

@@ -297,6 +297,22 @@ export function Releases({ active }: { active: boolean }) {
   )
 }
 
+// ---- a section's row whole ----
+
+// RowList: a row of a section (home, a category, a genre) whole — its «Ещё»: a grid paged as the end nears
+export function RowList({ cat, genre, id, title, active }: { cat: string; genre: string; id: string; title: string; active: boolean }) {
+  const glow = useAmbient(active)
+  const { list, error, end } = usePaged((page) => api.row(cat, genre, id, page).then((r) => ({ list: r.items, more: r.more })))
+  return (
+    <div class="page">
+      <h1 class="page__title">{title}</h1>
+      {list ? <div class="grid">{list.map((i, n) => <Poster key={i.type + i.id + ':' + n} item={i} onFocus={glow} autofocus={isTV && n === 0} />)}</div>
+        : error ? <div class="error">{error}</div> : <Spinner />}
+      <div ref={end} />
+    </div>
+  )
+}
+
 // ---- torrents ----
 
 const statusRu: Record<string, string> = {

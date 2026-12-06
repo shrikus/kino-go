@@ -110,6 +110,12 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .poster--wide { flex-basis: 20rem; }
 .poster__img { position: relative; aspect-ratio: 2 / 3; border-radius: var(--radius); overflow: hidden; background: var(--surface); transition: transform 0.15s, box-shadow 0.15s; }
 .poster--wide .poster__img { aspect-ratio: 16 / 9; }
+/* a row's «Ещё»: a poster-sized tile, the word in its middle */
+.poster--more .poster__img { display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.06); }
+.poster__more { display: flex; flex-direction: column; align-items: center; gap: 0.4rem; font-size: 1.3rem; font-weight: 700; color: var(--muted); }
+.poster__more-arrow { font-size: 2rem; line-height: 1; }
+.poster--more.focused .poster__img { background: var(--surface2); }
+.poster--more.focused .poster__more { color: var(--text); }
 .poster__img img { width: 100%; height: 100%; object-fit: cover; }
 /* no picture: a film strip's sign and the name on a soft gradient (under a picture that did not load too) */
 .poster__noimg { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.8rem;

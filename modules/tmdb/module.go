@@ -75,6 +75,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	}
 	r := h.HTTP()
 	r.HandleFunc("GET /home", m.handleHome)
+	r.HandleFunc("GET /row", m.handleRow) // sections.go: one row whole, its «Ещё»
 	r.HandleFunc("GET /card/{kind}/{id}", m.handleCard)
 	r.HandleFunc("GET /trailer", m.handleTrailer) // trailer.go: the one for a card's background
 	r.HandleFunc("GET /next", m.handleNext)

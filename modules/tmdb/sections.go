@@ -296,12 +296,14 @@ func (m *Module) fetchRow(ctx context.Context, d rowDef) Row {
 	var res struct {
 		Results []tmdbItem `json:"results"`
 		Cast    []tmdbItem `json:"cast"`
+		Pages   int        `json:"total_pages"`
 	}
 	if err := m.call(ctx, d.path, d.params, &res); err != nil {
 		m.log.Warn("catalog row", "row", d.id, "err", redact(err.Error()))
 		row.err = err
 		return row
 	}
+	row.More = !d.credits && res.Pages > 1
 	list := res.Results
 	if d.credits {
 		// a person's works: known ones with a picture, newest first (talk shows and news are not "works")
@@ -350,34 +352,51 @@ func date(t tmdbItem) string {
 }
 
 // handleHome answers a page of a section's rows: GET /m/tmdb/home?cat=&page= -> {"rows", "more"}
-func (m *Module) handleHome(w http.ResponseWriter, r *http.Request) {
-	cat := r.URL.Query().Get("cat")
+// sectionOf: the section and genre a request names (handleHome, handleRow) — a children's profile gets the cartoons'
+// whatever it asks; ok false: the answer (400) is written
+func sectionOf(w http.ResponseWriter, r *http.Request) (cat, genreID string, ok bool) {
+	cat = r.URL.Query().Get("cat")
 	switch cat {
 	case "", "movie", "tv", "cartoons", "anime":
 	default:
 		core.WriteJSON(w, 400, map[string]string{"error": "unknown section"})
-		return
+		return "", "", false
 	}
-	genreID := r.URL.Query().Get("genre")
+	genreID = r.URL.Query().Get("genre")
 	if genreID != "" && (genreName(cat, genreID) == "" || (cat != "movie" && cat != "tv")) {
 		core.WriteJSON(w, 400, map[string]string{"error": "unknown genre"})
-		return
+		return "", "", false
 	}
-	page := pageOf(r)
 	if kidsOf(r.Context()) {
 		cat, genreID = "cartoons", "" // a children's profile: the cartoons' screen whatever is asked
 	}
-	defs := m.sections(r.Context(), cat, genreID)
-	if kidsOf(r.Context()) {
-		var kept []rowDef
-		for _, d := range defs {
-			if d.path == "discover/movie" || d.path == "discover/tv" {
-				d.params = kidsParams(d.params, d.path == "discover/movie", kidsAge(r.Context()))
-				kept = append(kept, d)
-			}
-		}
-		defs = kept
+	return cat, genreID, true
+}
+
+// sectionDefs: a section's rows as this viewer sees them — a children's profile only the discover ones, made fit
+// for their age
+func (m *Module) sectionDefs(ctx context.Context, cat, genreID string) []rowDef {
+	defs := m.sections(ctx, cat, genreID)
+	if !kidsOf(ctx) {
+		return defs
 	}
+	var kept []rowDef
+	for _, d := range defs {
+		if d.path == "discover/movie" || d.path == "discover/tv" {
+			d.params = kidsParams(d.params, d.path == "discover/movie", kidsAge(ctx))
+			kept = append(kept, d)
+		}
+	}
+	return kept
+}
+
+func (m *Module) handleHome(w http.ResponseWriter, r *http.Request) {
+	cat, genreID, ok := sectionOf(w, r)
+	if !ok {
+		return
+	}
+	page := pageOf(r)
+	defs := m.sectionDefs(r.Context(), cat, genreID)
 	from := min(page*pageRows, len(defs))
 	to := min(from+pageRows, len(defs))
 	part := defs[from:to]
@@ -418,4 +437,43 @@ func (m *Module) handleHome(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-cache")
 	core.WriteJSON(w, 200, map[string]any{"rows": out, "more": to < len(defs)})
+}
+
+// handleRow: one row of a section whole, a page (TMDB's 20) at a time — the screen its «Ещё» opens. A person's row is
+// one page (their works: the person's own page has them all)
+func (m *Module) handleRow(w http.ResponseWriter, r *http.Request) {
+	cat, genreID, ok := sectionOf(w, r)
+	if !ok {
+		return
+	}
+	id := r.URL.Query().Get("id")
+	var def *rowDef
+	for _, d := range m.sectionDefs(r.Context(), cat, genreID) {
+		if d.id == id {
+			def = &d
+			break
+		}
+	}
+	if def == nil || def.credits {
+		core.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "no such row"})
+		return
+	}
+	page := pageOf(r)
+	var res struct {
+		Results []tmdbItem `json:"results"`
+		Pages   int        `json:"total_pages"`
+	}
+	if err := m.call(r.Context(), def.path, with(def.params, "page", strconv.Itoa(page+1)), &res); err != nil {
+		core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": clientErr(err)})
+		return
+	}
+	items := []Item{}
+	for _, t := range res.Results {
+		if t.Adult || (t.MediaType != "" && t.MediaType != "movie" && t.MediaType != "tv") || t.PosterPath == "" {
+			continue
+		}
+		items = append(items, t.item(def.kind))
+	}
+	withKinoDBPictures(r.Context(), items)
+	core.WriteJSON(w, 200, map[string]any{"title": def.title, "items": items, "more": page+1 < min(res.Pages, 500)})
 }

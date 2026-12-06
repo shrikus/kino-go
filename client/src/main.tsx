@@ -21,7 +21,7 @@ import { Button, Modal } from './ui/parts'
 import { Card } from './screens/card'
 import { Home } from './screens/home'
 import { Library, Search, Status as StatusScreen } from './screens/other'
-import { Catalog, Person, Persons, Releases, Torrents } from './screens/lists'
+import { Catalog, Person, Persons, Releases, RowList, Torrents } from './screens/lists'
 import { Login } from './screens/login'
 import { Settings } from './screens/settings'
 import { Player } from './screens/player'
@@ -143,6 +143,8 @@ function Screen({ route, active }: { route: Route; active: boolean }) {
       return <Catalog active={active} />
     case 'genre':
       return <Home key={route.kind + route.id} active={active} cat={route.kind} genre={route.id} title={route.title} />
+    case 'row':
+      return <RowList key={route.cat + '|' + route.genre + '|' + route.id} cat={route.cat} genre={route.genre} id={route.id} title={route.title} active={active} />
     case 'releases':
       return <Releases active={active} />
     case 'torrents':

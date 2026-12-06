@@ -12,6 +12,7 @@ export type Route =
   | { name: 'person'; id: number; title?: string }
   | { name: 'catalog' }
   | { name: 'genre'; kind: Kind; id: string; title: string }
+  | { name: 'row'; cat: string; genre: string; id: string; title: string } // a section's row whole (its «Ещё»)
   | { name: 'releases' }
   | { name: 'torrents' }
   | { name: 'search'; text?: string } // text: what to look for at once (a person of a card without a TMDB id)

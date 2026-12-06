@@ -39,6 +39,7 @@ export interface Row {
   photo?: string // a person's row: their photo
   wide?: boolean // wide cards
   items: Item[]
+  more?: boolean // it has more than these: «Ещё» opens it whole (api.row)
 }
 
 export interface Season {
@@ -534,6 +535,9 @@ export const api = {
   authLogout: (pin?: string) => post<{}>('/api/auth/logout', { pin }),
   authPassword: (old: string, next: string) => post<{}>('/api/auth/password', { old, new: next }),
   authLan: (trusted: boolean) => post<{ lan_trusted: boolean }>('/api/auth/lan', { trusted }),
+  // row: one row of a section whole, a page at a time (its «Ещё» screen)
+  row: (cat: string, genre: string, id: string, page: number) =>
+    get<{ title: string; items: Item[]; more: boolean }>(`/m/tmdb/row?cat=${cat}&genre=${genre}&id=${encodeURIComponent(id)}&page=${page}`),
   home: (cat = '', page = 0, genre = '') => get<{ rows: Row[]; more: boolean }>(`/m/tmdb/home?cat=${cat}&page=${page}${genre ? '&genre=' + genre : ''}`),
   discover: (kind: Kind, params: Record<string, string>, page: number) =>
     get<{ items: Item[]; more: boolean }>(`/m/tmdb/discover/${kind}?page=${page}&` + new URLSearchParams(params).toString()),

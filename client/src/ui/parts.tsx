@@ -117,17 +117,28 @@ export function useDragScroll(ref: RefObject<HTMLElement | null>, deps: unknown[
 // a row's mark (the server's Row.icon: «Популярное» fire, the top trophy…) is not drawn: the title alone says it
 type RowIcon = 'fire' | 'top' | 'star'
 
-export function Row({ title, items, onFocus, wide, icon, photo, notes, onMenu, autofocus }: {
+export function Row({ title, items, onFocus, wide, icon, photo, notes, onMenu, autofocus, onMore }: {
   title: string; items: Item[]; onFocus?: (i: Item) => void; wide?: boolean; icon?: RowIcon; photo?: string
   notes?: Record<string, { text: string; hot?: boolean }> // a note over a poster, by "type:id"
   onMenu?: (i: Item) => void
   autofocus?: boolean // its first poster takes the screen's first focus
+  onMore?: () => void // the row's last tile «Ещё»: the whole list
 }) {
   if (!items.length) return null
   return (
     <Strip title={title} icon={icon} photo={photo}>
       {items.map((i, n) => <Poster key={i.type + i.id} item={i} onFocus={onFocus} wide={wide} note={notes && notes[i.type + ':' + i.id]} onMenu={onMenu} late={n >= 8} autofocus={autofocus && n === 0} />)}
+      {onMore ? <MoreTile wide={wide} onClick={onMore} /> : null}
     </Strip>
+  )
+}
+
+// MoreTile: a row's end — a poster-sized tile «Ещё →» that opens the row whole
+function MoreTile({ wide, onClick }: { wide?: boolean; onClick: () => void }) {
+  return (
+    <div class={'poster poster--more' + (wide ? ' poster--wide' : '')} data-f tabIndex={-1} onClick={onClick}>
+      <div class="poster__img"><span class="poster__more">Ещё<span class="poster__more-arrow">→</span></span></div>
+    </div>
   )
 }
 
