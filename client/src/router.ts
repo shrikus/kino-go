@@ -9,7 +9,7 @@ export type Route =
   | { name: 'category'; cat: Category }
   | { name: 'settings'; section?: SettingsSection }
   | { name: 'persons' }
-  | { name: 'person'; id: number; title?: string }
+  | { name: 'person'; id: number | string; title?: string } // a string: Kinopoisk's person ("kp-…")
   | { name: 'catalog' }
   | { name: 'genre'; kind: Kind; id: string; title: string }
   | { name: 'row'; cat: string; genre: string; id: string; title: string } // a section's row whole (its «Ещё»)

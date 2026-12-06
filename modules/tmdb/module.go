@@ -89,6 +89,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	r.HandleRootFunc("GET /m/ratings/kp/poster/{id}", m.handleKPPoster)
 	r.HandleRootFunc("GET /m/ratings/kp/staff/{id}", m.handleKPStaff)
 	r.HandleRootFunc("GET /m/ratings/kp/cover/{id}", m.handleKPCover)
+	r.HandleRootFunc("GET /m/kp/ya/{path...}", m.handleKPYa) // kpextras.go: the frames, the awards' pictures
 	return nil
 }
 

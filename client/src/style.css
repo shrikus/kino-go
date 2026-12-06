@@ -350,6 +350,8 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
   border-radius: 0.45rem; background: rgba(0, 0, 0, 0.45); }
 .card__orig { color: rgba(255, 255, 255, 0.72); }
 .card__meta { color: #e8eaee; }
+/* the age, the MPAA rating, IMAX, 3D: small framed marks before the year */
+.card__badge { display: inline-block; padding: 0 0.4rem; border: 1px solid currentColor; border-radius: 0.3rem; font-size: 0.85em; line-height: 1.35; opacity: 0.9; }
 .card__next { color: #f2c230; }
 .card__tagline { margin-top: 1.4rem; font-style: italic; color: var(--soft); }
 /* the plot as a person's biography: its first four lines (card.tsx); «Читать дальше» opens it in place, on a TV the
@@ -1078,6 +1080,29 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 .fact__veil { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-weight: 700; color: var(--text); }
 .fact.focused, .mode-desktop .fact:hover { background: var(--text); color: var(--on-focus); }
 .fact.focused .fact__veil, .mode-desktop .fact:hover .fact__veil { color: var(--on-focus); }
+/* Kinopoisk's awards: tiles as the facts' — the award and its year, the nomination, the people; a win lit */
+.award__name { font-weight: 700; color: var(--text); }
+.award__nom { margin-top: 0.3rem; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
+.award__who { margin-top: 0.3rem; color: var(--muted); font-size: 0.9rem; }
+.fact.focused .award__name, .fact.focused .award__who, .mode-desktop .fact:hover .award__name, .mode-desktop .fact:hover .award__who { color: var(--on-focus); }
+/* the frames: 16:9 tiles; OK opens one full screen */
+.card__stills { position: relative; margin-top: 1rem; }
+.card__stills-list { gap: 1rem; }
+.still { flex: 0 0 18rem; aspect-ratio: 16 / 9; padding: 0; border: 0; border-radius: var(--radius); overflow: hidden; background: var(--surface);
+  cursor: pointer; outline: 0.22rem solid transparent; outline-offset: 0.25rem; }
+.still img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.still.focused, .mode-desktop .still:hover { outline-color: var(--accent-text); }
+/* «Подробности»: the money, the premieres, the critics — a label over its value, a tile each */
+.card__details { position: relative; margin-top: 1rem; }
+.card__details-list { gap: 1rem; align-items: stretch; }
+.detail { flex: 0 0 auto; min-width: 11rem; max-width: 26rem; box-sizing: border-box; padding: 0.8rem 1.1rem; border-radius: var(--radius);
+  background: var(--surface); outline: none; transition: background 0.12s, color 0.12s; }
+.detail__label { font-size: 0.8rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.detail__value { margin-top: 0.35rem; font-size: 1.1rem; color: var(--text); }
+.detail.focused, .mode-desktop .detail:hover { background: var(--text); }
+.detail.focused .detail__label, .detail.focused .detail__value, .mode-desktop .detail:hover .detail__label, .mode-desktop .detail:hover .detail__value { color: var(--on-focus); }
+/* a person's Kinopoisk line: the professions, the height, the spouses */
+.person-page__kp { margin-top: 0.4rem; display: flex; flex-direction: column; gap: 0.2rem; }
 .card__actors-list { gap: 2.2rem; }
 .card__actors-list .person { flex: 0 0 9rem; }
 .pgroup { display: flex; flex-direction: column; gap: 0.6rem; flex: none; }

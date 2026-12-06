@@ -285,6 +285,19 @@ DROP TABLE IF EXISTS facts; DROP TABLE IF EXISTS person_facts; DROP TABLE IF EXI
 		_, err := q.ExecContext(ctx, `DELETE FROM title_src WHERE src IN ('kinoapi', 'tmdb')`)
 		return err
 	}},
+	{Version: 31, Name: "Kinopoisk's in the card (its age, IMAX, 3D, the critics, the frames, the money, the premieres); a title's extras (extras.go)", Up: func(ctx context.Context, q core.Execer) error {
+		if _, err := q.ExecContext(ctx, `DROP TABLE IF EXISTS card`); err != nil { // the cards taken again, with the new fields
+			return err
+		}
+		if _, err := q.ExecContext(ctx, cardSchema()); err != nil {
+			return err
+		}
+		if _, err := q.ExecContext(ctx, extrasSchema); err != nil {
+			return err
+		}
+		_, err := q.ExecContext(ctx, `DELETE FROM title_src WHERE src IN ('kinoapi', 'tmdb')`)
+		return err
+	}},
 }
 
 // dropReleases: what the trackers' release pages brought, out — their ids ("kdb"), their source rows, the pictures

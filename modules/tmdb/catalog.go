@@ -171,6 +171,7 @@ type Card struct {
 	Directors []string  `json:"directors,omitempty"`
 	Logo      string    `json:"logo,omitempty"`
 	Related   []Item    `json:"related,omitempty"`
+	KP        *KPInfo   `json:"kp,omitempty"` // Kinopoisk's part (kpextras.go)
 	// More: KinoDB's card, TMDB's not in the cache yet — the client asks for it (?src=tmdb) and takes what this one
 	// lacks (Card.fill)
 	More bool `json:"more,omitempty"`

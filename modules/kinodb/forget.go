@@ -22,7 +22,7 @@ func (d *DB) Seen(ctx context.Context, t int64) {
 }
 
 // titleTables: the tables a title's rows are in (its title column), besides titles itself
-var titleTables = []string{"ids", "title_src", "uids", "card", "trailers", "related", "credits", "markers", "markers_asked",
+var titleTables = []string{"ids", "title_src", "uids", "card", "trailers", "related", "extras", "credits", "markers", "markers_asked",
 	"seasons", "episodes", "schedule"}
 
 // Forget: the titles not opened since before (and those merged into them) out, with their rows and the people left in

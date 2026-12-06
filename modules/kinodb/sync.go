@@ -44,6 +44,12 @@ type syncTitle struct {
 	SeasonsAt int64           `json:"seasons_at,omitempty"`
 	Marks     []Marks         `json:"marks,omitempty"` // its intro's and credits' markers (markers.go)
 	TMDBAt    int64           `json:"tmdb_at,omitempty"`
+	// its extras (extras.go), asked at ExtrasAt (0 — not yet)
+	ExtrasAt     int64         `json:"extras_at,omitempty"`
+	Awards       []Award       `json:"awards,omitempty"`
+	Distributors []Distributor `json:"distributors,omitempty"`
+	KPRelations  []KPRelation  `json:"kp_relations,omitempty"`
+	KPStaff      []KPPerson    `json:"kp_staff,omitempty"`
 }
 
 type syncID struct {
@@ -260,6 +266,13 @@ ON CONFLICT(uid) DO UPDATE SET merged = excluded.merged`, x.UID, x.Merged, x.Kin
 			}
 		}
 	}
+	// its extras: a newer ask than ours, whole
+	if x.ExtrasAt > 0 && x.ExtrasAt <= now+3600 {
+		if _, err := d.PutExtras(ctx, t, Extras{At: x.ExtrasAt, Awards: x.Awards, Distributors: x.Distributors,
+			Relations: x.KPRelations, Staff: x.KPStaff}); err != nil {
+			return false, err
+		}
+	}
 	for _, k := range x.Marks { // markers asked later than ours
 		if k.At > 0 && k.At <= now+3600 {
 			if _, err := d.PutMarks(ctx, t, k); err != nil {
@@ -331,15 +344,16 @@ func (d *DB) upToDate(ctx context.Context, x syncTitle) bool {
 	if err != nil || t == 0 {
 		return false
 	}
-	var edited, credits, seasons, card, seasonAt, markAt, tmdbAt int64
+	var edited, credits, seasons, card, seasonAt, markAt, tmdbAt, extrasAt int64
 	var poster string
 	var rating float64
 	if d.db.QueryRowContext(ctx, `SELECT edited, credits_at, seasons_at, poster, rating,
 	COALESCE((SELECT updated FROM title_src WHERE title = t.id AND src = 'kinoapi'), 0),
 	COALESCE((SELECT MAX(at) FROM seasons WHERE title = t.id), 0), COALESCE((SELECT MAX(at) FROM markers WHERE title = t.id), 0),
-	COALESCE((SELECT updated FROM title_src WHERE title = t.id AND src = 'tmdb'), 0)
+	COALESCE((SELECT updated FROM title_src WHERE title = t.id AND src = 'tmdb'), 0),
+	COALESCE((SELECT at FROM extras WHERE title = t.id), 0)
 FROM titles t WHERE id = ?`, t).Scan(&edited, &credits, &seasons, &poster, &rating, &card, &seasonAt, &markAt,
-		&tmdbAt) != nil {
+		&tmdbAt, &extrasAt) != nil {
 		return false
 	}
 	ed := x.Edited
@@ -349,7 +363,7 @@ FROM titles t WHERE id = ?`, t).Scan(&edited, &credits, &seasons, &poster, &rati
 	// a TMDB card stamped ahead of our clock is not kept (import): it does not make the title new
 	soon := time.Now().Unix() + 3600
 	if ed > edited || x.CardAt > card || x.CreditsAt > credits || x.SeasonsAt > seasons ||
-		(x.TMDBAt > tmdbAt && x.TMDBAt <= soon) ||
+		(x.TMDBAt > tmdbAt && x.TMDBAt <= soon) || (x.ExtrasAt > extrasAt && x.ExtrasAt <= soon) ||
 		(x.Poster != "" && poster == "") || (x.Rating > 0 && rating == 0) {
 		return false
 	}
@@ -397,7 +411,8 @@ func (d *DB) whereNow(ctx context.Context, x syncTitle) (int64, string) {
 	COALESCE((SELECT updated FROM title_src WHERE title = t.id AND src = 'kinoapi'), 0) || '|' || t.credits_at || '|' || t.seasons_at || '|' ||
 	COALESCE((SELECT group_concat(n || ':' || at) FROM (SELECT n, at FROM seasons WHERE title = t.id ORDER BY n)), '') || '|' ||
 	COALESCE((SELECT group_concat(season || ':' || episode || ':' || at) FROM (SELECT season, episode, at FROM markers WHERE title = t.id ORDER BY season, episode)), '') || '|' ||
-	COALESCE((SELECT updated FROM title_src WHERE title = t.id AND src = 'tmdb'), 0)
+	COALESCE((SELECT updated FROM title_src WHERE title = t.id AND src = 'tmdb'), 0) || '|' ||
+	COALESCE((SELECT at FROM extras WHERE title = t.id), 0)
 FROM titles t WHERE id = ?`, t).Scan(&sig)
 	return t, sig
 }

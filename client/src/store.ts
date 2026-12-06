@@ -350,6 +350,9 @@ export interface Settings {
   cardPeople?: boolean // a card's «Персоны» (unset: yes)
   cardFacts?: boolean // a card's «Знаете ли вы, что…» and «Ошибки в фильме» (unset: yes)
   cardRelated?: boolean // a card's «Похожие» (unset: yes)
+  cardStills?: boolean // a card's «Кадры» (unset: yes)
+  cardAwards?: boolean // a card's «Награды» (unset: yes)
+  cardDetails?: boolean // a card's «Подробности»: money, premieres, critics (unset: yes)
   cardTrailer?: boolean // was: the trailer behind a card on/off — false still means off where cardTrailerDelay is unset
   cardTrailerDelay?: number // the trailer behind a card left open this many seconds (5 — the default, 10, 15, 30), 0 — none (this device's; off on a weak box)
   cardTrailerSound?: boolean // the trailer with its sound (the default: silent) (this device's)

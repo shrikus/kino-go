@@ -32,6 +32,7 @@ func (m *Module) card(ctx context.Context, kind, id string, tid int, fresh bool)
 		// a children's profile: only a card with TMDB's part (its genres, its Russian rating) is judged
 		if p, ok := kinodb.Page(ctx, kind, tid); ok && (p.HasTMDB || !kids) {
 			k := pageCard(kind, tid, p)
+			k.KP = kpInfo(ctx, p, kids)
 			if kids {
 				return kidsCard(ctx, k)
 			}

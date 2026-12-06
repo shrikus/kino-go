@@ -2,7 +2,7 @@
 // TorrServer holds.
 import { useAmbient } from '../ui/ambient'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { api, img, posterSize, sized, sizeText, type Genre, type Fact, type Item, type Kind, type Person as P, type PersonPage, type Release, type TsTorrent } from '../api'
+import { api, img, posterSize, sized, sizeText, type Genre, type Fact, type Item, type Kind, type KPPerson, type Person as P, type PersonPage, type Release, type TsTorrent } from '../api'
 import { torr } from '../torr'
 import { history, settings } from '../store'
 import { go } from '../router'
@@ -67,9 +67,9 @@ export function Persons({ active }: { active: boolean }) {
 const initials = (name: string) => name.split(/[\s-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase()
 
 // PersonTile: a person's photo and name (and what they are known for, or their role in a title)
-export function PersonTile({ p, onFocus }: { p: P; onFocus?: (p: P) => void }) {
-  // a person opens by TMDB's id (their page through kino-db); one without it stays a tile
-  const open = () => { if (p.id) go({ name: 'person', id: p.id, title: p.name }) }
+export function PersonTile({ p, kp, onFocus }: { p: P; kp?: string; onFocus?: (p: P) => void }) {
+  // a person opens by TMDB's id (their page through kino-db), else Kinopoisk's (kp: "kp-…"); one without either stays a tile
+  const open = () => { if (p.id || kp) go({ name: 'person', id: p.id || kp!, title: p.name }) }
   return (
     <div class="person" data-f tabIndex={-1} onClick={open} onFocus={() => onFocus && onFocus(p)}>
       {/* the initials under the photo: they show where there is none, or it does not come */}
@@ -83,7 +83,55 @@ export function PersonTile({ p, onFocus }: { p: P; onFocus?: (p: P) => void }) {
 
 const dateRu = (d?: string) => (d ? d.split('-').reverse().join('.') : '')
 
-export function Person({ id, active }: { id: number; active: boolean }) {
+// kpJobs: Kinopoisk's jobs as a filmography's tabs name them, in their order
+const kpJobs: [string, string][] = [['ACTOR', 'Актёр'], ['DIRECTOR', 'Режиссёр'], ['WRITER', 'Сценарист'], ['PRODUCER', 'Продюсер'],
+  ['OPERATOR', 'Оператор'], ['COMPOSER', 'Композитор'], ['DESIGN', 'Художник'], ['EDITOR', 'Монтажёр'], ['VOICE_MALE', 'Озвучка'],
+  ['VOICE_FEMALE', 'Озвучка'], ['VOICE_DIRECTOR', 'Режиссёр дубляжа'], ['TRANSLATOR', 'Переводчик'], ['HIMSELF', 'Играет себя'],
+  ['HERSELF', 'Играет себя'], ['HRONO_TITR_MALE', 'В хронике'], ['HRONO_TITR_FEMALE', 'В хронике']]
+
+// kpPage: a Kinopoisk person as a person's page — their films by job (each the title here when KinoDB has it, else
+// Kinopoisk's card), newest first
+function kpPage(x: KPPerson): PersonPage {
+  const female = x.sex === 'FEMALE'
+  const roles: NonNullable<PersonPage['roles']> = []
+  const byJob = new Map<string, Item[]>()
+  for (const f of x.films || []) {
+    const title = f.ru || f.en
+    if (!title) continue
+    const job = (kpJobs.find((j) => j[0] === f.job) || [f.job || '', ''])[1] || 'Другое'
+    const it: Item = f.tmdb && f.type ? { id: f.tmdb, type: f.type, title, poster: f.poster && f.poster.startsWith('/') ? f.poster : '/m/ratings/kp/poster/' + f.kp }
+      : { id: 'kp-' + f.kp, type: f.type || 'movie', title, poster: '/m/ratings/kp/poster/' + f.kp }
+    if (f.en && f.en !== title) it.original = f.en
+    if (f.year) it.year = String(f.year)
+    if (f.rating) it.rating = f.rating
+    if (f.role) it.role = f.role
+    const l = byJob.get(job) || []
+    if (!l.some((y) => y.id === it.id)) l.push(it)
+    byJob.set(job, l)
+  }
+  for (const [title, items] of byJob) {
+    items.sort((a, b) => Number(b.year || 0) - Number(a.year || 0))
+    roles.push({ id: title, title, items })
+  }
+  return { id: x.kp, name: x.ru || x.en || '', photo: '/m/ratings/kp/staff/' + x.kp, born: x.birthday, died: x.death,
+    place: x.birth_place, gender: x.sex ? (female ? 1 : 2) : undefined, rows: [], roles }
+}
+
+// kpLine: what Kinopoisk adds to a person's head — the height, the professions, the spouses
+function kpLine(x: KPPerson): string[] {
+  const out: string[] = []
+  if (x.profession) out.push(x.profession)
+  if (x.growth) out.push('Рост ' + (x.growth / 100).toFixed(2).replace('.', ',') + ' м')
+  const sp = (x.spouses || []).filter((s) => s.name).map((s) => s.name + (s.divorced ? ' (' + (s.reason || 'развод') + ')' : '') +
+    (s.children ? ', ' + s.children + ' ' + (s.children === 1 ? 'ребёнок' : s.children < 5 ? 'ребёнка' : 'детей') : ''))
+  if (sp.length) out.push((x.sex === 'FEMALE' ? 'Супруг' : 'Супруга') + (sp.length > 1 ? 'и' : '') + ': ' + sp.join('; '))
+  return out
+}
+
+export function Person({ id, active }: { id: number | string; active: boolean }) {
+  // Kinopoisk's person ("kp-…": a card's Kinopoisk people): their page from Kinopoisk alone
+  const kpId = typeof id === 'string' && id.startsWith('kp-') ? Number(id.slice(3)) : 0
+  const [kpp, setKpp] = useState<KPPerson | null>(null)
   // the focused title's frame behind, as on the home screen; till a title has the focus (the photo, the facts) the
   // frame it was opened with stays — not faded to the ground
   const glow = useAmbient(active, true)
@@ -128,7 +176,12 @@ export function Person({ id, active }: { id: number; active: boolean }) {
     return () => window.removeEventListener('resize', check)
   }, [p && p.bio, bio])
   useEffect(() => {
-    api.person(id).then(setP, (e) => setError(String(e.message || e)))
+    setKpp(null)
+    if (kpId) {
+      api.kpPerson(kpId).then((x) => { setKpp(x); setP(kpPage(x)) }, (e) => setError(String(e.message || e)))
+      return
+    }
+    api.person(Number(id)).then(setP, (e) => setError(String(e.message || e)))
   }, [id])
   // Kinopoisk's facts of the person (Settings: «Знаете ли вы, что…», as a card's): asked once the page is in
   const [facts, setFacts] = useState<Fact[]>([])
@@ -136,11 +189,20 @@ export function Person({ id, active }: { id: number; active: boolean }) {
   const showFacts = settings.get().cardFacts !== false
   useEffect(() => {
     setFacts([])
-    if (!p || p.id !== id || !showFacts) return
+    if (!p || !showFacts) return
+    if (kpId) { // Kinopoisk's own facts of the person
+      if (kpp && kpp.facts) setFacts(kpp.facts.map((text) => ({ text })))
+      return
+    }
+    if (p.id !== id) return
     let alive = true
-    api.personFacts(id, p.name, p.born).then((f) => { if (alive) setFacts(f) }, () => {})
+    api.personFacts(Number(id), p.name, p.born).then((r) => {
+      if (!alive) return
+      setFacts(r.facts)
+      if (r.person) setKpp(r.person)
+    }, () => {})
     return () => { alive = false }
-  }, [p && p.id, showFacts])
+  }, [p && p.id, showFacts, kpId && kpp ? kpp.kp : 0])
   if (error) return <div class="page"><div class="error">{error}</div></div>
   if (!p) return <div class="page"><Spinner /></div>
   const born = p.gender === 1 ? 'Родилась ' : p.gender === 2 ? 'Родился ' : 'Дата рождения: '
@@ -163,6 +225,7 @@ export function Person({ id, active }: { id: number; active: boolean }) {
         <div class="person-page__info">
           <h1 class="person-page__name">{p.name}</h1>
           {life ? <div class="muted">{life}</div> : null}
+          {kpp && kpLine(kpp).length ? <div class="muted person-page__kp">{kpLine(kpp).map((x, i) => <div key={i}>{x}</div>)}</div> : null}
           {p.bio ? <div ref={bioRef} class={'person-page__bio' + (bio ? ' person-page__bio--open' : '') + (isTV && cut ? ' person-page__bio--stop' : '')}
             data-f={isTV && cut ? '' : undefined} tabIndex={isTV && cut ? -1 : undefined} data-line={isTV && cut ? '' : undefined}
             data-autofocus={isTV && cut && !p.photo ? '' : undefined}

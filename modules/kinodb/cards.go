@@ -73,6 +73,31 @@ type Card struct {
 	AnimeGenres  []string `json:"anime_genres,omitempty"`
 	AnimeStudios []string `json:"anime_studios,omitempty"`
 
+	// Kinopoisk's (the aggregator's): its age, IMAX and 3D, a series' last year, the Russian critics, the good reviews'
+	// share, the reviews, the frames (short: "ya:")
+	KPAge           int      `json:"kp_age,omitempty"`
+	IMAX            bool     `json:"imax,omitempty"`
+	ThreeD          bool     `json:"three_d,omitempty"`
+	YearEnd         int      `json:"year_end,omitempty"`
+	RFCritics       float64  `json:"rf_critics,omitempty"`
+	RFCriticsVotes  int      `json:"rf_critics_votes,omitempty"`
+	GoodReview      int      `json:"good_review,omitempty"` // %
+	GoodReviewVotes int      `json:"good_review_votes,omitempty"`
+	Reviews         int      `json:"reviews,omitempty"`
+	Stills          []string `json:"stills,omitempty"`
+	// the money (its currency: USD most often) and the premieres ("2006-01-02"), from the title's extras
+	Budget      int64  `json:"budget,omitempty"`
+	BudgetCur   string `json:"budget_cur,omitempty"`
+	GrossWorld  int64  `json:"gross_world,omitempty"`
+	GrossUS     int64  `json:"gross_us,omitempty"`
+	GrossRU     int64  `json:"gross_ru,omitempty"`
+	GrossCur    string `json:"gross_cur,omitempty"`
+	PremWorld   string `json:"prem_world,omitempty"`
+	PremRU      string `json:"prem_ru,omitempty"`
+	PremDigital string `json:"prem_digital,omitempty"`
+	PremDVD     string `json:"prem_dvd,omitempty"`
+	PremBluray  string `json:"prem_bluray,omitempty"`
+
 	Crew      bool   `json:"crew,omitempty"`       // TMDB's writers and creators kept (in the credits)
 	UpdatedAt string `json:"updated_at,omitempty"` // the aggregator's own time of its card
 }
@@ -190,6 +215,27 @@ var cardCols = []struct {
 	{"anime", "INTEGER NOT NULL DEFAULT 0", func(c *Card) any { return &c.Anime }},
 	{"anime_genres", "TEXT NOT NULL DEFAULT ''", func(c *Card) any { return &jsonCol{&c.AnimeGenres} }},
 	{"anime_studios", "TEXT NOT NULL DEFAULT ''", func(c *Card) any { return &jsonCol{&c.AnimeStudios} }},
+	{"kp_age", "INTEGER NOT NULL DEFAULT 0", func(c *Card) any { return &c.KPAge }},
+	{"imax", "INTEGER NOT NULL DEFAULT 0", func(c *Card) any { return &c.IMAX }},
+	{"three_d", "INTEGER NOT NULL DEFAULT 0", func(c *Card) any { return &c.ThreeD }},
+	{"year_end", "INTEGER NOT NULL DEFAULT 0", func(c *Card) any { return &c.YearEnd }},
+	{"rf_critics", "REAL NOT NULL DEFAULT 0", func(c *Card) any { return &c.RFCritics }},
+	{"rf_critics_votes", "INTEGER NOT NULL DEFAULT 0", func(c *Card) any { return &c.RFCriticsVotes }},
+	{"good_review", "INTEGER NOT NULL DEFAULT 0", func(c *Card) any { return &c.GoodReview }},
+	{"good_review_votes", "INTEGER NOT NULL DEFAULT 0", func(c *Card) any { return &c.GoodReviewVotes }},
+	{"reviews", "INTEGER NOT NULL DEFAULT 0", func(c *Card) any { return &c.Reviews }},
+	{"stills", "TEXT NOT NULL DEFAULT ''", func(c *Card) any { return &jsonCol{&c.Stills} }},
+	{"budget", "INTEGER NOT NULL DEFAULT 0", func(c *Card) any { return &c.Budget }},
+	{"budget_cur", "TEXT NOT NULL DEFAULT ''", func(c *Card) any { return &c.BudgetCur }},
+	{"gross_world", "INTEGER NOT NULL DEFAULT 0", func(c *Card) any { return &c.GrossWorld }},
+	{"gross_us", "INTEGER NOT NULL DEFAULT 0", func(c *Card) any { return &c.GrossUS }},
+	{"gross_ru", "INTEGER NOT NULL DEFAULT 0", func(c *Card) any { return &c.GrossRU }},
+	{"gross_cur", "TEXT NOT NULL DEFAULT ''", func(c *Card) any { return &c.GrossCur }},
+	{"prem_world", "TEXT NOT NULL DEFAULT ''", func(c *Card) any { return &c.PremWorld }},
+	{"prem_ru", "TEXT NOT NULL DEFAULT ''", func(c *Card) any { return &c.PremRU }},
+	{"prem_digital", "TEXT NOT NULL DEFAULT ''", func(c *Card) any { return &c.PremDigital }},
+	{"prem_dvd", "TEXT NOT NULL DEFAULT ''", func(c *Card) any { return &c.PremDVD }},
+	{"prem_bluray", "TEXT NOT NULL DEFAULT ''", func(c *Card) any { return &c.PremBluray }},
 	{"crew", "INTEGER NOT NULL DEFAULT 0", func(c *Card) any { return &c.Crew }},
 	{"updated_at", "TEXT NOT NULL DEFAULT ''", func(c *Card) any { return &c.UpdatedAt }},
 }
@@ -381,7 +427,7 @@ FROM related WHERE title = ? ORDER BY ord`, t)
 func moveCards(ctx context.Context, q core.Execer, from, to int64) error {
 	var has int
 	q.QueryRowContext(ctx, `SELECT COUNT(*) FROM card WHERE title = ?`, to).Scan(&has)
-	tables := []string{"card", "trailers", "related"}
+	tables := []string{"card", "trailers", "related", "extras"}
 	if has == 0 {
 		for _, tb := range tables {
 			if _, err := q.ExecContext(ctx, `DELETE FROM `+tb+` WHERE title = ?`, to); err != nil {

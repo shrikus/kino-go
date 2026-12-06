@@ -66,5 +66,8 @@ export const homeRows: { id: string; title: string }[] = [
   { id: 'upcoming', title: 'Смотрите в кинозалах' },
   { id: 'top', title: 'Топ фильмы' },
   { id: 'top_tv', title: 'Топ сериалы' },
+  { id: 'kp:top250-movies', title: 'Топ-250 Кинопоиска: фильмы' },
+  { id: 'kp:top250-tv', title: 'Топ-250 Кинопоиска: сериалы' },
+  { id: 'kp:popular', title: 'Популярное на Кинопоиске' },
   { id: 'mix', title: 'Подборки: актёры, темы, жанры' },
 ]

@@ -68,7 +68,57 @@ export interface Card extends Item {
   logo?: string
   related?: Item[]
   shots?: string[] // KinoDB: the release's screenshots (an episode without a frame of its own takes one)
+  kp?: KPInfo // Kinopoisk's part (KinoDB's): the age, the frames, the money, the awards, the relations, the people
   more?: boolean // KinoDB's card, TMDB's not in the server's cache yet: api.cardMore brings what it lacks
+}
+
+// KPInfo: Kinopoisk's part of a card (the server's tmdb.KPInfo); the pictures are the server's addresses
+export interface KPInfo {
+  age?: number // 18 for «18+»
+  mpaa?: string
+  imax?: boolean
+  three_d?: boolean
+  year_end?: number // a series' last year
+  critics?: number // the Russian critics, of 10
+  critics_votes?: number
+  good?: number // the good reviews' share, %
+  good_votes?: number
+  reviews?: number
+  stills?: { small: string; big: string }[]
+  budget?: Money
+  gross_world?: Money
+  gross_us?: Money
+  gross_ru?: Money
+  premieres?: { world?: string; ru?: string; digital?: string; dvd?: string; bluray?: string }
+  distributors?: { name: string; role?: string }[]
+  awards?: { name: string; nomination?: string; year?: number; win?: boolean; image?: string; people?: string[] }[]
+  relations?: (Item & { rel: string })[] // rel: SEQUEL, PREQUEL, REMAKE, SPIN_OFF, SIMILAR…
+  staff?: { id: string; name: string; photo?: string; job: string; role?: string }[] // id "kp-…"; job: DIRECTOR, ACTOR, VOICE_MALE…
+}
+
+export interface Money {
+  amount: number
+  currency?: string
+}
+
+// KPPerson: a person as Kinopoisk knows them (kino-db's KinoDB: /m/ratings/kp/person/{id})
+export interface KPPerson {
+  kp: number
+  ru?: string
+  en?: string
+  photo?: string
+  sex?: string // MALE | FEMALE
+  birthday?: string
+  death?: string
+  birth_place?: string
+  death_place?: string
+  growth?: number // cm
+  profession?: string
+  awards?: number
+  facts?: string[]
+  spouses?: { kp?: number; name?: string; relation?: string; children?: number; divorced?: boolean; reason?: string }[]
+  films?: { kp: number; uid?: string; ru?: string; en?: string; year?: number; rating?: number; job?: string; role?: string
+    general?: boolean; poster?: string; type?: Kind; tmdb?: number }[]
 }
 
 // fillCard: what KinoDB's card lacks, from TMDB's (as the server's Card.fill)
@@ -617,10 +667,15 @@ export const api = {
     if (imdb) p.push(`imdb=${q(imdb)}`)
     return get<{ facts: Fact[] }>('/m/ratings/facts?' + p.join('&'), false).then((r) => r.facts || [])
   },
-  // personFacts: Kinopoisk's «Знаете ли вы, что…» of a person (found there by the name and the birthday; kino-db answers)
+  // personFacts: Kinopoisk's «Знаете ли вы, что…» of a person (found there by the name and the birthday; kino-db
+  // answers), and their Kinopoisk page once found (height, birth place, spouses)
   personFacts: (id: number, name: string, born?: string) =>
-    get<{ facts: Fact[] }>('/m/ratings/person-facts?' + new URLSearchParams({ tmdb: String(id), name, born: born || '' }).toString(), false)
-      .then((r) => r.facts || []),
+    get<{ facts: Fact[]; kp?: number; person?: KPPerson }>('/m/ratings/person-facts?' + new URLSearchParams({ tmdb: String(id), name, born: born || '' }).toString(), false)
+      .then((r) => ({ facts: r.facts || [], person: r.person })),
+  // kpPerson: a person by Kinopoisk's id (a card's Kinopoisk people), kino-db's KinoDB
+  kpPerson: (kp: number) => get<KPPerson>('/m/ratings/kp/person/' + kp, false),
+  // kpCollection: a Kinopoisk collection (top250-movies, top250-tv, popular-movies, popular-tv, popular) as items
+  kpCollection: (name: string, limit = 40) => get<{ items: Item[]; total: number }>(`/m/ratings/kp/collection/${name}?limit=${limit}`, false),
 
   // warmMarkers: series' seasons ("1399:2", "kp-123:1") whose markers the server asks ahead, behind (KinoDB)
   warmMarkers: (items: string[]) => items.length

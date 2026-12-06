@@ -14,6 +14,7 @@ type TitlePage struct {
 	Trailers   []Trailer
 	Related    []Related
 	Seasons    []Season // a series'
+	Extras     Extras   // awards, distributors, Kinopoisk's relations and people (At 0 — none yet)
 }
 
 // Page: a title by TMDB's id from KinoDB; false — not here, gone, no card, or a series whose seasons are not known
@@ -40,6 +41,9 @@ func Page(ctx context.Context, kind string, tmdb int) (TitlePage, bool) {
 		return TitlePage{}, false
 	}
 	if p.Related, err = m.db.Related(ctx, t); err != nil {
+		return TitlePage{}, false
+	}
+	if p.Extras, err = m.db.Extras(ctx, t); err != nil {
 		return TitlePage{}, false
 	}
 	m.db.db.QueryRowContext(ctx, `SELECT poster FROM titles WHERE id = ?`, t).Scan(&p.ListPoster)

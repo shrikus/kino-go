@@ -164,6 +164,17 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
     if (!r.more) return undefined
     return () => go({ name: 'row', cat: cat || '', genre: genre || '', id: r.id, title: r.title })
   }
+
+  // Kinopoisk's collections (kino-db's KinoDB): the rows the viewer's order holds, asked once each
+  const [kpRows, setKpRows] = useState<Record<string, Item[]>>({})
+  useEffect(() => {
+    if (cat || !active || !layout) return
+    for (const id of layout) {
+      if (!id.startsWith('kp:') || kpRows[id]) continue
+      api.kpCollection(id.slice(3), 40).then((r) => setKpRows((x) => ({ ...x, [id]: r.items })), () => setKpRows((x) => ({ ...x, [id]: [] })))
+    }
+  }, [active])
+
   let waiting = false // a row of the viewer's order not in yet: the rows after it wait (render)
   return (
     <div class="home home--section">
@@ -178,6 +189,10 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
           if (id === 'continue') return <Row key={id} title="Продолжить просмотр" items={cont} onFocus={glow} notes={contNotes} onMenu={setMenuOf} />
           if (id === 'bookmarks') return <Row key={id} title="Закладки" items={marks} onFocus={glow} />
           if (id === 'calendar') return <Row key={id} title="Скоро выйдет" items={soon} onFocus={glow} notes={soonNotes} />
+          if (id.startsWith('kp:')) {
+            const def = homeRows.find((x) => x.id === id)
+            return kpRows[id] ? <Row key={id} title={def ? def.title : id} items={kpRows[id]} onFocus={glow} /> : null
+          }
           // a section (cat) has no layout: all its rows; the home screen — the rest after the fixed ones
           if (id === 'mix') return rows ? rows.filter((r) => !layout || !fixedIds.has(r.id)).map(server) : null
           const r = rows && rows.find((x) => x.id === id)

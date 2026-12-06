@@ -603,8 +603,14 @@ export function Settings({ section, active = true }: { section?: SettingsSection
           onClick={() => set({ cardPeople: s.cardPeople === false })} />
         <Param name="Знаете ли вы, что…" value={onOff(s.cardFacts !== false)} descr="Факты и ошибки в фильме с Кинопоиска на карточке, факты об актёрах и режиссёрах на их странице"
           onClick={() => set({ cardFacts: s.cardFacts === false })} />
-        <Param name="Похожие" value={onOff(s.cardRelated !== false)} descr="Ряд похожих фильмов внизу карточки"
+        <Param name="Похожие" value={onOff(s.cardRelated !== false)} descr="Ряды похожих фильмов, сиквелов и приквелов внизу карточки"
           onClick={() => set({ cardRelated: s.cardRelated === false })} />
+        <Param name="Кадры" value={onOff(s.cardStills !== false)} descr="Кадры из фильма с Кинопоиска на карточке"
+          onClick={() => set({ cardStills: s.cardStills === false })} />
+        <Param name="Награды" value={onOff(s.cardAwards !== false)} descr="Награды и номинации фильма с Кинопоиска"
+          onClick={() => set({ cardAwards: s.cardAwards === false })} />
+        <Param name="Подробности" value={onOff(s.cardDetails !== false)} descr="Бюджет и сборы, премьеры и дистрибьюторы, оценки критиков и рецензии с Кинопоиска"
+          onClick={() => set({ cardDetails: s.cardDetails === false })} />
         <Param name="Порядок серий" value={s.episodesNewFirst ? 'Сначала новые' : 'С первой'}
           descr="Серии сезона на карточке сериала: с первой или с новых (сразу видно, когда выйдет следующая)"
           onClick={() => set({ episodesNewFirst: !s.episodesNewFirst })} />

@@ -2,7 +2,7 @@ import { useRatings, votes, type Ratings } from '../ratings'
 import { PersonTile } from './lists'
 import { Reactions } from '../ui/reactions'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { api, catalogOf, fillCard, img, posterSize, rowPoster, sized, type Card as CardT, type Episode, type Fact, type Item, type Release, type Season, type WatchResult } from '../api'
+import { api, catalogOf, fillCard, img, posterSize, rowPoster, sized, type Card as CardT, type Episode, type Fact, type Item, type KPInfo, type Money, type Release, type Season, type WatchResult } from '../api'
 import { enterScreen, focus, focused } from '../nav'
 import { cardDim, isTV } from '../platform'
 import { go } from '../router'
@@ -119,6 +119,59 @@ function people(card: CardT) {
   return groups.filter((g) => g.list.length)
 }
 
+// money: an amount as the card says it — «63 млн $», «1,2 млрд ₽»
+const curSign: Record<string, string> = { USD: '$', RUB: '₽', EUR: '€', GBP: '£', JPY: '¥', CNY: '¥', INR: '₹', KRW: '₩' }
+function money(m?: Money): string {
+  if (!m || !m.amount) return ''
+  const sign = (m.currency && curSign[m.currency]) || m.currency || ''
+  const a = m.amount
+  const num = a >= 1e9 ? (a / 1e9).toFixed(1).replace('.0', '').replace('.', ',') + ' млрд' : a >= 1e6 ? Math.round(a / 1e6) + ' млн'
+    : a.toLocaleString('ru-RU')
+  return (num + ' ' + sign).trim()
+}
+
+// relNames: Kinopoisk's relations as the card names them (the similar have a row of their own)
+const relNames: Record<string, string> = { SEQUEL: 'Сиквел', PREQUEL: 'Приквел', REMAKE: 'Ремейк', REMADE_AS: 'Ремейк',
+  REMADE_FROM: 'Оригинал', SPIN_OFF: 'Спин-офф', SPIN_OFF_FROM: 'Оригинал', FOLLOWS: 'Предыдущая часть', FOLLOWED_BY: 'Следующая часть',
+  VERSION_OF: 'Другая версия', ALTERNATE_LANGUAGE_VERSION_OF: 'Другая версия', UNKNOWN: 'Связанный' }
+
+// kpJob: Kinopoisk's people in groups — the card shows the dubbing always, the rest when TMDB's people are not there
+const kpGroups: { title: string; jobs: string[] }[] = [
+  { title: 'Режиссёры', jobs: ['DIRECTOR'] }, { title: 'Сценаристы', jobs: ['WRITER'] }, { title: 'Актёры', jobs: ['ACTOR'] },
+  { title: 'Продюсеры', jobs: ['PRODUCER'] }, { title: 'Операторы', jobs: ['OPERATOR'] }, { title: 'Композиторы', jobs: ['COMPOSER'] },
+  { title: 'Художники', jobs: ['DESIGN'] }, { title: 'Монтаж', jobs: ['EDITOR'] },
+]
+const dubGroups: { title: string; jobs: string[] }[] = [
+  { title: 'Роли озвучивали', jobs: ['VOICE_MALE', 'VOICE_FEMALE'] }, { title: 'Режиссёры дубляжа', jobs: ['VOICE_DIRECTOR'] },
+  { title: 'Перевод', jobs: ['TRANSLATOR'] },
+]
+function kpPeople(k: KPInfo | undefined, groups: { title: string; jobs: string[] }[], max = 30) {
+  const staff = (k && k.staff) || []
+  return groups.map((g) => ({ title: g.title, list: staff.filter((s) => g.jobs.includes(s.job)).slice(0, max) })).filter((g) => g.list.length)
+}
+
+// details: the card's «Подробности» — the money, the premieres, the distributors, the critics, as label and value
+function details(k: KPInfo | undefined): { label: string; value: string }[] {
+  if (!k) return []
+  const pr = k.premieres || {}
+  const out = [
+    { label: 'Бюджет', value: money(k.budget) },
+    { label: 'Сборы в мире', value: money(k.gross_world) },
+    { label: 'Сборы в США', value: money(k.gross_us) },
+    { label: 'Сборы в России', value: money(k.gross_ru) },
+    { label: 'Премьера в мире', value: dateRu(pr.world) },
+    { label: 'Премьера в России', value: dateRu(pr.ru) },
+    { label: 'Цифровой релиз', value: dateRu(pr.digital) },
+    { label: 'DVD', value: dateRu(pr.dvd) },
+    { label: 'Blu-ray', value: dateRu(pr.bluray) },
+    { label: 'Критики в России', value: k.critics ? k.critics.toFixed(1).replace('.', ',') + (k.critics_votes ? ' · ' + k.critics_votes + ' оценок' : '') : '' },
+    { label: 'Рецензии', value: k.good ? k.good + '% положительных' + (k.good_votes ? ' из ' + k.good_votes : '') : k.reviews ? String(k.reviews) : '' },
+    { label: 'Дистрибьюторы', value: [...new Set((k.distributors || []).map((d) => d.name))].slice(0, 4).join(', ') },
+  ]
+  return out.filter((x) => x.value)
+}
+const dateRu = (d?: string) => (d ? d.slice(0, 10).split('-').reverse().join('.') : '')
+
 export function Card({ item, active }: { item: Item; active: boolean }) {
   // back from the player: the history (the «Продолжить» button) has changed
   const [, refresh] = useState(0)
@@ -132,6 +185,8 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   const [marked, setMarked] = useState(bookmarks.has(item))
   const [season, setSeason] = useState(0)
   const [posterOpen, setPosterOpen] = useState(false) // the poster full screen
+  const [still, setStill] = useState('') // a frame full screen (its big picture's address)
+  const [award, setAward] = useState<NonNullable<KPInfo['awards']>[number] | null>(null)
   const [episodes, setEpisodes] = useState<Episode[] | null>(null)
   const [epMenu, setEpMenu] = useState<Episode | null>(null) // a long press on an episode: watched or not
   const [, remark] = useState(0)
@@ -448,8 +503,22 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
     trailerBusy.current = false
     setTrailerFull((r && r.key) || keys[0])
   }
-  const meta = [c.year, c.genres && c.genres.slice(0, 3).join(', '), c.runtime ? hhmm(c.runtime) : '',
+  const k = card ? card.kp : undefined
+  // a series' years (its last one known: ended), the age, the MPAA rating, IMAX and 3D
+  const years = c.year && k && k.year_end && String(k.year_end) !== c.year ? c.year + '–' + k.year_end : c.year
+  const meta = [years, c.genres && c.genres.slice(0, 3).join(', '), c.runtime ? hhmm(c.runtime) : '',
     c.countries && c.countries.slice(0, 2).join(', ')].filter(Boolean)
+  const badges = k ? [k.age !== undefined && k.age >= 0 ? k.age + '+' : '', k.mpaa || '', k.imax ? 'IMAX' : '', k.three_d ? '3D' : ''].filter(Boolean) : []
+  const showRelated = settings.get().cardRelated !== false
+  const relatedIds = new Set((card && card.related ? card.related : []).map((r) => r.type + ':' + r.id))
+  const kpLinked = showRelated && k && k.relations ? k.relations.filter((r) => r.rel !== 'SIMILAR').map((r) => ({ ...r, role: relNames[r.rel] || '' })) : []
+  const kpSimilar = showRelated && k && k.relations ? k.relations.filter((r) => r.rel === 'SIMILAR' && !relatedIds.has(r.type + ':' + r.id)) : []
+  const tmdbPeople = card ? people(card) : []
+  const kpCrew = tmdbPeople.length ? [] : kpPeople(k, kpGroups)
+  const kpDub = kpPeople(k, dubGroups)
+  const info = settings.get().cardDetails !== false ? details(k) : []
+  const awards = settings.get().cardAwards !== false && k && k.awards ? [...k.awards].sort((a, b) => Number(!!b.win) - Number(!!a.win)) : []
+  const stills = settings.get().cardStills !== false && k && k.stills ? k.stills : []
 
   return (
     <div class={'card' + (c.poster ? ' card--poster' : '') + (trailerShow && trailerPlays && settings.get().cardTrailerHidePoster ? ' card--trailer' : '')}>
@@ -473,6 +542,15 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
           onDone={() => { epMarks.done(c, season, epMenu.n); remark((n) => n + 1) }}
           onClear={() => { epMarks.clear(c, season, epMenu.n); remark((n) => n + 1) }} onClose={() => setEpMenu(null)} />
       ) : null}
+      {still ? <PosterView path={still} glow={still} lo={still} hi={still} alt={c.title} onClose={() => setStill('')} /> : null}
+      {award ? (
+        <Modal title={award.name} onClose={() => setAward(null)}>
+          <div class="bio-full">
+            <p class="bio-full__p" data-f tabIndex={-1}>{(award.win ? 'Победа' : 'Номинация') + (award.year ? ', ' + award.year : '') + (award.nomination ? ': ' + award.nomination : '')}</p>
+            {award.people && award.people.length ? <p class="bio-full__p" data-f tabIndex={-1}>{award.people.join(', ')}</p> : null}
+          </div>
+        </Modal>
+      ) : null}
       {posterOpen && c.poster ? (
         <PosterView path={c.poster} glow={rowPoster()} lo={cardPosterSize()} hi={posterSize(window.innerHeight)} alt={c.title}
           onClose={() => setPosterOpen(false)} />
@@ -483,6 +561,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
         {card && card.logo ? <img class="card__logo" src={img('w500', card.logo)} alt={c.title} /> : <h1 class="card__title">{c.title}</h1>}
         {c.original ? <div class="card__orig">{c.original}</div> : null}
         <div class="card__meta">
+          {badges.map((b) => <span key={b} class="card__badge">{b}</span>)}
           {meta.join(' · ')}
         </div>
         {nextEp ? <div class="card__next">{nextEp}</div> : null}
@@ -570,13 +649,26 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
         </div>
       ) : null}
 
-      {card && settings.get().cardPeople !== false && people(card).length ? (
+      {card && settings.get().cardPeople !== false && tmdbPeople.length ? (
         <Strip title="Персоны" class="card__actors" listClass="card__actors-list">
-          {people(card).map((g) => (
+          {tmdbPeople.map((g) => (
             <div key={g.title} class="pgroup">
               <div class="pgroup__title">{g.title}</div>
               <div class="pgroup__list">
                 {g.list.map((a) => <PersonTile key={a.id || a.name} p={{ id: a.id, name: a.name, photo: a.photo, known: a.role }} />)}
+              </div>
+            </div>
+          ))}
+        </Strip>
+      ) : null}
+      {/* Kinopoisk's people: all of them when TMDB's are not there, the dubbing always (by Kinopoisk's id: their page there) */}
+      {card && settings.get().cardPeople !== false && (kpCrew.length || kpDub.length) ? (
+        <Strip title={kpCrew.length ? 'Персоны' : 'Дубляж'} class="card__actors" listClass="card__actors-list">
+          {[...kpCrew, ...kpDub].map((g) => (
+            <div key={g.title} class="pgroup">
+              <div class="pgroup__title">{g.title}</div>
+              <div class="pgroup__list">
+                {g.list.map((a, i) => <PersonTile key={a.id + ':' + i} kp={a.id} p={{ id: 0, name: a.name, photo: a.photo, known: a.role }} />)}
               </div>
             </div>
           ))}
@@ -592,7 +684,39 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
           {facts.filter((f) => f.blooper).map((f, i) => <FactTile key={i} f={f} onOpen={() => setFact(f)} />)}
         </Strip>
       ) : null}
-      {card && settings.get().cardRelated !== false && card.related && card.related.length ? <div class="card__related"><Row title="Похожие" items={card.related} /></div> : null}
+      {stills.length ? (
+        <Strip title="Кадры" class="card__stills" listClass="card__stills-list">
+          {stills.map((x, i) => (
+            <button key={i} class="still" data-f tabIndex={-1} onClick={() => setStill(x.big)}>
+              <img src={x.small} decoding="async" loading={i > 6 ? 'lazy' : undefined} alt="" />
+            </button>
+          ))}
+        </Strip>
+      ) : null}
+      {awards.length ? (
+        <Strip title="Награды и номинации" class="card__facts" listClass="card__facts-list">
+          {awards.map((a, i) => (
+            <div key={i} class={'fact award' + (a.win ? ' award--win' : '')} data-f tabIndex={-1} onClick={() => setAward(a)}>
+              <div class="award__name">{a.win ? '🏆 ' : ''}{a.name}{a.year ? ', ' + a.year : ''}</div>
+              {a.nomination ? <div class="award__nom">{a.nomination}</div> : null}
+              {a.people && a.people.length ? <div class="award__who">{a.people.slice(0, 3).join(', ')}</div> : null}
+            </div>
+          ))}
+        </Strip>
+      ) : null}
+      {info.length ? (
+        <Strip title="Подробности" class="card__details" listClass="card__details-list">
+          {info.map((x) => (
+            <div key={x.label} class="detail" data-f tabIndex={-1}>
+              <div class="detail__label">{x.label}</div>
+              <div class="detail__value">{x.value}</div>
+            </div>
+          ))}
+        </Strip>
+      ) : null}
+      {kpLinked.length ? <div class="card__related"><Row title="Сиквелы, приквелы и ремейки" items={kpLinked} /></div> : null}
+      {card && showRelated && card.related && card.related.length ? <div class="card__related"><Row title="Похожие" items={card.related} /></div> : null}
+      {kpSimilar.length ? <div class="card__related"><Row title="Похожие на Кинопоиске" items={kpSimilar} /></div> : null}
       {fact ? (
         <Modal title={fact.blooper ? 'Ошибка в фильме' : 'Знаете ли вы, что…'} wide onClose={() => setFact(null)}>
           <div class="bio-full">
