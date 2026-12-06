@@ -15,7 +15,7 @@ import { frameBehind } from '../ui/ambient'
 import { IconBookmark, IconBookmarkEmpty, IconInfo } from '../ui/icons'
 import { playHls, TrailerView } from '../ui/trailerview'
 import { markYoutube, youtubeDown, ytState } from '../youtube'
-import { PosterView, Progressive } from '../ui/posterview'
+import { FrameView, PosterView, Progressive } from '../ui/posterview'
 
 function clock(t: number) {
   const h = Math.floor(t / 3600)
@@ -185,7 +185,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   const [marked, setMarked] = useState(bookmarks.has(item))
   const [season, setSeason] = useState(0)
   const [posterOpen, setPosterOpen] = useState(false) // the poster full screen
-  const [still, setStill] = useState('') // a frame full screen (its big picture's address)
+  const [still, setStill] = useState<{ small: string; big: string } | null>(null) // a frame full screen
   const [award, setAward] = useState<NonNullable<KPInfo['awards']>[number] | null>(null)
   const [episodes, setEpisodes] = useState<Episode[] | null>(null)
   const [epMenu, setEpMenu] = useState<Episode | null>(null) // a long press on an episode: watched or not
@@ -235,6 +235,9 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   kpRef.current = kpId
   const picked = useRef<{ keys: string; key: string; tall: boolean } | null>(null)
   const [trailerTall, setTrailerTall] = useState(false)
+  // deepRef: the viewer is below the card's head (deep, below): no trailer starts behind the rows — the wait starts
+  // again at the next key, back up at the head
+  const deepRef = useRef(false)
   useEffect(() => {
     setTrailer('')
     setTrailerShow(false)
@@ -246,7 +249,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
     const offer = (russian ? [...all.filter((t) => t.lang === 'ru'), ...all.filter((t) => t.lang !== 'ru')] : all).slice(0, 6).map((t) => t.key)
     let idle = 0, gone = 0, live = true
     const start = (key: string, tall: boolean) => {
-      if (!live || !key) return
+      if (!live || !key || deepRef.current) return
       clearTimeout(gone)
       setTrailerTall(tall)
       setTrailer(key)
@@ -256,6 +259,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
     const arm = () => {
       clearTimeout(idle)
       idle = window.setTimeout(async () => {
+        if (deepRef.current) return
         // a Russian voice wanted: Kinopoisk's first (its list asked once a card: the server keeps it a month)
         if (russian && kpRef.current) {
           const kp = await kpTrailerList(kpRef.current)
@@ -415,6 +419,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   const [scrolled, setScrolled] = useState(false)
   const [focusDeep, setFocusDeep] = useState(false)
   const deep = scrolled || focusDeep
+  deepRef.current = deep
   useEffect(() => {
     const el = topRef.current
     if (!el || typeof IntersectionObserver !== 'function') return
@@ -542,7 +547,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
           onDone={() => { epMarks.done(c, season, epMenu.n); remark((n) => n + 1) }}
           onClear={() => { epMarks.clear(c, season, epMenu.n); remark((n) => n + 1) }} onClose={() => setEpMenu(null)} />
       ) : null}
-      {still ? <PosterView path={still} glow={still} lo={still} hi={still} alt={c.title} onClose={() => setStill('')} /> : null}
+      {still ? <FrameView small={still.small} big={still.big} alt={c.title} onClose={() => setStill(null)} /> : null}
       {award ? (
         <Modal title={award.name} onClose={() => setAward(null)}>
           <div class="bio-full">
@@ -687,7 +692,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
       {stills.length ? (
         <Strip title="Кадры" class="card__stills" listClass="card__stills-list">
           {stills.map((x, i) => (
-            <button key={i} class="still" data-f tabIndex={-1} onClick={() => setStill(x.big)}>
+            <button key={i} class="still" data-f tabIndex={-1} onClick={() => setStill(x)}>
               <img src={x.small} decoding="async" loading={i > 6 ? 'lazy' : undefined} alt="" />
             </button>
           ))}

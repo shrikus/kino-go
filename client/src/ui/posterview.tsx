@@ -6,12 +6,14 @@ import { img } from '../api'
 import { blurFrame } from './blurframe'
 import { Modal } from './parts'
 
-export function Progressive({ path, lo, hi, alt = '' }: { path: string; lo: string; hi: string; alt?: string }) {
+// srcs: the two pictures' own addresses instead of a path in two sizes (a film's frame: Kinopoisk's small and big)
+export function Progressive({ path, lo, hi, alt = '', srcs }: { path: string; lo: string; hi: string; alt?: string; srcs?: { lo: string; hi: string } }) {
   const [ready, setReady] = useState(false)
+  const loSrc = srcs ? srcs.lo : img(lo, path), hiSrc = srcs ? srcs.hi : img(hi, path)
   return (
     <span class="progressive">
-      <img src={img(lo, path)} alt={alt} />
-      {hi !== lo ? <img class={'progressive__hi' + (ready ? ' progressive__hi--on' : '')} src={img(hi, path)} alt="" onLoad={() => setReady(true)} /> : null}
+      <img src={loSrc} alt={alt} />
+      {hiSrc !== loSrc ? <img class={'progressive__hi' + (ready ? ' progressive__hi--on' : '')} src={hiSrc} alt="" onLoad={() => setReady(true)} /> : null}
     </span>
   )
 }
@@ -55,6 +57,19 @@ export function PosterView({ path, glow, lo, hi, alt, onClose }: { path: string;
       <PosterBlur src={img(glow, path)} />
       <button class="posterview" data-f tabIndex={-1} data-autofocus="" onClick={onClose}>
         <Progressive path={path} lo={lo} hi={hi} alt={alt} />
+      </button>
+    </Modal>
+  )
+}
+
+// FrameView: a film's frame full screen, as a poster — wide (16:9, the screen's width), the small picture the row had
+// at once and the big one fading in over it; the small one's colours behind
+export function FrameView({ small, big, alt, onClose }: { small: string; big: string; alt?: string; onClose: () => void }) {
+  return (
+    <Modal bare onClose={onClose}>
+      <PosterBlur src={small} />
+      <button class="posterview posterview--wide" data-f tabIndex={-1} data-autofocus="" onClick={onClose}>
+        <Progressive path="" lo="" hi="" alt={alt} srcs={{ lo: small, hi: big }} />
       </button>
     </Modal>
   )
