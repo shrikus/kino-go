@@ -151,6 +151,23 @@ func TestSyncFillsGaps(t *testing.T) {
 	if n, _, _ := pass(t, b, a, 0, 0); n != 0 {
 		t.Fatalf("the echo changed %d", n)
 	}
+	// more votes and their rating, the edit the same: taken; the echo of fewer changes nothing
+	_, err := a.db.Exec(`UPDATE titles SET votes = 900, rating = 8.5 WHERE id = ?`, x)
+	ok(t, err)
+	pass(t, a, b, 0, 0)
+	var votes int
+	var rating float64
+	b.db.QueryRow(`SELECT votes, rating FROM titles WHERE id = ?`, res(t, b, TMDB("movie", 3))).Scan(&votes, &rating)
+	if votes != 900 || rating != 8.5 {
+		t.Fatalf("more votes not taken: %d %v", votes, rating)
+	}
+	_, err = b.db.Exec(`UPDATE titles SET votes = 1000 WHERE id = ?`, res(t, b, TMDB("movie", 3)))
+	ok(t, err)
+	pass(t, a, b, 0, 0)
+	b.db.QueryRow(`SELECT votes FROM titles WHERE id = ?`, res(t, b, TMDB("movie", 3))).Scan(&votes)
+	if votes != 1000 {
+		t.Fatalf("votes went down: %d", votes)
+	}
 }
 
 // TestSyncLastEditWins: any edit goes over — a name, the picture, a deletion and back — the later one winning,

@@ -300,7 +300,8 @@ ON CONFLICT(uid) DO UPDATE SET merged = excluded.merged`, x.UID, x.Merged, x.Kin
 	return changed(), nil
 }
 
-// applyEdit: the other server's title over ours (newer: its edit), else only what ours lacks (its picture, rating)
+// applyEdit: the other server's title over ours (newer: its edit), else only what ours lacks (its picture, rating) and
+// more votes (with their rating)
 func (d *DB) applyEdit(ctx context.Context, t int64, x syncTitle, edited int64, newer bool) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -330,29 +331,31 @@ func (d *DB) applyEdit(ctx context.Context, t int64, x syncTitle, edited int64, 
 			}
 		}
 	} else if _, err := d.db.ExecContext(ctx, `UPDATE titles SET poster = CASE WHEN poster = '' THEN ? ELSE poster END,
-	rating = CASE WHEN rating = 0 THEN ? ELSE rating END WHERE id = ? AND ((poster = '' AND ? != '') OR (rating = 0 AND ? > 0))`,
-		x.Poster, x.Rating, t, x.Poster, x.Rating); err != nil {
+	rating = CASE WHEN ? > 0 AND (rating = 0 OR ? > votes) THEN ? ELSE rating END, votes = MAX(votes, ?)
+WHERE id = ? AND ((poster = '' AND ? != '') OR (rating = 0 AND ? > 0) OR ? > votes)`,
+		x.Poster, x.Rating, x.Votes, x.Rating, x.Votes, t, x.Poster, x.Rating, x.Votes); err != nil {
 		return err
 	}
 	return nil
 }
 
 // upToDate: the synced title is here by its KinoDB id with every id and KinoDB id it names, and no part of it is older
-// here than there (its edit, card, credits, seasons, markers; a picture or rating it has that we lack: not up to date)
+// here than there (its edit, card, credits, seasons, markers; a picture or rating it has that we lack, or more votes: not
+// up to date)
 func (d *DB) upToDate(ctx context.Context, x syncTitle) bool {
 	t, err := d.ByUID(ctx, x.UID)
 	if err != nil || t == 0 {
 		return false
 	}
-	var edited, credits, seasons, card, seasonAt, markAt, tmdbAt, extrasAt int64
+	var edited, credits, seasons, card, seasonAt, markAt, tmdbAt, extrasAt, votes int64
 	var poster string
 	var rating float64
-	if d.db.QueryRowContext(ctx, `SELECT edited, credits_at, seasons_at, poster, rating,
+	if d.db.QueryRowContext(ctx, `SELECT edited, credits_at, seasons_at, poster, rating, votes,
 	COALESCE((SELECT updated FROM title_src WHERE title = t.id AND src = 'kinoapi'), 0),
 	COALESCE((SELECT MAX(at) FROM seasons WHERE title = t.id), 0), COALESCE((SELECT MAX(at) FROM markers WHERE title = t.id), 0),
 	COALESCE((SELECT updated FROM title_src WHERE title = t.id AND src = 'tmdb'), 0),
 	COALESCE((SELECT at FROM extras WHERE title = t.id), 0)
-FROM titles t WHERE id = ?`, t).Scan(&edited, &credits, &seasons, &poster, &rating, &card, &seasonAt, &markAt,
+FROM titles t WHERE id = ?`, t).Scan(&edited, &credits, &seasons, &poster, &rating, &votes, &card, &seasonAt, &markAt,
 		&tmdbAt, &extrasAt) != nil {
 		return false
 	}
@@ -364,7 +367,7 @@ FROM titles t WHERE id = ?`, t).Scan(&edited, &credits, &seasons, &poster, &rati
 	soon := time.Now().Unix() + 3600
 	if ed > edited || x.CardAt > card || x.CreditsAt > credits || x.SeasonsAt > seasons ||
 		(x.TMDBAt > tmdbAt && x.TMDBAt <= soon) || (x.ExtrasAt > extrasAt && x.ExtrasAt <= soon) ||
-		(x.Poster != "" && poster == "") || (x.Rating > 0 && rating == 0) {
+		(x.Poster != "" && poster == "") || (x.Rating > 0 && rating == 0) || int64(x.Votes) > votes {
 		return false
 	}
 	for _, s := range x.Seasons {
