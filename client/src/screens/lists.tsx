@@ -68,9 +68,9 @@ const initials = (name: string) => name.split(/[\s-]+/).filter(Boolean).slice(0,
 
 // PersonTile: a person's photo and name (and what they are known for, or their role in a title)
 export function PersonTile({ p, kp, onFocus }: { p: P; kp?: string; onFocus?: (p: P) => void }) {
-  // a person opens by TMDB's id (their page through kino-db), else Kinopoisk's (kp: "kp-…"; a Kinopoisk-only card's
-  // people come with no id, Kinopoisk's in their photo's address only: /m/ratings/kp/staff/{id}); one without either
-  // is looked for by the name
+  // a person opens by TMDB's id (their page through kino-db), else Kinopoisk's (kp: "kp-…"; a Kinopoisk-only card kept
+  // before kino-db gave it has it in their photo's address only: /m/ratings/kp/staff/{id}); one without either is
+  // looked for by the name
   const inPhoto = !p.id && !kp && p.photo ? /^\/m\/ratings\/kp\/staff\/(\d+)$/.exec(p.photo) : null
   const kpId = kp || (inPhoto ? 'kp-' + inPhoto[1] : '')
   const open = () => {

@@ -62,8 +62,9 @@ export interface Card extends Item {
   seasons?: Season[]
   trailers?: { key: string; name: string; lang?: string }[] // lang: the trailer's (ru, en)
   cast?: string[]
-  actors?: { id: number; name: string; photo?: string; role?: string }[] // with photos and roles
-  makers?: { id: number; name: string; photo?: string; role?: string }[] // directors, a series' creators
+  // kp: Kinopoisk's person ("kp-…") on a Kinopoisk-only card, whose people have no TMDB id
+  actors?: { id: number; kp?: string; name: string; photo?: string; role?: string }[] // with photos and roles
+  makers?: { id: number; kp?: string; name: string; photo?: string; role?: string }[] // directors, a series' creators
   directors?: string[]
   logo?: string
   related?: Item[]

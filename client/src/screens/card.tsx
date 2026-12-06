@@ -106,7 +106,7 @@ function releaseSeasons(items: Release[]): Season[] {
 // people: the card's people in groups — who made it (directors or a series' creators, writers), then the cast
 function people(card: CardT) {
   // names alone (KinoDB, a card kept before the photos): tiles without a picture, found by the name when chosen
-  type Who = { id: number; name: string; photo?: string; role?: string }
+  type Who = { id: number; kp?: string; name: string; photo?: string; role?: string }
   const makers: Who[] = card.makers && card.makers.length ? card.makers : (card.directors || []).map((name) => ({ id: 0, name, role: 'director' }))
   const actors: Who[] = card.actors && card.actors.length ? card.actors : (card.cast || []).map((name) => ({ id: 0, name }))
   const of = (role: string) => makers.filter((m) => m.role === role).slice(0, 4).map((m) => ({ ...m, role: '' }))
@@ -660,7 +660,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
             <div key={g.title} class="pgroup">
               <div class="pgroup__title">{g.title}</div>
               <div class="pgroup__list">
-                {g.list.map((a) => <PersonTile key={a.id || a.name} p={{ id: a.id, name: a.name, photo: a.photo, known: a.role }} />)}
+                {g.list.map((a) => <PersonTile key={a.id || a.kp || a.name} kp={a.kp} p={{ id: a.id, name: a.name, photo: a.photo, known: a.role }} />)}
               </div>
             </div>
           ))}
