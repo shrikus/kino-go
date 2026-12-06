@@ -1,7 +1,8 @@
 // FilePick: a release with several videos (a season, a few films) — which one to play. A row a file: the episode's
 // frame with how far it was watched under it, its number, name and plot (the catalog's), the file's name, its length and
 // what is left (or its size); «Продолжить» on top for the episode left halfway. A long press marks one watched or
-// takes it out of the watched (ui/watched.tsx).
+// takes it out of the watched (ui/watched.tsx). A release of several seasons shows one at a time, chosen by tabs
+// over the list (a long pack is not scrolled through); files without a season marker go under «Другое».
 import { memo } from 'preact/compat'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, img, sizeText, type Episode, type Item, type TorrentFile } from '../api'
@@ -67,10 +68,17 @@ function FilePickList(props: Props) {
     return { f, s, e, ep, part, t, d, at: Math.max(mark ? mark.at : 0, tc ? tc.at : 0), title }
   })
   const seasons = new Set(rows.map((r) => r.s).filter(Boolean))
+  // the seasons' tabs: more than one season (or seasons and files of none, which go under «Другое», key 0)
+  const tabs = [...new Set(rows.map((r) => r.s))].sort((a, b) => (a || 1e9) - (b || 1e9))
+  const split = tabs.length > 1
   // «Продолжить»: the one left halfway most lately; none — the one after the last watched through
   const half = current !== undefined ? undefined : rows.filter((r) => r.part > 0 && r.part < 1 && r.t > 30).sort((a, b) => b.at - a.at)[0]
   const lastDone = rows.reduce((at, r, i) => (r.part >= 1 ? i : at), -1)
   const nextUp = current === undefined && !half && lastDone >= 0 && lastDone < rows.length - 1 ? rows[lastDone + 1] : undefined
+  // the season shown first: the file playing, else the one «Продолжить»/«Дальше» leads to, else the first
+  const lead = rows.find((r) => r.f.id === current) || half || nextUp
+  const [shown, setShown] = useState<number>(lead ? lead.s : tabs[0])
+  const list = split ? rows.filter((r) => r.s === shown) : rows
   const minutes = (sec: number) => Math.max(1, Math.round(sec / 60)) + ' мин'
 
   const markDone = (r: (typeof rows)[number]) => {
@@ -97,8 +105,17 @@ function FilePickList(props: Props) {
             : nextUp ? <Button primary autofocus icon="▶" onClick={() => onChoose(nextUp.f.id)}>{`Дальше: ${nextUp.title}`}</Button> : null}
         </div>
       ) : null}
-      <div class="fpick__list">
-        {rows.map((r, i) => (
+      {split ? (
+        <div class="fpick__tabs tabsrow" data-line>
+          {tabs.map((n) => (
+            <button key={n} class={'tab' + (n === shown ? ' tab--on' : '')} data-f tabIndex={-1} onClick={() => setShown(n)}>
+              {n ? 'Сезон ' + n : 'Другое'}<span class="tab__n">{rows.filter((r) => r.s === n).length}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div class="fpick__list" key={split ? shown : 0}>
+        {list.map((r, i) => (
           <button key={r.f.id} class={'fpick__row' + (r.f.id === current ? ' fpick__row--now' : '')} data-f tabIndex={-1} data-line
             data-autofocus={(current !== undefined ? r.f.id === current : !half && !nextUp && i === 0) ? '' : undefined}
             onClick={() => onChoose(r.f.id)} ref={longPress(() => setMenu(r.f))}

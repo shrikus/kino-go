@@ -497,6 +497,10 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .fpick__title { margin: 0 0 0.3rem 3.2rem; font-size: 2rem; }
 .fpick__sub { margin-left: 3.2rem; }
 .fpick__top { margin: 1.2rem 0 0.6rem; display: flex; }
+/* .tabsrow's padding (the focus ring's room) is taken back by its margin: the gap above is this margin and that padding */
+.fpick__tabs.tabsrow { margin-top: 1.4rem; max-width: 80rem; }
+.fpick__top + .fpick__tabs.tabsrow { margin-top: 0.8rem; } /* under «Продолжить»: its own margin below already */
+.fpick__tabs + .fpick__list { margin-top: 1.5rem; }
 .fpick__list { display: flex; flex-direction: column; gap: 0.4rem; margin-top: 1rem; max-width: 80rem; }
 .fpick__row { display: flex; align-items: center; gap: 1.2rem; padding: 0.55rem 0.9rem 0.55rem 0.6rem; border-radius: 0.7rem; background: rgba(25, 28, 34, 0.78); text-align: left; color: var(--text); width: 100%; }
 .fpick__row.focused, .mode-desktop .fpick__row:hover { background: var(--surface2); box-shadow: 0 0 0 0.2rem var(--accent); }
