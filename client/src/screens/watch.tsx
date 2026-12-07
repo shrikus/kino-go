@@ -552,11 +552,14 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
   )
 }
 
-// episodesOf: the episodes a series' release holds (season, episode) — its file list's or its title's seasons and
-// episodes; a whole season (no episodes named) as many as the card's season has. None when it cannot be told
+// episodesOf: the episodes a series' release holds (season, episode) — its file list's or its title's seasons, the
+// widest of their episodes (a release updated since its files were read: «1-3» read, «1-4» in the title now); a whole
+// season (no episodes named) as many as the card's season has. None when it cannot be told
 function episodesOf(r: Release, p: Probe | undefined, card: Card | undefined): [number, number][] {
   const [s0, s1] = p && p.seasons && p.seasons[0] ? p.seasons : r.features.seasons
-  const [e0, e1] = p && p.episodes && p.episodes[0] ? p.episodes : r.features.episodes
+  const ranges = [p && p.episodes, r.features.episodes].filter((x): x is [number, number] => !!x && x[0] > 0)
+  const e0 = ranges.length ? Math.min(...ranges.map((x) => x[0])) : 0
+  const e1 = ranges.length ? Math.max(...ranges.map((x) => x[1] || x[0])) : 0
   if (!s0) return []
   const out: [number, number][] = []
   const last = Math.max(s0, s1 || s0)
