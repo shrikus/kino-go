@@ -464,6 +464,10 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
     if (last && last.season === season && byN.some((e) => e.n === last.episode)) return last.episode!
     return byN[0].n
   })()
+  // down to the episodes: a season begun (the one last watched) goes straight to the episode to land on, past its tab;
+  // else to the chosen season's tab first
+  const begun = !!last && !!last.season && last.season === season
+  const toEpisodes = begun ? '.episodes [data-land]' : '.seasons__tabs .tab--on[data-f], .episodes [data-land]'
   const watch = (s?: number, e?: number) => go({ name: 'watch', item: c, card: card || undefined, season: s, episode: e })
   const cont = card ? continueOf(last, card, watch) : null
   // «Смотреть S2E8» comes once the card and the history are in: the focus the screen put on «Смотреть» meanwhile
@@ -572,8 +576,9 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
         {nextEp ? <div class="card__next">{nextEp}</div> : null}
         <div class="card__ratings"><RatingChips r={kp} tmdb={other ? undefined : c.rating} tmdbVotes={card ? card.votes : undefined} /></div>
         <Reactions item={c} />
-        {/* down from the buttons: the plot when it opens (cut), else the chosen season — never an episode past them */}
-        <div class="card__buttons" data-line data-entry ref={buttonsRef} data-down=".card__overview[data-f], .seasons__tabs .tab--on[data-f], .episodes [data-land]">
+        {/* down from the buttons: the plot when it opens (cut), else the chosen season (a season begun: its episode to
+            land on) — never an episode past them */}
+        <div class="card__buttons" data-line data-entry ref={buttonsRef} data-down={'.card__overview[data-f], ' + toEpisodes}>
           {cont ? <Button primary autofocus icon="▶" onClick={cont.run}>{cont.label}</Button> : null}
           <Button primary={!cont} autofocus={!cont} icon={cont ? undefined : '▶'} onClick={() => (c.type === 'tv' ? watch(season || undefined) : watch())}>
             Смотреть
@@ -588,7 +593,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
         {card && card.overview && plotUnder ? (
           <p class={'card__overview' + (plotOpen ? '' : ' card__overview--clamp') + (isTV && plotCut ? ' card__overview--stop' : '')}
             ref={plotRef} data-f={isTV && plotCut ? '' : undefined} tabIndex={isTV && plotCut ? -1 : undefined}
-            data-line={isTV && plotCut ? '' : undefined} data-down=".seasons__tabs .tab--on[data-f], .episodes [data-land]" data-up=".card__buttons .btn" data-exact
+            data-line={isTV && plotCut ? '' : undefined} data-down={toEpisodes} data-up=".card__buttons .btn" data-exact
             onClick={isTV && plotCut ? () => setPlotWindow(true) : undefined}>{card.overview}</p>
         ) : null}
         {!isTV && card && card.overview && plotUnder && (plotCut || plotOpen) ? (
