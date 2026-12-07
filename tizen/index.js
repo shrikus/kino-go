@@ -424,6 +424,8 @@
         onstreamcompleted: function () { if (live()) stop('playback_completion'); },
         onerror: function (type) { if (!live()) return; mark('avplay-error:' + type); if (!tryAlt()) fail('Телевизор не смог воспроизвести: ' + type, type); },
         onsubtitlechange: function (duration, text) {
+          // turned off: nothing drawn (setSilentSubtitle before the play starts may be let pass by the TV)
+          if (subsOff) { subs.textContent = ''; return; }
           subs.textContent = subText(text);
           clearTimeout(subs.timer);
           subs.timer = setTimeout(function () { subs.textContent = ''; }, +duration || 3000);
@@ -435,6 +437,7 @@
         if (length > 0) toClient({ kg: 'length', duration: length }); // the client answers with the marks for it
         var go = function () {
           avplay.play();
+          if (subsOff) try { avplay.setSilentSubtitle(true); } catch (e) { /* not now */ }
           showState('');
           poke();
         };

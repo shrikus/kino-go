@@ -376,8 +376,12 @@ export function Player({ launch }: { launch: Launch }) {
         // (the TV app's page is not the server's)
         const ep = f.episode || launch.episode, se = f.season || launch.season
         const poster = item.poster ? new URL(img('w185', item.poster), location.href).href : ''
+        // the tracks chosen in this release before; subtitles never chosen here and turned off in the settings: off
+        // (else the TV's player turns on the ones the file marks default)
+        const tv = { ...(trackPicks.get(p.hash) || { tv: undefined }).tv }
+        if (tv.t === undefined && prefs.subs === 'off') tv.t = -1
         tvShell.play(p.stream, item.title, saved, p.alt, {
-          sub: [ep ? `${se ? 'Сезон ' + se + ', ' : ''}серия ${ep}` : '', f.name].filter(Boolean).join(' · '), poster }, (trackPicks.get(p.hash) || { tv: undefined }).tv)
+          sub: [ep ? `${se ? 'Сезон ' + se + ', ' : ''}серия ${ep}` : '', f.name].filter(Boolean).join(' · '), poster }, tv)
         away.current = { hash: p.hash, file: f, stream: p.stream }
         setPhase('away')
         return
