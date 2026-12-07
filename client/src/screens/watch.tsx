@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { api, ApiError, img, mergeLive, sizeText, type Card, type Item, type Probe, type Release, type Track, type WatchResult } from '../api'
 import { go, onRoute, top } from '../router'
-import { probeOn, settings, started } from '../store'
+import { episodes as epMarks, probeOn, settings, started } from '../store'
 import { torr } from '../torr'
 import { showTitle } from '../titles'
 import { Badges, Button, Modal, Spinner } from '../ui/parts'
@@ -203,6 +203,14 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
   const [adding, setAdding] = useState<string | null>(null) // its «Добавить в TorrServer»: '' — adding, else the outcome
   const [probes, setProbes] = useState<Record<string, Probe>>({}) // by ref
   const startedOf = useMemo(() => started.index(), []) // the releases this viewer started (an eye on them)
+  // partOf: how far this viewer went in a release — a series' by its episodes watched (whatever release played them;
+  // a finished episode keeps no resume point, the last file's share said nothing then), a film's by its file
+  const partOf = (r: Release): number | undefined => {
+    const was = startedOf(r)
+    if (was === undefined || item.type !== 'tv') return was
+    const eps = episodesOf(r, probes[r.ref], card)
+    return eps.length ? eps.reduce((sum, [s, e]) => sum + epMarks.part(item, s, e), 0) / eps.length : was
+  }
   const probesNow = useRef(probes) // the same, for a batch running across renders
   probesNow.current = probes
   const [probing, setProbing] = useState<Record<string, string>>({}) // ref -> '' while reading, else why it failed
@@ -517,7 +525,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
             <div class="release__q">
               <span class={'release__res' + (resOf(r, probes[r.ref]) >= 2160 ? ' release__res--uhd' : '')}>{resText(resOf(r, probes[r.ref]))}</span>
               <span class="release__src">{srcNames[r.features.source || ''] || ''}</span>
-              <Started part={startedOf(r)} />
+              <Started part={partOf(r)} />
             </div>
             <div class="release__main">
               <Badges list={[...r.badges.filter((b) => !shownLeft.has(b)), ...seasonBadge(r, probes[r.ref]), ...(r.features.editions || [])]} />
@@ -544,7 +552,27 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
   )
 }
 
-// Started: a ring on a release this viewer watched — how far its file last played, the share in it; watched through
+// episodesOf: the episodes a series' release holds (season, episode) — its file list's or its title's seasons and
+// episodes; a whole season (no episodes named) as many as the card's season has. None when it cannot be told
+function episodesOf(r: Release, p: Probe | undefined, card: Card | undefined): [number, number][] {
+  const [s0, s1] = p && p.seasons && p.seasons[0] ? p.seasons : r.features.seasons
+  const [e0, e1] = p && p.episodes && p.episodes[0] ? p.episodes : r.features.episodes
+  if (!s0) return []
+  const out: [number, number][] = []
+  const last = Math.max(s0, s1 || s0)
+  for (let s = s0; s <= last && out.length < 500; s++) {
+    if (s0 === last && e0) {
+      for (let e = e0; e <= Math.max(e0, e1 || e0); e++) out.push([s, e])
+      continue
+    }
+    const n = card && card.seasons ? (card.seasons.find((x) => x.n === s) || { episodes: 0 }).episodes : 0
+    if (!n) return []
+    for (let e = 1; e <= n; e++) out.push([s, e])
+  }
+  return out
+}
+
+// Started: a ring on a release this viewer watched — how far it went (partOf), the share in it; watched through
 // (90% and more): a whole green ring with a check; started but not watched (no point kept, under 1%): nothing
 function Started({ part }: { part: number | undefined }) {
   if (part === undefined) return null
