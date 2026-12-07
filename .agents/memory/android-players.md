@@ -17,6 +17,14 @@ compared with Lampa's Android app, github.com/lampa-app/LAMPA `MainActivity.kt`,
 - **Subtitle files** of the torrent: MX and Just Player `subs` (Parcelable[] of Uri) + `subs.name`; mpv `subs`. MX takes
   the season as `video_list` (+ `.name`, `video_list_is_explicit`) and answers with the video it stopped on
   (`data`), which the client maps back by `index=`.
+- **Episodes to other players** (2026-12-07, as TorrServe's app `Players.kt` hands them): DDD Player
+  (`top.rootu.dddplayer`, github.com/usmanec/dddplayer `docs/INTENT_API.md`) reads MX's `video_list` keys, starts at
+  the item equal to the intent's data (`start_index` the fallback), takes per-episode subtitles as
+  `video_list.subtitles` (Bundles of `uris`/`names`) and answers `data`, `position`, `duration`, `end_by`
+  `completion`|`user`. ViMu: type `application/vnd.gtvbox.filelist` + `asusfilelist`/`asusnamelist`/`startindex`.
+  UPlayer: `videoList`/`titleList`/`playlistPosition`/`playlistTitle`. Just Player (`com.brouken.player`) takes no list
+  at all. DDD was tried on the emulator (list, prev/next work); ViMu is paid — its APK server answers 403 outside its
+  installer, so it is checked on the maintainer's box.
 - **Played to the end**: MX says `end_by=playback_completion`; ViMu and most answer `RESULT_FIRST_USER` (MX: an error);
   mpv and DDD give no position and no length; VLC a position without a length.
 - The chooser lists apps by `MATCH_ALL` (a player without the DEFAULT category too) minus photo apps, file managers

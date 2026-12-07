@@ -21,7 +21,8 @@ import org.json.JSONObject
  *                           series' episodes in order, this one among them}); the first time it asks which player and
  *                           remembers it. Each player gets them as it reads them, as Lampa's app does: the start
  *                           (MX, VLC, Just Player, mpv, ViMu, UPlayer, the rest), the subtitles (MX, Just Player, mpv),
- *                           the episodes (MX: its next and previous; its result names the one it stopped on)
+ *                           the episodes (MX and DDD: their next and previous, MX's result names the one it stopped on;
+ *                           ViMu, UPlayer: their own lists)
  *   playerResults()         true: when the player closes, the page hears of it — window.kgPlayerDone({ok, elapsed,
  *                           position?, duration?, end?}): seconds in the player, where it stopped and how long the
  *                           video is (when the player says: MX, VLC, Vimu, Just Player…), end "playback_completion"
@@ -110,7 +111,8 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
             val dur = ms("duration", "extra_duration")
             pos?.let { o.put("position", it / 1000.0) }
             dur?.let { o.put("duration", it / 1000.0) }
-            val end = data?.getStringExtra("end_by") ?: if (playedOut(code, data?.action ?: "", pos, dur)) "playback_completion" else null
+            // DDD Player says "completion" (or "user") where MX says "playback_completion"
+            val end = data?.getStringExtra("end_by")?.let { if (it == "completion") "playback_completion" else it } ?: if (playedOut(code, data?.action ?: "", pos, dur)) "playback_completion" else null
             end?.let { o.put("end", it) }
             // the video it stopped on (MX's episodes: another than it was given)
             (data?.data?.toString() ?: data?.getStringExtra("extra_uri"))?.takeIf { site(it) != null }?.let { o.put("url", it) }
@@ -287,14 +289,27 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
         val p = pkg.lowercase()
         val subs = x.subs.map { Uri.parse(it.url) }.toTypedArray<android.os.Parcelable>()
         val subNames = x.subs.mapIndexed { i, s -> s.name.ifEmpty { "Субтитры ${i + 1}" } }.toTypedArray()
+        val list = x.playlist.size > 1
         when {
-            p in MX -> {
-                if (x.playlist.size > 1) {
+            p in MX || p == DDD -> {
+                // the episodes, MX's way (DDD Player reads the same keys, as TorrServe hands them)
+                if (list) {
                     intent.putExtra("video_list", x.playlist.map { Uri.parse(it.url) }.toTypedArray<android.os.Parcelable>())
                     intent.putExtra("video_list.name", x.playlist.map { it.name }.toTypedArray())
+                    intent.putExtra("video_list.filename", x.playlist.map { it.name }.toTypedArray())
                     intent.putExtra("video_list_is_explicit", true)
+                    val start = at(intent.data, x.playlist)
+                    intent.putExtra("start_index", start) // DDD: when the data matches none
+                    // DDD: each episode's subtitles (a Bundle of uris and names) — this one's, the rest none
+                    if (p == DDD && subs.isNotEmpty()) intent.putParcelableArrayListExtra("video_list.subtitles",
+                        ArrayList(x.playlist.indices.map { i ->
+                            android.os.Bundle().apply {
+                                putParcelableArray("uris", if (i == start) subs else emptyArray())
+                                putStringArray("names", if (i == start) subNames else emptyArray())
+                            }
+                        }))
                 }
-                if (subs.isNotEmpty()) {
+                if (subs.isNotEmpty() && (p in MX || !list)) { // DDD: a single video's (its list takes them per episode)
                     intent.putExtra("subs", subs)
                     intent.putExtra("subs.name", subNames)
                 }
@@ -304,7 +319,29 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
                 intent.putExtra("subs.name", subNames)
             }
             p == "is.xyz.mpv" -> if (subs.isNotEmpty()) intent.putExtra("subs", subs)
+            // ViMu: a file list of its own type, the start among them (TorrServe's way)
+            p in VIMU -> if (list) {
+                intent.setDataAndType(intent.data, "application/vnd.gtvbox.filelist")
+                intent.putStringArrayListExtra("asusfilelist", ArrayList(x.playlist.map { it.url }))
+                intent.putStringArrayListExtra("asusnamelist", ArrayList(x.playlist.map { it.name }))
+                intent.putExtra("startindex", at(intent.data, x.playlist))
+            }
+            p in UPLAYER -> if (list) {
+                intent.getStringExtra("title")?.let { intent.putExtra("playlistTitle", it) }
+                intent.putStringArrayListExtra("titleList", ArrayList(x.playlist.map { it.name }))
+                intent.putStringArrayListExtra("videoList", ArrayList(x.playlist.map { it.url }))
+                intent.putExtra("playlistPosition", at(intent.data, x.playlist))
+            }
         }
+    }
+
+    // at: where the video handed is in the episodes — by its TorrServer file index (index=), else its URL; 0 — not found
+    private fun at(video: Uri?, list: List<Link>): Int {
+        val idx = video?.getQueryParameter("index")
+        val i = list.indexOfFirst { l ->
+            if (idx != null) Uri.parse(l.url).getQueryParameter("index") == idx else l.url == video?.toString()
+        }
+        return i.coerceAtLeast(0)
     }
 
     private fun intentFor(url: String, title: String): Intent =
@@ -399,6 +436,7 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
 
         private val MX = setOf("com.mxtech.videoplayer.ad", "com.mxtech.videoplayer.pro", "com.mxtech.videoplayer.beta")
         private val VIMU = setOf("net.gtvbox.videoplayer", "net.gtvbox.vimuhd", "net.gtvbox.vimu")
+        private const val DDD = "top.rootu.dddplayer"
         private val UPLAYER = setOf("com.uapplication.uplayer", "com.uapplication.uplayer.beta")
 
         // NOT_PLAYERS: apps that take a video as they take any file — not offered as a player (Lampa's app's list)
