@@ -437,13 +437,16 @@
         if (length > 0) toClient({ kg: 'length', duration: length }); // the client answers with the marks for it
         var go = function () {
           avplay.play();
+          // the tracks chosen before, once it plays: set before play (and before the seek) AVPlay lets them pass and the
+          // file's default ones play; once more a moment later, for a TV still settling the start
+          applyTracks();
+          setTimeout(function () { if (live()) applyTracks(true); }, 1500);
           if (subsOff) try { avplay.setSilentSubtitle(true); } catch (e) { /* not now */ }
           showState('');
           poke();
         };
         // where it stopped (maybe in another release of the episode: past this file's end is from the start). A seek the
         // TV refuses (Tizen 5.5 threw TypeMismatchError here, and the start failed whole): it plays, then seeks once more
-        applyTracks();
         var pos = +position || 0;
         var at = pos > 5 && (!(length > 0) || pos < length - 10) ? Math.floor(pos * 1000) : 0;
         if (!at) go();
@@ -629,23 +632,35 @@
     }
   }
 
-  // applyTracks: the chosen ones, if this file has them (the n-th of the kind)
-  function applyTracks() {
-    var all = [];
-    try { all = avplay.getTotalTrackInfo() || []; } catch (e) { return; }
+  // applyTracks: the chosen ones, if this file has them (the n-th of the kind); a track already playing is not set again
+  // (AVPlay rebuffers on each switch). again: the second try — said to the server only when it had to change something
+  function applyTracks(again) {
+    if (want.a === undefined && want.t === undefined) return;
+    var all = [], cur = {};
+    try { all = avplay.getTotalTrackInfo() || []; } catch (e) { mark('tracks-info:' + (e && (e.name || e.message))); return; }
+    try {
+      var on = avplay.getCurrentStreamInfo() || [];
+      for (var k = 0; k < on.length; k++) cur[on[k].type + ':' + on[k].index] = true;
+    } catch (e) { /* none yet */ }
     var nth = function (kind, n) {
-      for (var i = 0, k = 0; i < all.length; i++) if (all[i].type === kind && k++ === n) return all[i];
+      for (var i = 0, j = 0; i < all.length; i++) if (all[i].type === kind && j++ === n) return all[i];
       return null;
     };
+    var did = [];
     try {
       var a = typeof want.a === 'number' ? nth('AUDIO', want.a) : null;
-      if (a) avplay.setSelectTrack('AUDIO', a.index);
-      if (want.t === -1) { avplay.setSilentSubtitle(true); subsOff = true; }
+      if (a && !cur['AUDIO:' + a.index]) { avplay.setSelectTrack('AUDIO', a.index); did.push('a' + want.a); }
+      if (want.t === -1) { avplay.setSilentSubtitle(true); subsOff = true; subs.textContent = ''; }
       else if (typeof want.t === 'number') {
         var t = nth('TEXT', want.t);
-        if (t) { avplay.setSelectTrack('TEXT', t.index); avplay.setSilentSubtitle(false); subsOff = false; }
+        if (t) {
+          if (!cur['TEXT:' + t.index]) { avplay.setSelectTrack('TEXT', t.index); did.push('t' + want.t); }
+          avplay.setSilentSubtitle(false);
+          subsOff = false;
+        }
       }
-    } catch (e) { mark('tracks-apply:' + (e && (e.name || e.message))); }
+    } catch (e) { mark('tracks-apply:' + (e && (e.name || e.message))); return; }
+    if (did.length) mark((again ? 'tracks-again:' : 'tracks:') + did.join(','));
   }
 
   function pickMenu() {
