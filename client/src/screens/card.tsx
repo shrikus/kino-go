@@ -659,23 +659,19 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
         </div>
       ) : null}
 
-      {card && settings.get().cardPeople !== false && tmdbPeople.length ? (
-        <Strip title="Персоны" class="card__actors" listClass="card__actors-list">
+      {/* one row: TMDB's people (else Kinopoisk's), then Kinopoisk's dubbing (by Kinopoisk's id: their page there) */}
+      {card && settings.get().cardPeople !== false && (tmdbPeople.length || kpCrew.length || kpDub.length) ? (
+        <Strip title={tmdbPeople.length || kpCrew.length ? 'Персоны' : 'Дубляж'} class="card__actors" listClass="card__actors-list">
           {tmdbPeople.map((g) => (
-            <div key={g.title} class="pgroup">
+            <div key={'t:' + g.title} class="pgroup">
               <div class="pgroup__title">{g.title}</div>
               <div class="pgroup__list">
                 {g.list.map((a) => <PersonTile key={a.id || a.kp || a.name} kp={a.kp} p={{ id: a.id, name: a.name, photo: a.photo, known: a.role }} />)}
               </div>
             </div>
           ))}
-        </Strip>
-      ) : null}
-      {/* Kinopoisk's people: all of them when TMDB's are not there, the dubbing always (by Kinopoisk's id: their page there) */}
-      {card && settings.get().cardPeople !== false && (kpCrew.length || kpDub.length) ? (
-        <Strip title={kpCrew.length ? 'Персоны' : 'Дубляж'} class="card__actors" listClass="card__actors-list">
           {[...kpCrew, ...kpDub].map((g) => (
-            <div key={g.title} class="pgroup">
+            <div key={'k:' + g.title} class="pgroup">
               <div class="pgroup__title">{g.title}</div>
               <div class="pgroup__list">
                 {g.list.map((a, i) => <PersonTile key={a.id + ':' + i} kp={a.id} p={{ id: 0, name: a.name, photo: a.photo, known: a.role }} />)}
