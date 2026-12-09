@@ -114,7 +114,7 @@ const groups: Group[] = [
   { id: 'edition', title: 'Версия', of: (r) => {
     const e = (r.features.editions || []).filter((x) => x !== 'Hybrid')
     return e.length ? e : ['Обычная']
-  }, order: ['Обычная', 'Театральная', 'Режиссёрская', 'Расширенная', 'IMAX', 'Open Matte', 'Remastered', 'Без цензуры', 'Колоризация'], keep: true },
+  }, order: ['Обычная', 'Театральная', 'Режиссёрская', 'Финальная', 'Расширенная', 'IMAX', 'Open Matte', 'Remastered', 'Без цензуры', 'Колоризация'], keep: true },
   { id: 'voice', title: 'Перевод', of: (r) => (r.features.voice && voiceKinds[r.features.voice] ? [voiceKinds[r.features.voice]] : []), order: Object.values(voiceKinds), keep: true },
   { id: 'studio', title: 'Озвучка', of: (r, p) => [...(r.features.voices || []), ...(p ? p.audio.map((t) => t.voice || '') : [])].map(studioName).filter(Boolean), keep: true },
   { id: 'season', title: 'Сезон', numeric: true, of: (r) => {

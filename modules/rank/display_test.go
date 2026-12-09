@@ -1,6 +1,9 @@
 package rank
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestDisplayName(t *testing.T) {
 	for _, c := range []struct{ title, want string }{
@@ -21,5 +24,14 @@ func TestDisplayName(t *testing.T) {
 	}
 	if e := Editions("Бойцовский клуб (1999) UHD BDRemux 2160p IMAX [Open Matte] Director's Cut"); len(e) != 3 {
 		t.Errorf("editions: %v", e)
+	}
+	for _, title := range []string{
+		"Бегущий по лезвию / Blade Runner [1982, UHD BDRemux 2160p] [Hybrid] [The Final Cut] Dub",
+		"Бегущий по лезвию (Финальная версия) / Blade Runner (Final Cut) / 1982 / ДБ / Blu-Ray Remux (2160p)",
+		"Бегущий по лезвию / Blade Runner (1982) UHD BDRip [H.265/2160p] [Финальная версия]",
+	} {
+		if e := Editions(title); !slices.Contains(e, "Финальная") {
+			t.Errorf("%q: editions %v, no final cut", title, e)
+		}
 	}
 }
