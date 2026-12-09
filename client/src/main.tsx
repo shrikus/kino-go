@@ -17,6 +17,7 @@ import { applyLook, applyMode, askMode, isTV, mode, modeAnswered, setMode } from
 import { blurFrame } from './ui/blurframe'
 import { back, go, onGo, openSettings, section, top, useStack, type Route } from './router'
 import { handOff } from './handoff'
+import { initBoxLate } from './boxlate'
 import { Button, Modal } from './ui/parts'
 import { Card } from './screens/card'
 import { Home } from './screens/home'
@@ -350,7 +351,10 @@ function Gate() {
     sync(state.user).finally(() => { applyLook(); setSynced(state.user!.name) })
   }, [who])
   useEffect(() => {
-    if (state && state.authed && synced) openLink()
+    if (state && state.authed && synced) {
+      openLink()
+      initBoxLate() // a box player's result the page missed (it was reloaded meanwhile)
+    }
   }, [state && state.authed, synced])
   // no answer: asked again by itself every 5 s (a box often starts before the network does)
   useEffect(() => {

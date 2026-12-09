@@ -9,7 +9,6 @@ import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.net.Uri
 import android.os.Build
-import android.os.SystemClock
 import android.webkit.JavascriptInterface
 import android.widget.Toast
 import org.json.JSONObject
@@ -20,14 +19,16 @@ import org.json.JSONObject
  *                           [{url, name}] the torrent's subtitle files of this video, "playlist": [{url, name}] the
  *                           series' episodes in order, this one among them}); the first time it asks which player and
  *                           remembers it. Each player gets them as it reads them, as Lampa's app does: the start
- *                           (MX, VLC, Just Player, mpv, ViMu, UPlayer, the rest), the subtitles (MX, Just Player, mpv),
- *                           the episodes (MX and DDD: their next and previous, MX's result names the one it stopped on;
- *                           ViMu, UPlayer: their own lists)
+ *                           (MX, VLC, Just Player, mpv, ViMu, UPlayer, the rest), the subtitles (MX, Just Player, mpv,
+ *                           DDD, ViMu), the episodes (MX and DDD: their next and previous; ViMu, UPlayer: their own
+ *                           lists; MX's, DDD's and ViMu's result names the one it stopped on)
  *   playerResults()         true: when the player closes, the page hears of it — window.kgPlayerDone({ok, elapsed,
  *                           position?, duration?, end?}): seconds in the player, where it stopped and how long the
  *                           video is (when the player says: MX, VLC, Vimu, Just Player…), end "playback_completion"
- *                           when it played to the end (MX), url — the video it stopped on (MX's episodes). Older apps
+ *                           when it played to the end, url — the video it stopped on (its episodes). Older apps
  *                           lack it: the page then knows nothing back
+ *   takePlayerResult()      that result as JSON when no player screen took it (the page reloaded or KinoGo restarted
+ *                           while the player played; window.kgPlayerLate() says one is waiting) — once; "" — none
  *   clearDefaultPlayer()    forget the remembered player (Settings -> Player in the client)
  *   exit()                  close the app
  *   checkUpdate()           look for a newer app now (Settings -> О программе), as the app's menu does
@@ -58,10 +59,11 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
 
     private fun ours() = sameSite(page, server)
 
-    // the player opened last: when (its result says how far it got), 0 — none under way; and which (its result read
-    // as it writes it)
-    private var playerAt = 0L
-    private var playerPkg = ""
+    // the player opened last: when (wall clock, ms: its result says how far it got), 0 — none under way; and which
+    // (its result read as it writes it). Kept in the preferences too: a box short of memory may kill KinoGo while a
+    // heavy video plays, and the result then reaches a new activity
+    private var playerAt = prefs.getLong("away_at", 0L)
+    private var playerPkg = prefs.getString("away_pkg", "") ?: ""
 
     @JavascriptInterface
     fun openPlayer(url: String, json: String?) {
@@ -94,13 +96,24 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
     @JavascriptInterface
     fun playerResults(): Boolean = ours()
 
+    // takePlayerResult: the last player's result the page has not taken (its player screen was gone: the page
+    // reloaded, KinoGo restarted meanwhile) — once, then forgotten; "" — none
+    @JavascriptInterface
+    fun takePlayerResult(): String {
+        if (!ours()) return ""
+        val r = prefs.getString("player_result", null) ?: return ""
+        prefs.edit().remove("player_result").apply()
+        return r
+    }
+
     // playerDone: the player closed (MainActivity's onActivityResult) — the page hears where it stopped
     @Suppress("DEPRECATION")
     fun playerDone(code: Int, data: Intent?) {
         if (playerAt == 0L) return
-        val secs = (SystemClock.elapsedRealtime() - playerAt) / 1000
+        val secs = ((System.currentTimeMillis() - playerAt) / 1000).coerceAtLeast(0)
         playerAt = 0L
-        val o = JSONObject().put("ok", code == Activity.RESULT_OK).put("elapsed", secs)
+        prefs.edit().remove("away_at").remove("away_pkg").apply()
+        val o = JSONObject().put("ok", code == Activity.RESULT_OK).put("elapsed", secs).put("at", System.currentTimeMillis())
         // the player's answer read with care: a bundle with a class of the player's own fails to unparcel (Android
         // before 13 throws) — then what is known without it
         try {
@@ -119,7 +132,13 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
         } catch (e: RuntimeException) {
             // nothing more than ok and elapsed
         }
-        ui { if (ours()) js("window.kgPlayerDone && window.kgPlayerDone($o)") }
+        // kept until the page takes it: its player screen (kgPlayerDone) takes it at once; a page without it — reloaded
+        // while the player played (its renderer gone), or not loaded yet (KinoGo restarted) — when it is ready
+        // (kgPlayerLate, or takePlayerResult at its start)
+        prefs.edit().putString("player_result", o.toString()).apply()
+        ui {
+            if (ours()) js("window.kgPlayerDone ? (AndroidJS.takePlayerResult(), window.kgPlayerDone($o)) : window.kgPlayerLate && window.kgPlayerLate()")
+        }
     }
 
     // notStarted: no player took the video (none, the choice dismissed, every start failed) — the page hears it at once
@@ -139,6 +158,8 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
                 code == Activity.RESULT_OK && pos == null && dur == null
             action == "org.videolan.vlc.player.result" || pkg.startsWith("org.videolan.vlc") ->
                 code == Activity.RESULT_OK && pos != null && dur == null
+            // ViMu: 1 — a video played out, 2 — the last of its list (or «next» on it)
+            pkg in VIMU -> code == Activity.RESULT_FIRST_USER || code == Activity.RESULT_FIRST_USER + 1
             else -> code == Activity.RESULT_FIRST_USER
         }
     }
@@ -319,12 +340,20 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
                 intent.putExtra("subs.name", subNames)
             }
             p == "is.xyz.mpv" -> if (subs.isNotEmpty()) intent.putExtra("subs", subs)
-            // ViMu: a file list of its own type, the start among them (TorrServe's way)
-            p in VIMU -> if (list) {
-                intent.setDataAndType(intent.data, "application/vnd.gtvbox.filelist")
-                intent.putStringArrayListExtra("asusfilelist", ArrayList(x.playlist.map { it.url }))
-                intent.putStringArrayListExtra("asusnamelist", ArrayList(x.playlist.map { it.name }))
-                intent.putExtra("startindex", at(intent.data, x.playlist))
+            // ViMu: its title as forcename; a file list of its own type, the start among them (TorrServe's way) — its
+            // playlist activity takes it (start() names it); one subtitle file as forcedsrt, in a list this episode's
+            // (asussrtlist, "" for the rest)
+            p in VIMU -> {
+                intent.getStringExtra("title")?.let { intent.putExtra("forcename", it) }
+                if (list) {
+                    val start = at(intent.data, x.playlist)
+                    intent.setDataAndType(intent.data, VIMU_LIST)
+                    intent.putStringArrayListExtra("asusfilelist", ArrayList(x.playlist.map { it.url }))
+                    intent.putStringArrayListExtra("asusnamelist", ArrayList(x.playlist.map { it.name }))
+                    intent.putExtra("startindex", start)
+                    if (x.subs.isNotEmpty()) intent.putStringArrayListExtra("asussrtlist",
+                        ArrayList(x.playlist.indices.map { i -> if (i == start) x.subs[0].url else "" }))
+                } else if (x.subs.isNotEmpty()) intent.putExtra("forcedsrt", x.subs[0].url)
             }
             p in UPLAYER -> if (list) {
                 intent.getStringExtra("title")?.let { intent.putExtra("playlistTitle", it) }
@@ -411,14 +440,17 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
         // a player whose link handler is not the player (VLC's StartActivity: until VLC has its all-files permission it
         // sends the viewer to that setting instead of playing — on a TV box often a screen that is not there, and VLC
         // just closes: «VLC does not start»): its player itself, as VLC's documentation says; it plays at once
-        val direct = PLAYER_ACTIVITY[pkg]
+        // ViMu's list (its own type) goes to its playlist activity, not to the player the video resolved to (that one
+        // plays the one video alone)
+        val direct = if (pkg.lowercase() in VIMU && intent.type == VIMU_LIST) VIMU_PLAYLIST else PLAYER_ACTIVITY[pkg]
         val tries = listOfNotNull(direct, player.activityInfo.name)
         for ((i, cls) in tries.withIndex()) {
             intent.setClassName(pkg, cls)
             try {
                 activity.startActivityForResult(intent, REQ_PLAYER)
-                playerAt = SystemClock.elapsedRealtime()
+                playerAt = System.currentTimeMillis()
                 playerPkg = pkg
+                prefs.edit().putLong("away_at", playerAt).putString("away_pkg", pkg).remove("player_result").apply()
                 return
             } catch (e: ActivityNotFoundException) {
                 if (i == tries.lastIndex) break
@@ -436,6 +468,8 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
 
         private val MX = setOf("com.mxtech.videoplayer.ad", "com.mxtech.videoplayer.pro", "com.mxtech.videoplayer.beta")
         private val VIMU = setOf("net.gtvbox.videoplayer", "net.gtvbox.vimuhd", "net.gtvbox.vimu")
+        private const val VIMU_LIST = "application/vnd.gtvbox.filelist"
+        private const val VIMU_PLAYLIST = "net.gtvbox.videoplayer.PlaylistManagerActivity"
         private const val DDD = "top.rootu.dddplayer"
         private val UPLAYER = setOf("com.uapplication.uplayer", "com.uapplication.uplayer.beta")
 

@@ -14,6 +14,7 @@ import { Badges, Button, Modal, noPoster } from '../ui/parts'
 import { ErrorView, explain, openTorrServe } from '../ui/errors'
 import { radio } from '../radio'
 import { handOff } from '../handoff'
+import { boxAway, playedOut, type PlayerDone } from '../boxlate'
 
 // The player: starts a release itself (TorrServer add -> peers -> files -> tracks -> buffer) behind an animated
 // launch screen, then plays it in <video> — directly when the browser can, else remuxed by the server (ffmpeg:
@@ -23,9 +24,7 @@ import { handOff } from '../handoff'
 // ready: the link to copy (external "copy"); away: the box's player plays it, its result is awaited (the next episode)
 type Phase = 'add' | 'meta' | 'tracks' | 'buffer' | 'play' | 'choose' | 'error' | 'ready' | 'away'
 
-// PlayerDone: what our Android app says when the box's player closes (AndroidJS.playerResults) — seconds
 // tracks: our Samsung TV app's — the sound and subtitles switched to in that play (shell.ts)
-type PlayerDone = { ok: boolean; elapsed: number; position?: number; duration?: number; end?: string; error?: string; url?: string; tracks?: { a?: number; t?: number } }
 
 function clock(t: number) {
   if (!isFinite(t) || t < 0) t = 0
@@ -412,6 +411,8 @@ export function Player({ launch }: { launch: Launch }) {
         const at = Math.max(0, all.findIndex((x) => x.id === f.id))
         const eps = all.slice(Math.max(0, at - 99), at + 100)
         const playlist = eps.length > 1 ? eps.map((x) => ({ url: urlOf(x), name: item.title + (x.episode ? ' — ' + (x.season ? 'S' + x.season + 'E' + x.episode : 'серия ' + x.episode) : '') })) : []
+        // what this screen waits for, kept should the page be gone by the player's end (boxlate.ts)
+        boxAway.set(item, p.hash, f, (eps.length > 1 ? eps : [f]).map((x) => ({ id: x.id, s: x.season || launch.season || 0, e: x.episode || (x.id === f.id ? launch.episode || 0 : 0) })))
         android.openPlayer(p.stream, JSON.stringify({ title: name, position: saved, subs, playlist }))
         // an app that tells when its player closes: this screen waits under it (the next episode, where it stopped)
         if (typeof android.playerResults === 'function' && android.playerResults()) {
@@ -716,6 +717,7 @@ export function Player({ launch }: { launch: Launch }) {
     const a = away.current
     if (!a || gone.current) return
     away.current = null
+    boxAway.clear()
     // the sound or subtitles switched in the TV's player: the next file of this release starts with them
     if (r.tracks && (r.tracks.a !== undefined || r.tracks.t !== undefined)) trackPicks.set(a.hash, { tv: r.tracks })
     // the TV's player failed: why, in words (its own error says little), on this screen with its «again»
@@ -772,12 +774,7 @@ export function Player({ launch }: { launch: Launch }) {
     }
     if (gone.current) return
     const pos = r.position || 0
-    // «played to the end» said within a minute and with no position: the player failed at once (it opened nothing) —
-    // trusted, it went through a whole season, wiping its resume points
-    const said = r.end === 'playback_completion' && (pos > 0 || r.elapsed >= 60)
-    const ended = said
-      || (pos > 0 && d > 0 && pos >= d - Math.max(90, d * 0.04))
-      || (!pos && d > 0 && r.elapsed >= d * 0.9)
+    const ended = playedOut(r, d)
     if (!ended) {
       if (pos > 30 && d > 0) {
         timecodes.set(a.hash, cur.id, pos, d)

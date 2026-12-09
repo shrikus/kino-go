@@ -30,6 +30,18 @@ compared with Lampa's Android app, github.com/lampa-app/LAMPA `MainActivity.kt`,
 - The chooser lists apps by `MATCH_ALL` (a player without the DEFAULT category too) minus photo apps, file managers
   and browsers (`NOT_PLAYERS`).
 
+- **ViMu, read from its APK (12.50, 2026-12-09)**: a list (`application/vnd.gtvbox.filelist`) is taken only by
+  `net.gtvbox.videoplayer.PlaylistManagerActivity` — the video's resolved activity (`PlayerActivity`) plays the one
+  file. Title `forcename`, subtitles `forcedsrt` (a URL), per list item `asussrtlist`. Result: `position`/`duration`
+  (Int ms), `url` and data of the file it stopped on (through the list too); codes 0 stop, 1 played out, 2 the list's
+  last played out (or «next» on it), 3 «previous». Its result comes from `onKeyDown` (Back, Stop): on an Android 13+
+  emulator `input keyevent 4` goes by the back callback and the result is empty — use keyevent 86; the emulator's video
+  decoder fails in ViMu, an audio file (m4a) tests the result path.
+- **A result with no page to take it**: a box short of memory kills KinoGo (or its WebView renderer) while a heavy video
+  plays elsewhere — SefWR's «Эльф» on 2026-12-08 left no mark at all. The app keeps the hand-off (`away_at`) and the
+  result (`player_result`) in its preferences; the page takes it via `takePlayerResult()` at its start or on
+  `kgPlayerLate()`, and `client/src/boxlate.ts` applies it to what it handed away (`kg_box_away`).
+
 **Why:** «VLC does not start» and «the box's player starts from zero» were reported by users; Lampa's app handles both.
 **How to apply:** when a player misbehaves, look at what Lampa's app sends that player first; try it on the emulator
 ([[testing-without-devices]]) before guessing.
