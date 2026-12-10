@@ -12,7 +12,8 @@ import { longPress } from '../ui/watched'
 // TorrServer's ffprobe, kept on the server for everybody — «из файла»), else what its title lists («по названию»).
 // «Проверить дорожки» reads the files of the releases on screen from this device's TorrServer, a few at a time. A
 // long OK (a right click with a pointer) opens a release's menu: watch it, add it to the viewer's TorrServer (kept in
-// its list), read its tracks.
+// its list), read its tracks, or watch it from another tracker: one torrent posted on several trackers is one row
+// (mergeCopies) listing its trackers, the one OK plays first.
 
 type Sort = 'best' | 'seeders' | 'size' | 'small' | 'date'
 const sorts: { id: Sort; title: string; cmp: (a: Release, b: Release) => number }[] = [
@@ -128,9 +129,15 @@ const groups: Group[] = [
   { id: '3d', title: '3D', of: (r) => [r.features['3d'] ? '3D' : 'Обычное'], order: ['3D', 'Обычное'], keep: true },
 ]
 
+// valsOf: a row's values in a group — every copy's (one tracker's title names a studio another one's leaves out)
+const valsOf = (g: Group, r: Release, p?: Probe) => {
+  const copies = (r as Row).copies
+  return copies && copies.length > 1 ? copies.flatMap((c) => g.of(c, p)) : g.of(r, p)
+}
+
 // passes: the release has every chosen value (but the group skipped — to count that group's own values)
 const passes = (r: Release, p: Probe | undefined, picks: Picks, skip = '') =>
-  groups.every((g) => g.id === skip || !picks[g.id] || g.of(r, p).includes(picks[g.id]))
+  groups.every((g) => g.id === skip || !picks[g.id] || valsOf(g, r, p).includes(picks[g.id]))
 
 // facets: each group's values in the list with their counts, under the other groups' choices
 function facets(list: Release[], probes: Record<string, Probe>, picks: Picks) {
@@ -138,7 +145,7 @@ function facets(list: Release[], probes: Record<string, Probe>, picks: Picks) {
     const n = new Map<string, number>()
     for (const r of list) {
       if (!passes(r, probes[r.ref], picks, g.id)) continue
-      for (const v of new Set(g.of(r, probes[r.ref]))) n.set(v, (n.get(v) || 0) + 1)
+      for (const v of new Set(valsOf(g, r, probes[r.ref]))) n.set(v, (n.get(v) || 0) + 1)
     }
     let vals = [...n.entries()]
     if (g.numeric) vals.sort((a, b) => Number(a[0]) - Number(b[0]))
@@ -199,7 +206,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
     setSortState(v)
   }
   const [sorting, setSorting] = useState(false) // the sort menu is open
-  const [menu, setMenu] = useState<Release | null>(null) // a release's long-OK menu
+  const [menu, setMenu] = useState<Row | null>(null) // a release's long-OK menu
   const [adding, setAdding] = useState<string | null>(null) // its «Добавить в TorrServer»: '' — adding, else the outcome
   const [probes, setProbes] = useState<Record<string, Probe>>({}) // by ref
   const startedOf = useMemo(() => started.index(), []) // the releases this viewer started (an eye on them)
@@ -311,11 +318,12 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
   }
   // toRead: the releases that can be read — not read yet, not a twin of one read or listed before, with seeders,
   // and not a tracker whose daily .torrent downloads reading would spend
-  const toRead = (list: Release[]) => {
+  const toRead = (list: Row[]) => {
     const out: Release[] = []
-    for (const r of list) {
-      if (r.seeders <= 0 || twins(r, list).some((x) => probes[x.ref] || out.includes(x))) continue
-      if (!r.magnet && !probeOn(r.source)) continue
+    for (const row of list) {
+      // the row's copy that can be read: a magnet's, or a tracker's whose downloads reading may spend
+      const r = row.copies.find((c) => c.seeders > 0 && (c.magnet || probeOn(c.source)))
+      if (!r || twins(r, list).some((x) => probes[x.ref] || out.some((o) => sameTorrent(o, x)))) continue
       out.push(r)
     }
     return out
@@ -323,7 +331,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
 
   // probeAll: the releases on screen not read yet (with seeders), 3 at a time, the first 20 in the list's order;
   // pressed again while running — stop
-  const probeAll = async (list: Release[]) => {
+  const probeAll = async (list: Row[]) => {
     if (running) {
       running.ctl.abort()
       running.stopping = true
@@ -364,7 +372,9 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
 
   const where = season ? (episode ? `Сезон ${season}, серия ${episode}` : `Сезон ${season}`) : ''
   // the filters work on what is shown: the matching releases, or the similar ones once asked for
-  const base = others || (res ? res.items : [])
+  const rows = useMemo(() => mergeCopies(res ? res.items : [], picks.tracker || ''), [res, picks.tracker])
+  const otherRows = useMemo(() => (others ? mergeCopies(others, picks.tracker || '') : null), [others, picks.tracker])
+  const base = otherRows || rows
   const list = base.filter((r) => passes(r, probes[r.ref], picks)).sort((sorts.find((x) => x.id === sort) || sorts[0]).cmp)
   const facs = facets(base, probes, picks)
   const chosen = groups.filter((g) => picks[g.id])
@@ -385,7 +395,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
 
   const unread = toRead(list).length // what «Проверить дорожки» would read: none — no button
 
-  const openMenu = (r: Release) => {
+  const openMenu = (r: Row) => {
     setAdding(null)
     setMenu(r)
   }
@@ -401,7 +411,10 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
       alive.current && setAdding(String((e as Error).message || e))
     }
   }
-  const start = (release: Release) => go({ name: 'player', launch: { item: card || item, release, season, episode } })
+  // the release itself, not its row: the launch keeps it
+  const start = (r: Release) => go({ name: 'player', launch: { item: card || item, release: (r as Row).copies ? (r as Row).copies[0] : r, season, episode } })
+  // stateOf: the row's reading — of whichever copy is being read (toRead picks a copy that can be read)
+  const stateOf = (r: Row) => r.copies.map((c) => probing[c.ref]).find((x) => x !== undefined)
 
   return (
     <div class="watch">
@@ -410,7 +423,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
         <div>
           <h1 class="watch__title">{item.title}</h1>
           <div class="watch__sub">{[item.year, where].filter(Boolean).join(' · ')}</div>
-          {res ? <div class="watch__stat">Найдено {res.items.length} подходящих из {res.found} за {(res.took_ms / 1000).toFixed(1)} с
+          {res ? <div class="watch__stat">Найдено {rows.length} подходящих из {res.found} за {(res.took_ms / 1000).toFixed(1)} с
             {live === 'asking' ? <span class="muted"> · обновляю сиды на трекерах…</span> : live === 'done' ? <span class="muted"> · сиды свежие</span> : null}</div> : null}
           {res && failed.length && res.items.length ? <div class="watch__stat muted">Не ответили: {failedText.join(' · ')}</div> : null}
         </div>
@@ -502,19 +515,35 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
       ) : null}
       {menu ? (
         <Modal title={showTitle(menu.title, settings.get().titles || 2, menu.features.name, menu.features.voices)} onClose={() => setMenu(null)}>
-          <div class="muted relmenu__sub">{sizeText(menu.size)} · {trackerNames[menu.source] || menu.source}</div>
+          <div class="muted relmenu__sub">{sizeText(menu.size)} · {menu.copies.length > 1
+            ? 'на ' + menu.copies.length + ' ' + plural(menu.copies.length, 'трекере', 'трекерах', 'трекерах') : trackerNames[menu.source] || menu.source}</div>
           <Button primary autofocus={adding === null} icon="▶" onClick={() => { setMenu(null); start(menu) }}>Смотреть</Button>
           {adding === 'ok' ? <Button autofocus icon="✓" onClick={() => setMenu(null)}>Добавлено в TorrServer</Button>
             : <Button icon="+" onClick={() => adding !== '' && addToTs(menu)}>{adding === '' ? 'Добавляю…' : 'Добавить в TorrServer'}</Button>}
           {adding && adding !== 'ok' ? <div class="error">{adding}</div> : null}
-          {!probes[menu.ref] && probing[menu.ref] !== '' ? (
-            <Button icon={<Mic />} onClick={() => { setMenu(null); probeOne(menu) }}>Проверить дорожки</Button>
+          {!probes[menu.ref] && stateOf(menu) !== '' ? (
+            <Button icon={<Mic />} onClick={() => { setMenu(null); probeOne(menu.copies.find((c) => c.magnet || probeOn(c.source)) || menu) }}>Проверить дорожки</Button>
+          ) : null}
+          {menu.copies.length > 1 ? (
+            <div class="mirrors">
+              <div class="mirrors__h">Та же раздача</div>
+              {menu.copies.map((c, i) => (
+                <div key={c.ref} class="mirror" data-f tabIndex={-1} title="Смотреть с этого трекера" onClick={() => { setMenu(null); start(c) }}>
+                  <span class="mirror__name">{trackerNames[c.source] || c.source}</span>
+                  <span class="mirror__peers"><span class={'release__seeds' + (c.seeders < 3 ? ' release__seeds--low' : '')}>▲ {c.seeders}</span> <span class="muted">▼ {c.leechers}</span></span>
+                  <span class="muted">{dateText(c.date)}</span>
+                  {i === 0 ? <span class="mirror__now">✓ играет эта</span>
+                    : !(c.hash && c.hash === menu.copies[0].hash) ? <span class="mirror__approx" title="Хеш торрента неизвестен: та же раздача по размеру, качеству и сериям">≈ по размеру</span>
+                      : <span />}
+                </div>
+              ))}
+            </div>
           ) : null}
         </Modal>
       ) : null}
       <div class={'releases' + (settings.get().releaseInfo === 'left' ? ' releases--left' : '')} data-center>
         {list.slice(0, shown).map((r, i) => (
-          <div key={r.source + r.link} class="release" data-f tabIndex={-1} data-autofocus={i === 0 ? '' : undefined} onClick={() => start(r)}
+          <div key={r.key} class="release" data-f tabIndex={-1} data-autofocus={i === 0 ? '' : undefined} onClick={() => start(r)}
             ref={longPress(() => openMenu(r))}
             onContextMenu={(e) => {
               e.preventDefault()
@@ -531,17 +560,21 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
               <Badges list={[...r.badges.filter((b) => !shownLeft.has(b)), ...seasonBadge(r, probes[r.ref]), ...(r.features.editions || [])]} />
               {r.match && !r.match.ok ? <div class="release__why">не тот тайтл: {reasonText[r.match.reason || ''] || r.match.reason}</div> : null}
               <div class="release__title">{showTitle(r.title, settings.get().titles || 2, r.features.name, r.features.voices)}</div>
-              <ReleaseTracks r={r} probe={probes[r.ref]} state={probing[r.ref]} />
+              <ReleaseTracks r={r} probe={probes[r.ref]} state={stateOf(r)} />
             </div>
             <div class="release__num">
               <span class="release__size">{sizeText(r.size)}</span>
               <span class="release__peers"><span class={'release__seeds' + (r.seeders < 3 ? ' release__seeds--low' : '')}>▲ {r.seeders}</span> ▼ {r.leechers}</span>
-              <span class="release__tracker">{trackerNames[r.source] || r.source}</span>
+              {r.copies.length > 1 ? (
+                <span class="release__trackers" title="Та же раздача на этих трекерах; первый — откуда смотреть">
+                  {r.copies.map((c) => <span key={c.ref}>{trackerNames[c.source] || c.source}</span>)}
+                </span>
+              ) : <span class="release__tracker">{trackerNames[r.source] || r.source}</span>}
               <span class="release__date">{dateText(r.date)}</span>
               {/* the tracks read from the file need no mark (they are shown as they are); reading them, or failing, does */}
               {probes[r.ref] ? null
-                : probing[r.ref] === '' ? <span class="release__tracks-mark release__tracks-mark--wait">читаю файл…</span>
-                  : probing[r.ref] ? <span class="release__tracks-mark release__tracks-mark--bad">не прочитать</span> : null}
+                : stateOf(r) === '' ? <span class="release__tracks-mark release__tracks-mark--wait">читаю файл…</span>
+                  : stateOf(r) ? <span class="release__tracks-mark release__tracks-mark--bad">не прочитать</span> : null}
             </div>
           </div>
         ))}
@@ -664,4 +697,32 @@ function sameTorrent(a: Release, b: Release): boolean {
   const fa = a.features, fb = b.features
   return fa.res === fb.res && fa.seasons[0] === fb.seasons[0] && fa.seasons[1] === fb.seasons[1] &&
     fa.episodes[0] === fb.episodes[0] && fa.episodes[1] === fb.episodes[1]
+}
+
+// Row: a release as the list shows it — one torrent with its copies on every tracker; copies[0] is the one it plays
+// (and the row's own fields are its), key keeps the row the same as copies come and go
+type Row = Release & { copies: Release[]; key: string }
+
+// sameCopy: b is a's torrent on another tracker — the same info hash, or (no hash to compare) sameTorrent's size and
+// numbers with the same source and HDR too: a wrong guess here hides a release behind another one
+function sameCopy(a: Release, b: Release): boolean {
+  if (a.hash && b.hash) return a.hash === b.hash
+  return a.source !== b.source && sameTorrent(a, b) && a.features.source === b.features.source && a.features.hdr === b.features.hdr
+}
+
+// mergeCopies: the releases as rows, each torrent once with its trackers. The copy played is the one with the most
+// seeders (the tracker the filter chose, if the torrent is there); the row sorts by its best score
+function mergeCopies(items: Release[], prefer: string): Row[] {
+  const sets: Release[][] = []
+  for (const r of items) {
+    const g = sets.find((g) => g.some((x) => sameCopy(x, r)))
+    if (g) g.push(r)
+    else sets.push([r])
+  }
+  return sets.map((g) => {
+    const copies = [...g].sort((a, b) => b.seeders - a.seeders)
+    const i = prefer ? copies.findIndex((c) => (trackerNames[c.source] || c.source) === prefer) : -1
+    if (i > 0) copies.unshift(...copies.splice(i, 1))
+    return { ...copies[0], score: Math.max(...g.map((c) => c.score)), copies, key: g[0].ref }
+  })
 }

@@ -23,24 +23,26 @@ func TestLinkKey(t *testing.T) {
 	}
 }
 
-// the de-duplication key is not the link's key: every link carries the viewer's
+// the de-duplication key is not the link's key: every link carries the viewer's. One torrent on two trackers stays
+// on both (the client shows them as one release); twice on one tracker — once
 func TestRankItemsLinks(t *testing.T) {
 	items := []source.Item{
 		{Source: "a", Title: "Film 2020 1080p", Torrent: &source.TorrentInfo{Link: "/dl/a/1", InfoHash: "abc", Seeders: 5}},
+		{Source: "a", Title: "Film 2020 1080p", Torrent: &source.TorrentInfo{Link: "/dl/a/9", InfoHash: "abc", Seeders: 2}},
 		{Source: "b", Title: "Film 2020 1080p", Torrent: &source.TorrentInfo{Link: "/dl/b/2", InfoHash: "ABC", Seeders: 9}},
 		{Source: "c", Title: "Film 2020 720p", Torrent: &source.TorrentInfo{Link: "/dl/c/3", Seeders: 1}},
 		{Source: "d", Title: "Film 2020 720p", Torrent: &source.TorrentInfo{Link: "/dl/d/4?x=1", Seeders: 1}},
 	}
 	m := &Module{}
 	out := m.rankItems(items, rank.Card{Titles: []string{"Film"}, Year: 2020}, rank.Prefs{}, "https://kino", "ka")
-	if len(out) != 3 {
+	if len(out) != 4 {
 		t.Fatalf("one release on two trackers: %d items", len(out))
 	}
 	links := map[string]bool{}
 	for _, it := range out {
 		links[it.Link] = true
 	}
-	for _, want := range []string{"https://kino/dl/b/2?apikey=ka", "https://kino/dl/c/3?apikey=ka", "https://kino/dl/d/4?x=1&apikey=ka"} {
+	for _, want := range []string{"https://kino/dl/a/1?apikey=ka", "https://kino/dl/b/2?apikey=ka", "https://kino/dl/c/3?apikey=ka", "https://kino/dl/d/4?x=1&apikey=ka"} {
 		if !links[want] {
 			t.Fatalf("no %s in %v", want, links)
 		}

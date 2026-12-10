@@ -219,8 +219,9 @@ func linkKey(ctx context.Context) string {
 	return v.Key
 }
 
-// rankItems de-duplicates (same release from both searches, same info hash on several trackers — the one
-// with more seeders stays), checks every release against the card and sorts by score.
+// rankItems de-duplicates (the same release from both searches, the same info hash twice on one tracker — the one
+// with more seeders stays; one torrent on several trackers stays on each: the client shows them as one release with
+// its trackers), checks every release against the card and sorts by score.
 func (m *Module) rankItems(items []source.Item, card rank.Card, prefs rank.Prefs, base, key string) []Item {
 	byKey := map[string]int{}
 	var out []Item
@@ -231,7 +232,7 @@ func (m *Module) rankItems(items []source.Item, card rank.Card, prefs rank.Prefs
 		}
 		dup := it.Source + "|" + t.Link
 		if t.InfoHash != "" {
-			dup = strings.ToUpper(t.InfoHash)
+			dup = it.Source + "|" + strings.ToUpper(t.InfoHash)
 		}
 		if i, ok := byKey[dup]; ok {
 			if t.Seeders <= out[i].Seeders {

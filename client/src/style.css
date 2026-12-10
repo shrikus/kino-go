@@ -434,6 +434,9 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .release__title { font-size: 1.12rem; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 .release__meta { display: flex; gap: 1.4rem; margin-top: 0.45rem; color: var(--muted); font-size: 0.95rem; }
 .release__tracker { color: var(--soft); font-weight: 700; font-size: 0.9rem; margin-top: 0.3rem; }
+/* one torrent on several trackers: all of them, the one it plays first (brighter) */
+.release__trackers { display: grid; gap: 0.05rem; margin-top: 0.3rem; font-weight: 700; font-size: 0.9rem; color: var(--muted); }
+.release__trackers > span:first-child { color: var(--soft); }
 .release__seeds { color: var(--ok); }
 .release__seeds--low { color: var(--bad); }
 .release__tracks { display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem; align-items: center; margin-top: 0.5rem; font-size: 0.92rem; color: var(--soft); line-height: 1.35; }
@@ -484,6 +487,18 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .modal__box { background: var(--surface); border-radius: 1rem; padding: 2rem; min-width: 30rem; max-width: 60rem; max-height: 85vh; overflow-y: auto; display: flex; flex-direction: column; gap: 0.8rem; align-items: flex-start; }
 .modal__title, .settings .modal__title { font-size: 1.6rem; margin: 0 0 0.4rem; }
 .relmenu__sub { margin: -0.6rem 0 0.4rem; } /* a release's menu: its size and tracker under its name */
+/* its copies on other trackers: OK on one plays it from there */
+.mirrors { align-self: stretch; display: grid; gap: 0.35rem; margin-top: 0.4rem; }
+.mirrors__h { color: var(--muted); font-size: 0.9rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; margin-top: 0.4rem; }
+.mirror { display: grid; grid-template-columns: 9rem 7rem 7rem 1fr; gap: 1rem; align-items: center; padding: 0.55rem 0.9rem; border-radius: 0.5rem;
+  background: var(--surface2); font-size: 1rem; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+.mirror > :last-child { justify-self: end; font-size: 0.85rem; font-weight: 700; }
+.mirror.focused, .mode-desktop .mirror:hover { background: var(--text); color: var(--on-focus); }
+.mirror.focused .muted, .mirror.focused .release__seeds, .mode-desktop .mirror:hover .muted, .mode-desktop .mirror:hover .release__seeds { color: var(--on-focus-soft); }
+.mirror__name { font-weight: 800; }
+.mirror__now { color: var(--ok); }
+.mirror__approx { color: var(--accent-text); }
+.mirror.focused .mirror__now, .mirror.focused .mirror__approx, .mode-desktop .mirror:hover .mirror__now, .mode-desktop .mirror:hover .mirror__approx { color: var(--on-focus-soft); }
 /* the release filter: groups of values, each a tab with its count */
 .fgroup { display: grid; gap: 0.5rem; }
 .fgroup__title { font-size: 0.8rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
@@ -802,6 +817,11 @@ html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-s
 .mode-desktop:not(.kbd) .poster.focused .poster__img, .mode-desktop:not(.kbd) .episode.focused .episode__img { box-shadow: none; transform: none; outline-color: transparent; }
 .mode-desktop:not(.kbd) .poster.focused:hover .poster__img { transform: scale(1.05); box-shadow: 0 0.6rem 1.6rem rgba(0, 0, 0, 0.6); }
 .mode-desktop:not(.kbd) .btn.focused:not(:hover) { background: var(--surface2); color: var(--text); transform: none; }
+.mode-desktop:not(.kbd) .mirror.focused:not(:hover) { background: var(--surface2); color: var(--text); }
+.mode-desktop:not(.kbd) .mirror.focused:not(:hover) .muted { color: var(--muted); }
+.mode-desktop:not(.kbd) .mirror.focused:not(:hover) .release__seeds { color: var(--ok); }
+.mode-desktop:not(.kbd) .mirror.focused:not(:hover) .mirror__now { color: var(--ok); }
+.mode-desktop:not(.kbd) .mirror.focused:not(:hover) .mirror__approx { color: var(--accent-text); }
 .mode-desktop:not(.kbd) .btn--primary.focused:not(:hover) { background: rgba(242, 194, 48, 0.18); color: var(--accent-text); }
 /* on the card the buttons lie over the picture: the focus a mouse left there keeps them see-through, as the others */
 .mode-desktop:not(.kbd) .card__buttons .btn.focused:not(:hover) { background: rgba(255, 255, 255, 0.12); }
@@ -844,7 +864,7 @@ html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-s
   .mode-desktop .release__title { font-size: 1rem; }
   .mode-desktop .release__size { font-size: 1rem; }
   .mode-desktop .release__peers { font-size: 0.78rem; white-space: nowrap; }
-  .mode-desktop .release__tracker { font-size: 0.8rem; margin-top: 0.2rem; }
+  .mode-desktop .release__tracker, .mode-desktop .release__trackers { font-size: 0.8rem; margin-top: 0.2rem; }
   .mode-desktop .release__date { font-size: 0.75rem; }
   .mode-desktop .release__num .release__tracks-mark { margin-top: 0.2rem; font-size: 0.72rem; }
   .mode-desktop .player__top, .mode-desktop .player__bottom { padding-left: 1rem; padding-right: 1rem; }
