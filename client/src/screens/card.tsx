@@ -49,8 +49,10 @@ export function resumeOf(w?: Watched): number {
 }
 
 // Continue: the card's main button from the history — the same release at the resume point («Продолжить S2E5 с
-// 34:10»), or a series' next episode after one played to the end (the same release when it holds it, else a search)
-function continueOf(w: Watched | undefined, c: CardT, watch: (s?: number, e?: number) => void): { label: string; run: () => void } | null {
+// 34:10»), or a series' next episode after one played to the end (the same release when it holds it, else a search).
+// now: that release as its tracker lists it now — one updated in place (a new episode) holds more than the history
+// says. The file kept is of the torrent played (fileOf): an updated release's new torrent is picked by the episode
+function continueOf(w: Watched | undefined, c: CardT, watch: (s?: number, e?: number) => void, now?: Release | null): { label: string; run: () => void } | null {
   if (!w || !w.release) return null
   const release = w.release
   const at = settings.get().resume ? resumeOf(w) : 0
@@ -58,7 +60,7 @@ function continueOf(w: Watched | undefined, c: CardT, watch: (s?: number, e?: nu
     const ep = epName(w.season, w.episode)
     return {
       label: 'Продолжить ' + (ep ? ep + ' ' : '') + 'с ' + clock(at),
-      run: () => go({ name: 'player', launch: { item: c, release: asRelease(release), season: w.season, episode: w.episode, file: w.file } }),
+      run: () => go({ name: 'player', launch: { item: c, release: asRelease(release), season: w.season, episode: w.episode, file: w.file, fileOf: w.hash } }),
     }
   }
   if (!w.done && c.type === 'tv' && w.episode) {
@@ -67,7 +69,7 @@ function continueOf(w: Watched | undefined, c: CardT, watch: (s?: number, e?: nu
     // one, from the same release and file, from its start
     return {
       label: 'Смотреть ' + epName(w.season, w.episode),
-      run: () => go({ name: 'player', launch: { item: c, release: asRelease(release), season: w.season, episode: w.episode, file: w.file } }),
+      run: () => go({ name: 'player', launch: { item: c, release: asRelease(release), season: w.season, episode: w.episode, file: w.file, fileOf: w.hash } }),
     }
   }
   if (!w.done || c.type !== 'tv' || !w.episode || !c.seasons) return null
@@ -81,7 +83,9 @@ function continueOf(w: Watched | undefined, c: CardT, watch: (s?: number, e?: nu
     e = 1
   }
   const inRange = (r: [number, number] | undefined, n: number) => !!r && r[0] <= n && n <= r[1]
-  const holds = inRange(release.seasons, s) && (!release.episodes || !release.episodes[1] || inRange(release.episodes, e))
+  const seasons = now ? now.features.seasons : release.seasons
+  const eps = now ? now.features.episodes : release.episodes
+  const holds = inRange(seasons, s) && (!eps || !eps[1] || inRange(eps, e))
   return {
     label: 'Смотреть ' + epName(s, e),
     run: () => (holds ? go({ name: 'player', launch: { item: c, release: asRelease(release), season: s, episode: e } }) : watch(s, e)),
@@ -334,6 +338,20 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
     return () => { cancelAnimationFrame(id); window.removeEventListener('resize', check); ro?.disconnect() }
   }, [card && card.overview, plotOpen])
   const last = history.last(item)
+  // a series' last release as the index lists it now (continueOf): updated in place, it holds the next episode
+  const [lastNow, setLastNow] = useState<Release | null>(null)
+  const lastRel = last && last.done && item.type === 'tv' ? last.release : undefined
+  useEffect(() => {
+    setLastNow(null)
+    if (!lastRel || !card) return
+    let alive = true
+    const path = (l: string) => l.split('?')[0] // a link without its key or signature
+    api.watch(card).then((x) => {
+      const r = x.items.find((i) => i.source === lastRel.source && path(i.link) === path(lastRel.link))
+      if (alive && r) setLastNow(r)
+    }, () => {})
+    return () => { alive = false }
+  }, [card && card.id, lastRel && lastRel.link, last && last.episode])
 
   // the seasons that came from the releases (releaseSeasons): their episodes are numbers alone
   const fromReleases = useRef(new Set<number>())
@@ -469,7 +487,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   const begun = !!last && !!last.season && last.season === season
   const toEpisodes = begun ? '.episodes [data-land]' : '.seasons__tabs .tab--on[data-f], .episodes [data-land]'
   const watch = (s?: number, e?: number) => go({ name: 'watch', item: c, card: card || undefined, season: s, episode: e })
-  const cont = card ? continueOf(last, card, watch) : null
+  const cont = card ? continueOf(last, card, watch, lastNow) : null
   // «Смотреть S2E8» comes once the card and the history are in: the focus the screen put on «Смотреть» meanwhile
   // moves to it (the viewer's own move elsewhere stays)
   const buttonsRef = useRef<HTMLDivElement>(null)

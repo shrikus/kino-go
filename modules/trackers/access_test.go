@@ -24,6 +24,7 @@ type fakeDrv struct {
 	mu   sync.Mutex
 	by   []string
 	fail map[string]bool // session keys whose searches fail (a broken account)
+	dls  int             // downloads asked of the site
 }
 
 func (d *fakeDrv) Info() Info { return Info{} }
@@ -39,6 +40,9 @@ func (d *fakeDrv) Search(ctx context.Context, s *Session, q Query) ([]Release, e
 }
 
 func (d *fakeDrv) Download(ctx context.Context, s *Session, ref string) (*Download, error) {
+	d.mu.Lock()
+	d.dls++
+	d.mu.Unlock()
 	return &Download{Torrent: []byte("d" + s.key)}, nil
 }
 

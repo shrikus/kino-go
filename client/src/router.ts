@@ -32,6 +32,7 @@ export interface Launch {
   episode?: number
   hash?: string // already in TorrServer (the Torrents screen)
   file?: number // the file to play (resuming from the history)
+  fileOf?: string // the torrent that file is of: a release updated since (a new .torrent) numbers its files anew
 }
 
 // SettingsSection: a page of the Settings

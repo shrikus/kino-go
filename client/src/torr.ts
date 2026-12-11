@@ -477,7 +477,9 @@ export const torr = {
   },
 
   // play: add (unless added), wait for the file list, let the server pick the file, build the players' link
-  async play(body: { link?: string; hash?: string; title: string; poster?: string; season?: number; episode?: number; file?: number }, signal?: AbortSignal): Promise<PlayResult> {
+  // fileOf: the torrent body.file is of — another one (the release updated in place: a new episode) is picked by the
+  // season and episode instead
+  async play(body: { link?: string; hash?: string; title: string; poster?: string; season?: number; episode?: number; file?: number; fileOf?: string }, signal?: AbortSignal): Promise<PlayResult> {
     if (!body.hash) fresh() // a new one (not the next episode of one added)
     const t = await need()
     let hash = body.hash || (await addOn(t, body.link || '', body.title, body.poster))
@@ -504,7 +506,8 @@ export const torr = {
     }
     let pick: { files: TorrentFile[]; file: number }
     try {
-      pick = await api.pick({ files: got.file_stats!, season: body.season, episode: body.episode, file: body.file, ask: true })
+      const file = body.fileOf && body.fileOf.toLowerCase() !== hash.toLowerCase() ? undefined : body.file
+      pick = await api.pick({ files: got.file_stats!, season: body.season, episode: body.episode, file, ask: true })
     } catch (e) {
       if (e instanceof ApiError) e.body = { ...(e.body || {}), hash }
       throw e

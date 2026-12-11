@@ -268,12 +268,19 @@ func (t *Tracker) fetch(ctx context.Context, a *acct, q Query, shared bool) ([]R
 }
 
 // download returns the .torrent or magnet for ref, with ctx's user's account (a private tracker's file carries the
-// passkey of whoever downloads it); .torrent files are cached on disk, per user.
+// passkey of whoever downloads it); .torrent files are cached on disk, per user and per the release's title as the
+// index has it: a release updated in place (a new episode) gets a new title and so is fetched again, not the old file.
 func (t *Tracker) download(ctx context.Context, ref string) (*Download, error) {
 	a := t.side(ctx)
 	key := ref
 	if a.user != "" {
 		key = ref + "@" + a.user
+	}
+	if t.index != nil {
+		if title := t.index.Title(ctx, t.info.ID, ref); title != "" {
+			sum := sha256.Sum256([]byte(title))
+			key += "#" + hex.EncodeToString(sum[:6])
+		}
 	}
 	data, _, err := t.files.Get(ctx, key, t.dlPol, func(ctx context.Context) ([]byte, error) {
 		d, err := withLogin(ctx, t, a, func() (*Download, error) { return t.drv.Download(ctx, a.s, ref) })

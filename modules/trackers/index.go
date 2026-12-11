@@ -184,6 +184,14 @@ func (x *Index) Clear(ctx context.Context) error {
 	return err
 }
 
+// Title: a release's title as the index has it now ("" — not known). A tracker updating a release in place (a
+// series' new episode) changes its title, and so the file behind the same ref.
+func (x *Index) Title(ctx context.Context, tracker, ref string) string {
+	var t string
+	x.db.QueryRowContext(ctx, `SELECT title FROM trackers_releases WHERE tracker = ? AND ref = ?`, tracker, ref).Scan(&t)
+	return t
+}
+
 func (x *Index) Count(ctx context.Context, tracker string) int {
 	var n int
 	x.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM trackers_releases WHERE tracker = ?`, tracker).Scan(&n)

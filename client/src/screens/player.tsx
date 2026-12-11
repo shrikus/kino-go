@@ -340,7 +340,8 @@ export function Player({ launch }: { launch: Launch }) {
       }
       setPhase('meta')
       const p = await torr.play({ hash: h, link: release.magnet || release.link, title: item.title + (where ? ' — ' + where : ''),
-        poster: img('w342', item.poster), season: launch.season, episode: launch.episode, file: fileId })
+        poster: img('w342', item.poster), season: launch.season, episode: launch.episode, file: fileId,
+        fileOf: fileId === launch.file ? launch.fileOf : undefined })
       if (p.hash !== h) setHash(p.hash) // added again
       if (gone.current) return
       const f = p.files.find((x) => x.id === p.file)!
