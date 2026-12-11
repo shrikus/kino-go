@@ -535,9 +535,10 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   const years = c.year && k && k.year_end && String(k.year_end) !== c.year ? c.year + '–' + k.year_end : c.year
   const meta = [years, c.genres && c.genres.slice(0, 3).join(', '), c.runtime ? hhmm(c.runtime) : '',
     c.countries && c.countries.slice(0, 2).join(', ')].filter(Boolean)
-  // the age goes on the poster's corner; in the meta line only where no poster shows (CSS: .card__top--poster)
-  const age = k && k.age !== undefined && k.age >= 0 ? k.age + '+' : ''
-  const badges = k ? [k.mpaa || '', k.imax ? 'IMAX' : '', k.three_d ? '3D' : ''].filter(Boolean) : []
+  // the age ratings (MPAA's, then Russia's) go on the poster's corner; in the meta line only where no poster shows
+  // (CSS: .card__top--poster)
+  const ages = k ? [k.mpaa || '', k.age !== undefined && k.age >= 0 ? k.age + '+' : ''].filter(Boolean) : []
+  const badges = k ? [k.imax ? 'IMAX' : '', k.three_d ? '3D' : ''].filter(Boolean) : []
   const showRelated = settings.get().cardRelated !== false
   const relatedIds = new Set((card && card.related ? card.related : []).map((r) => r.type + ':' + r.id))
   const kpLinked = showRelated && k && k.relations ? k.relations.filter((r) => r.rel !== 'SIMILAR').map((r) => ({ ...r, role: relNames[r.rel] || '' })) : []
@@ -590,7 +591,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
         {card && card.logo ? <img class="card__logo" src={img('w500', card.logo)} alt={c.title} /> : <h1 class="card__title">{c.title}</h1>}
         {c.original ? <div class="card__orig">{c.original}</div> : null}
         <div class="card__meta">
-          {age ? <span class="card__badge card__badge--age">{age}</span> : null}
+          {ages.map((a) => <span key={a} class="card__badge card__badge--age">{a}</span>)}
           {badges.map((b) => <span key={b} class="card__badge">{b}</span>)}
           {meta.length ? <span>{meta.join(' · ')}</span> : null}
         </div>
@@ -631,7 +632,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
           data-right=".card__buttons .btn" data-across
           onClick={() => setPosterOpen(true)}>
           <Progressive path={c.poster} lo={rowPoster()} hi={cardPosterSize()} />
-          {age ? <span class="card__age">{age}</span> : null}
+          {ages.length ? <span class="card__ages">{ages.map((a) => <span key={a} class="card__age">{a}</span>)}</span> : null}
         </button>
       ) : null}
       </div>

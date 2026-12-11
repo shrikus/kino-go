@@ -211,8 +211,9 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
    17th second to the 22nd — and is back at once when the viewer does anything */
 .card--trailer .card__poster { opacity: 0; transition: transform 0.15s, box-shadow 0.15s, opacity 5s ease 2s; }
 .card__poster img { width: 100%; height: 100%; object-fit: cover; }
-/* the age rating on the poster's bottom right corner; the meta line's own shows only where the poster does not */
-.card__age { position: absolute; right: 0.7rem; bottom: 0.7rem; z-index: 1; padding: 0.1rem 0.5rem; border: 1px solid rgba(255, 255, 255, 0.55); border-radius: 0.35rem; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 1.15rem; font-weight: 700; line-height: 1.35; }
+/* the age ratings on the poster's bottom right corner; the meta line's own shows only where the poster does not */
+.card__ages { position: absolute; right: 0.7rem; bottom: 0.7rem; z-index: 1; display: flex; gap: 0.4rem; }
+.card__age { padding: 0.1rem 0.5rem; border: 1px solid rgba(255, 255, 255, 0.55); border-radius: 0.35rem; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 1.15rem; font-weight: 700; line-height: 1.35; }
 .card__top--poster .card__badge--age { display: none; }
 .no-card-poster .card__top--poster .card__badge--age { display: inline-block; }
 /* a picture in two sizes: the loaded one at once, the screen's own over it as soon as it is in */
