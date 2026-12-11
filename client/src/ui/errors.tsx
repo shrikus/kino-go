@@ -77,6 +77,12 @@ export function explain(e: unknown): Explained {
   if (/failed to fetch|networkerror|load failed/.test(low)) {
     return { title: 'Нет связи', text: 'Запрос не дошёл: пропал интернет или сервер недоступен.', hint: 'Проверьте сеть и попробуйте ещё раз.', detail: m }
   }
+  // any other 5xx of TorrServer is its own (or a proxy's in front of it), not KinoGo's
+  if (/^torrserver: http 5\d\d/.test(low)) {
+    const gateway = /\b50[234]\b|bad gateway|gateway/.test(low.replace(/^torrserver: http 5\d\d/, ''))
+    return { title: 'Ошибка TorrServer', text: gateway ? 'TorrServer (или программа, через которую он открыт) не достучался туда, откуда берёт раздачу.' : 'TorrServer не справился с раздачей.',
+      hint: 'Нажмите «Ещё раз» или выберите другую раздачу. Если так с любой — перезапустите TorrServer.', other: true, detail: m }
+  }
   if (status >= 500) {
     return { title: 'Ошибка на сервере', text: 'Сервер KinoGo не справился с запросом.', hint: 'Попробуйте ещё раз; если повторяется — это к администратору.', detail: m }
   }

@@ -535,7 +535,9 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   const years = c.year && k && k.year_end && String(k.year_end) !== c.year ? c.year + '–' + k.year_end : c.year
   const meta = [years, c.genres && c.genres.slice(0, 3).join(', '), c.runtime ? hhmm(c.runtime) : '',
     c.countries && c.countries.slice(0, 2).join(', ')].filter(Boolean)
-  const badges = k ? [k.age !== undefined && k.age >= 0 ? k.age + '+' : '', k.mpaa || '', k.imax ? 'IMAX' : '', k.three_d ? '3D' : ''].filter(Boolean) : []
+  // the age goes on the poster's corner; in the meta line only where no poster shows (CSS: .card__top--poster)
+  const age = k && k.age !== undefined && k.age >= 0 ? k.age + '+' : ''
+  const badges = k ? [k.mpaa || '', k.imax ? 'IMAX' : '', k.three_d ? '3D' : ''].filter(Boolean) : []
   const showRelated = settings.get().cardRelated !== false
   const relatedIds = new Set((card && card.related ? card.related : []).map((r) => r.type + ':' + r.id))
   const kpLinked = showRelated && k && k.relations ? k.relations.filter((r) => r.rel !== 'SIMILAR').map((r) => ({ ...r, role: relNames[r.rel] || '' })) : []
@@ -583,13 +585,14 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
           onClose={() => setPosterOpen(false)} />
       ) : null}
       {/* the text and, at its right, the poster (OK opens it full screen): what follows starts below the taller */}
-      <div class="card__top" data-head ref={topRef}>
+      <div class={'card__top' + (c.poster ? ' card__top--poster' : '')} data-head ref={topRef}>
       <div class="card__body">
         {card && card.logo ? <img class="card__logo" src={img('w500', card.logo)} alt={c.title} /> : <h1 class="card__title">{c.title}</h1>}
         {c.original ? <div class="card__orig">{c.original}</div> : null}
         <div class="card__meta">
+          {age ? <span class="card__badge card__badge--age">{age}</span> : null}
           {badges.map((b) => <span key={b} class="card__badge">{b}</span>)}
-          {meta.join(' · ')}
+          {meta.length ? <span>{meta.join(' · ')}</span> : null}
         </div>
         {nextEp ? <div class="card__next">{nextEp}</div> : null}
         <div class="card__ratings"><RatingChips r={kp} tmdb={other ? undefined : c.rating} tmdbVotes={card ? card.votes : undefined} /></div>
@@ -628,6 +631,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
           data-right=".card__buttons .btn" data-across
           onClick={() => setPosterOpen(true)}>
           <Progressive path={c.poster} lo={rowPoster()} hi={cardPosterSize()} />
+          {age ? <span class="card__age">{age}</span> : null}
         </button>
       ) : null}
       </div>
@@ -847,9 +851,9 @@ export function RatingChips({ r: all, tmdb: tmdbAll, tmdbVotes }: { r: Ratings |
   const tmdb = hidden.has('tmdb') ? undefined : tmdbAll
   return (
     <>
-      {r && r.kp ? <span class="rating rating--kp"><b>КП</b> {r.kp.toFixed(1)}{r.kp_votes ? <i>{votes(r.kp_votes)}</i> : null}</span> : null}
-      {r && r.imdb ? <span class="rating rating--imdb"><b>IMDb</b> {r.imdb.toFixed(1)}{r.imdb_votes ? <i>{votes(r.imdb_votes)}</i> : null}</span> : null}
-      {tmdb ? <span class="rating rating--tmdb"><b>TMDB</b> {tmdb.toFixed(1)}{tmdbVotes ? <i>{votes(tmdbVotes)}</i> : null}</span> : null}
+      {r && r.kp ? <span class="rating rating--kp"><b>КП</b> <span>{r.kp.toFixed(1)}</span>{r.kp_votes ? <i>{votes(r.kp_votes)}</i> : null}</span> : null}
+      {r && r.imdb ? <span class="rating rating--imdb"><b>IMDb</b> <span>{r.imdb.toFixed(1)}</span>{r.imdb_votes ? <i>{votes(r.imdb_votes)}</i> : null}</span> : null}
+      {tmdb ? <span class="rating rating--tmdb"><b>TMDB</b> <span>{tmdb.toFixed(1)}</span>{tmdbVotes ? <i>{votes(tmdbVotes)}</i> : null}</span> : null}
       {r && (r.rt || r.rt_audience) ? (
         <span class="rating rating--rt" title={'Rotten Tomatoes' + (r.rt ? ': критики ' + r.rt + '%' + (r.rt_fresh ? ' («свежий»)' : '') : '') + (r.rt_audience ? ', зрители ' + r.rt_audience + '%' : '')}>
           <b>RT</b>
@@ -857,8 +861,8 @@ export function RatingChips({ r: all, tmdb: tmdbAll, tmdbVotes }: { r: Ratings |
           {r.rt_audience ? <span class="rating__part">🍿{r.rt_audience}%</span> : null}
         </span>
       ) : null}
-      {r && r.mc ? <span class={'rating rating--mc rating--mc-' + (r.mc >= 61 ? 'good' : r.mc >= 40 ? 'mixed' : 'bad')} title="Metacritic: критики"><b>MC</b> {r.mc}</span> : null}
-      {r && r.letterboxd ? <span class="rating rating--lb" title="Letterboxd"><b>LB</b> {r.letterboxd.toFixed(1)}</span> : null}
+      {r && r.mc ? <span class={'rating rating--mc rating--mc-' + (r.mc >= 61 ? 'good' : r.mc >= 40 ? 'mixed' : 'bad')} title="Metacritic: критики"><b>MC</b> <span>{r.mc}</span></span> : null}
+      {r && r.letterboxd ? <span class="rating rating--lb" title="Letterboxd"><b>LB</b> <span>{r.letterboxd.toFixed(1)}</span></span> : null}
     </>
   )
 }

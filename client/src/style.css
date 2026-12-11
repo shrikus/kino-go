@@ -211,6 +211,10 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
    17th second to the 22nd — and is back at once when the viewer does anything */
 .card--trailer .card__poster { opacity: 0; transition: transform 0.15s, box-shadow 0.15s, opacity 5s ease 2s; }
 .card__poster img { width: 100%; height: 100%; object-fit: cover; }
+/* the age rating on the poster's bottom right corner; the meta line's own shows only where the poster does not */
+.card__age { position: absolute; right: 0.7rem; bottom: 0.7rem; z-index: 1; padding: 0.1rem 0.5rem; border: 1px solid rgba(255, 255, 255, 0.55); border-radius: 0.35rem; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 1.15rem; font-weight: 700; line-height: 1.35; }
+.card__top--poster .card__badge--age { display: none; }
+.no-card-poster .card__top--poster .card__badge--age { display: inline-block; }
 /* a picture in two sizes: the loaded one at once, the screen's own over it as soon as it is in */
 .progressive { position: relative; display: block; width: 100%; height: 100%; }
 .progressive__hi { position: absolute; inset: 0; opacity: 0; transition: opacity 0.3s; }
@@ -355,6 +359,8 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
   border-radius: 0.45rem; background: rgba(0, 0, 0, 0.45); }
 .card__orig { color: rgba(255, 255, 255, 0.72); }
 .card__meta { color: #e8eaee; }
+/* no flex gap: the wrap fallback's margin-bottom would leave an empty band under the one line of this row */
+.no-flexgap .card__meta > * { margin-bottom: 0; }
 /* the age, the MPAA rating, IMAX, 3D: small framed marks before the year */
 .card__badge { display: inline-block; padding: 0 0.4rem; border: 1px solid currentColor; border-radius: 0.3rem; font-size: 0.85em; line-height: 1.35; opacity: 0.9; }
 .card__next { color: #f2c230; }
@@ -854,6 +860,7 @@ html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-s
   .mode-desktop .card__body, .mode-desktop .page, .mode-desktop .watch, .mode-desktop .filmo__head, .mode-desktop .home__section { padding-left: 1rem; padding-right: 1rem; }
   .mode-desktop .card__title { font-size: 2rem; }
   .mode-desktop .card__poster { display: none; }
+  .mode-desktop .card__top--poster .card__badge--age { display: inline-block; }
   .mode-desktop .seasons { padding: 0 1rem; }
   /* narrow: quality with the numbers under it in one column at the left, the rest beside it */
   .mode-desktop .release { grid-template-columns: 5.4rem minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 0.5rem 0.9rem; padding: 0.8rem 0.9rem; align-items: start; }
