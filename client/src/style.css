@@ -422,7 +422,8 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
   font-size: 1.5rem; font-weight: 900; letter-spacing: 0.04em; color: rgba(242, 194, 48, 0.75); }
 .release > .release__fl--half { background: linear-gradient(225deg, rgba(201, 208, 218, 0.07) 0 50%, transparent 50%); }
 .release__fl--half span { color: rgba(201, 208, 218, 0.7); font-size: 1.8rem; }
-.release__q { order: 3; display: grid; justify-items: start; align-content: center; align-self: stretch; gap: 0.15rem; padding-left: 1.2rem; border-left: 1px solid var(--surface2); }
+/* the quality column: its words and the watched ring in the middle, beside the numbers or at the right */
+.release__q { order: 3; display: grid; justify-items: center; text-align: center; align-content: center; align-self: stretch; gap: 0.15rem; padding-left: 1.2rem; border-left: 1px solid var(--surface2); }
 .release__res { font-size: 1.6rem; font-weight: 800; letter-spacing: -0.03em; line-height: 1; }
 .release__res--uhd { color: var(--accent-text); }
 .release__src { font-size: 0.7rem; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; color: var(--muted); }
@@ -455,6 +456,8 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .releases--left .release { grid-template-columns: 8.4rem 6.2rem minmax(0, 1fr); }
 .releases--left .release__q { order: 2; border-left: 0; padding-left: 0; padding-right: 1.2rem; border-right: 1px solid var(--surface2); }
 .releases--left .release__main { order: 3; }
+/* the quality at the right, its middle under a freeleech corner: the corner smaller, clear of it */
+.releases:not(.releases--left) .release > .release__fl { transform: scale(0.72); transform-origin: top right; }
 .release__seen { position: relative; width: 2.7rem; height: 2.7rem; margin-top: 0.5rem; color: var(--text); }
 .release__seen > svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
 .release__seen-track, .release__seen-arc { fill: none; stroke-width: 3.5; }
@@ -865,7 +868,8 @@ html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-s
   .mode-desktop .seasons { padding: 0 1rem; }
   /* narrow: quality with the numbers under it in one column at the left, the rest beside it */
   .mode-desktop .release { grid-template-columns: 5.4rem minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 0.5rem 0.9rem; padding: 0.8rem 0.9rem; align-items: start; }
-  .mode-desktop .release__q { grid-column: 1; grid-row: 1; border-left: 0; padding-left: 0; align-self: start; }
+  .mode-desktop .release__q { grid-column: 1; grid-row: 1; border-left: 0; padding-left: 0; align-self: start; justify-items: start; text-align: left; }
+  .mode-desktop .releases .release > .release__fl { transform: none; }
   .mode-desktop .release__num { grid-column: 1; grid-row: 2; justify-items: start; text-align: left; align-self: start; gap: 0.05rem; border-right: 0; padding-right: 0; }
   .mode-desktop .release__main { grid-column: 2; grid-row: 1 / span 2; }
   .mode-desktop .release__res { font-size: 1.25rem; }
