@@ -45,20 +45,80 @@ function usePaged<T>(load: (page: number) => Promise<{ list: T[]; more: boolean 
 
 // ---- persons ----
 
+const PERSONS_PER = 4 // the server's pages (TMDB's 20 persons) on one page of the screen
+
+type PersonsPage = { list: P[]; more: boolean; pages: number }
+
+// Persons: the popular persons page by page (80), as a section's row whole (RowList): «← Назад» first and «Дальше →»
+// last in the grid; the next page and its photos are fetched while this one is looked at
 export function Persons({ active }: { active: boolean }) {
-  const { list, error, end } = usePaged((page) => api.persons(page).then((r) => ({ list: r.persons, more: r.more })))
   // the focused person's photo blurred behind, as the titles' frames elsewhere
   const glow = useAmbient(active)
   const lit = (p: P) => { if (p.photo) glow({ id: p.id, type: 'movie', title: p.name, poster: p.photo }) }
+  const pages = useRef(new Map<number, Promise<PersonsPage>>())
+  const [n, setN] = useState(0)
+  const [shown, setShown] = useState<{ n: number; page: PersonsPage } | null>(null)
+  const [error, setError] = useState('')
+  const box = useRef<HTMLDivElement>(null)
+  const fetchPage = (k: number): Promise<PersonsPage> => {
+    let p = pages.current.get(k)
+    if (!p) {
+      p = (async () => {
+        // the first of a page's server pages says how many there are; the rest of them together
+        const from = k * PERSONS_PER
+        const first = await api.persons(from)
+        const total = first.pages || 0
+        const rest = first.more ? Array.from({ length: Math.max(0, Math.min(PERSONS_PER - 1, (total || from + PERSONS_PER) - from - 1)) }, (_, i) => from + 1 + i) : []
+        const all = [first, ...(await Promise.all(rest.map((x) => api.persons(x))))]
+        const seen = new Set<number>()
+        const list: P[] = []
+        for (const r of all) for (const x of r.persons) if (!seen.has(x.id)) { seen.add(x.id); list.push(x) }
+        return { list, more: all[all.length - 1].more, pages: Math.ceil(total / PERSONS_PER) }
+      })()
+      p.catch(() => pages.current.delete(k)) // asked again next time
+      pages.current.set(k, p)
+    }
+    return p
+  }
+  // the next page and its photos, quietly (the browser keeps the pictures: they show at once)
+  const warm = (k: number) => fetchPage(k).then((r) => { for (const x of r.list) if (x.photo) new Image().src = img('w185', x.photo) }, () => {})
+  useEffect(() => {
+    let alive = true
+    setError('')
+    fetchPage(n).then((page) => {
+      if (!alive) return
+      setShown({ n, page })
+      if (page.more) warm(n + 1)
+    }, (e) => alive && setError(String(e.message || e)))
+    return () => { alive = false }
+  }, [n])
+  // a new page: the focus to its first person (past «Назад»; the top of the page in sight)
+  useEffect(() => {
+    if (!shown || !box.current) return
+    if (shown.n > 0 || isTV) focus(box.current.querySelector<HTMLElement>('.person:not(.person--more)'))
+  }, [shown && shown.n])
+  const page = shown && shown.n === n ? shown.page : null
+  const total = page && page.pages > 1 ? page.pages : 0
   return (
-    <div class="page">
+    <div class="page" ref={box}>
       <h1 class="page__title">Персоны</h1>
-      {list ? (
-        <div class="persons">
-          {list.map((p) => <PersonTile key={p.id} p={p} onFocus={lit} />)}
+      {n > 0 || (shown && shown.page.more) ? <div class="muted page__hint">Страница {n + 1}{total ? ' из ' + total : ''}</div> : null}
+      {error ? <div class="error">{error}</div> : !shown ? <Spinner /> : (
+        <div class={'persons' + (page ? '' : ' grid--wait')}>
+          {n > 0 ? <PersonMore label="Назад" arrow="←" onClick={() => setN(n - 1)} /> : null}
+          {shown.page.list.map((p) => <PersonTile key={p.id} p={p} onFocus={lit} />)}
+          {shown.page.more ? <PersonMore label="Дальше" arrow="→" onClick={() => setN(n + 1)} /> : null}
         </div>
-      ) : error ? <div class="error">{error}</div> : <Spinner />}
-      <div ref={end} />
+      )}
+    </div>
+  )
+}
+
+// PersonMore: a person-sized tile of a paged grid — «← Назад», «Дальше →» (a round one, as the photos)
+function PersonMore({ label, arrow, onClick }: { label: string; arrow: string; onClick: () => void }) {
+  return (
+    <div class="person person--more" data-f tabIndex={-1} onClick={onClick}>
+      <div class="person__photo"><span class="poster__more">{label}<span class="poster__more-arrow">{arrow}</span></span></div>
     </div>
   )
 }

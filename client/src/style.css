@@ -1168,6 +1168,12 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 .person.focused .person__photo { outline-color: var(--accent-text); }
 .person__name { margin-top: 0.9rem; font-size: 1rem; font-weight: 600; }
 .person__known { margin-top: 0.2rem; color: var(--muted); font-size: 0.85rem; line-height: 1.3; max-height: 2.6em; overflow: hidden; }
+/* a paged grid's «← Назад», «Дальше →» among the persons: a round tile as a photo — faint (not a person), whole in focus */
+.person--more { justify-content: flex-start; opacity: 0.8; transition: opacity 0.15s; }
+.person--more.focused { opacity: 1; }
+.person--more .person__photo { display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.06); }
+.person--more.focused .person__photo { background: var(--surface2); }
+.person--more.focused .poster__more { color: var(--text); }
 /* a person: the photo and the text sized to the screen so the first row of works shows whole under them */
 .person-page__head { display: flex; gap: 2.5rem; padding: 5.6rem 3rem 0.6rem; align-items: flex-start; }
 .person-page__head .card__buttons { margin-top: 0.6rem; } /* «Читать дальше» close under the biography: the row below comes up */

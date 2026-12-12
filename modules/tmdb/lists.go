@@ -4,7 +4,7 @@ package tmdb
 // and a person's page, and the catalog of genres (each opens its own rows: see sections.go, genreSections).
 //
 //	GET /m/tmdb/discover/{movie|tv}?page=&<discover filters>  -> {"items", "more"}
-//	GET /m/tmdb/persons?page=                                   -> {"persons": [{id, name, photo, known}], "more"}
+//	GET /m/tmdb/persons?page=                                   -> {"persons": [{id, name, photo, known}], "more", "pages"}
 //	GET /m/tmdb/person/{id}                                     -> {id, name, photo, bio, born, died, place, rows,
 //	                                                               roles: [{id, title, items (role: the note)}]}
 //	GET /m/tmdb/genres                                          -> {"movie": [{id, title, backdrop}], "tv": [...]}
@@ -121,7 +121,8 @@ func (m *Module) handlePersons(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, person{ID: p.ID, Name: p.Name, Photo: p.Profile, Known: strings.Join(known, ", ")})
 	}
-	core.WriteJSON(w, 200, map[string]any{"persons": out, "more": page+1 < min(res.Pages, 500)})
+	pages := min(res.Pages, 500)
+	core.WriteJSON(w, 200, map[string]any{"persons": out, "more": page+1 < pages, "pages": pages})
 }
 
 type credits = personCredits
