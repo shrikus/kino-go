@@ -255,9 +255,9 @@ export const episodes = {
     if (keys.length > 3000) keys.sort((a, b) => all[a].at - all[b].at).slice(0, keys.length - 3000).forEach((k) => delete all[k])
     write('episodes', all)
   },
-  // watching: the player's position; within the last 4% (90 s at least) of it, done
-  watching(i: Series, s: number, e: number, t: number, d: number) {
-    episodes.put(i, s, e, { t, d, done: d > 0 && t >= d - Math.max(90, d * 0.04) })
+  // watching: the player's position; at its end (nearEnd), done
+  watching(i: Series, s: number, e: number, t: number, d: number, credits?: number) {
+    episodes.put(i, s, e, { t, d, done: nearEnd(t, d, credits) })
   },
   done(i: Series, s: number, e: number) {
     const m = episodes.get(i, s, e)
@@ -268,6 +268,13 @@ export const episodes = {
     delete all[epKey(i, s, e)]
     write('episodes', all)
   },
+}
+
+// nearEnd: a position that counts as watched through — within the last 4% (90 s at least), or in the end credits
+// (KinoDB's marker: where they start; only one in the last third, a marker of another cut would be anywhere)
+export function nearEnd(t: number, d: number, credits?: number): boolean {
+  if (!(t > 0 && d > 0)) return false
+  return t >= d - Math.max(90, d * 0.04) || (!!credits && credits >= d * 0.67 && credits < d && t >= credits)
 }
 
 // Resume points: where a file was stopped (by torrent hash and file), the latest 500

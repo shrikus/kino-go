@@ -6,7 +6,7 @@ import { api, ApiError, img, sized, sizeText, type Card, type Markers, type Torr
 import { isBackKey, pushBack } from '../nav'
 import { copyText, externalName, openExternal, type External } from '../external'
 import { back, go, top, type Launch } from '../router'
-import { episodes, history, settings, timecodes, trackPicks } from '../store'
+import { episodes, history, nearEnd, settings, timecodes, trackPicks } from '../store'
 import { isTV } from '../platform'
 import { IconArrowBack, IconAudio, IconBack10, IconEpisodes, IconFull, IconFwd10, IconInfo, IconMute, IconNext, IconPause, IconPlay, IconPrev, IconSubs, IconVolume } from '../ui/icons'
 import { FilePick } from './filepick'
@@ -161,9 +161,15 @@ export function Player({ launch }: { launch: Launch }) {
   // started first (its name may carry no number)
   const firstFile = useRef(-1)
   const epOf = (f: TorrentFile): [number, number] => [f.season || launch.season || 0, f.episode || (f.id === firstFile.current ? launch.episode || 0 : 0)]
-  const epNote = (f: TorrentFile, t: number, d: number) => {
+  // creditsAt: where the end credits start in a file (KinoDB's markers, asked for its length), once known
+  const creditsAt = useRef<{ hash: string; file: number; at: number } | null>(null)
+  const creditsOf = (h: string, f: TorrentFile) => {
+    const c = creditsAt.current
+    return c && c.hash === h && c.file === f.id ? c.at : undefined
+  }
+  const epNote = (f: TorrentFile, t: number, d: number, credits?: number) => {
     const [s, e] = epOf(f)
-    if (item.type === 'tv' && s && e) episodes.watching(item, s, e, t, d)
+    if (item.type === 'tv' && s && e) episodes.watching(item, s, e, t, d, credits)
   }
   // resumeOf: where the file stopped last time — its resume point, else (another release of the episode, another
   // device's player) how far the episode was watched
@@ -266,7 +272,12 @@ export function Player({ launch }: { launch: Launch }) {
     setMarks({})
     if (!durKnown || (item.type === 'tv' && !episode)) return
     let alive = true
-    api.markers(item, season, episode, duration).then((m) => alive && setMarks(m), () => {})
+    const h = hash, fid = file ? file.id : -1
+    api.markers(item, season, episode, duration).then((m) => {
+      if (!alive) return
+      setMarks(m)
+      creditsAt.current = m.credits && m.credits[0] > 0 ? { hash: h, file: fid, at: m.credits[0] } : null
+    }, () => {})
     if (item.type === 'tv' && season) api.warmMarkers([String(item.id) + ':' + (season + 1)]) // the next season's, ahead
     return () => { alive = false }
   }, [item.id, season, episode, durKnown])
@@ -571,11 +582,22 @@ export function Player({ launch }: { launch: Launch }) {
       const { position, duration } = posRef.current
       if (position > 10 && duration) {
         timecodes.set(hash, file.id, position, duration)
-        epNote(file, position, duration)
+        epNote(file, position, duration, creditsOf(hash, file))
       }
     }
     const t = setInterval(save, 5000)
-    return () => { clearInterval(t); save() }
+    return () => {
+      clearInterval(t)
+      save()
+      // left in the end credits or the last minutes: watched through, as if it played out (no resume point there)
+      const { position, duration } = posRef.current
+      if (nearEnd(position, duration, creditsOf(hash, file))) {
+        timecodes.remove(hash, file.id)
+        epDone(file)
+        if (item.id) history.finished(item)
+        window.dispatchEvent(new Event('kg-seen'))
+      }
+    }
   }, [hash, file && file.id])
 
   // ---- volume (desktop; on a TV the remote does it) ----
@@ -775,7 +797,7 @@ export function Player({ launch }: { launch: Launch }) {
     }
     if (gone.current) return
     const pos = r.position || 0
-    const ended = playedOut(r, d)
+    const ended = playedOut(r, d, creditsOf(a.hash, cur))
     if (!ended) {
       if (pos > 30 && d > 0) {
         timecodes.set(a.hash, cur.id, pos, d)
@@ -798,7 +820,11 @@ export function Player({ launch }: { launch: Launch }) {
     if (!a || gone.current || !(d > 0)) return
     const s = a.file.season || launch.season, ep = a.file.episode || launch.episode
     if (item.type === 'tv' && !ep) return
-    api.markers(item, s, ep, d).then((m) => { if (away.current === a) tvShell.marks(m, !!next) }, () => {})
+    api.markers(item, s, ep, d).then((m) => {
+      if (away.current !== a) return
+      tvShell.marks(m, !!next)
+      if (m.credits && m.credits[0] > 0) creditsAt.current = { hash: a.hash, file: a.file.id, at: m.credits[0] }
+    }, () => {})
     // the file's tracks in words (the server's look into it): the TV's player knows only numbers for subtitles
     torr.tracks(a.hash, a.file.id).then((t) => {
       if (away.current !== a) return

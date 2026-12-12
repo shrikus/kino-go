@@ -4,7 +4,7 @@
 // fresh page applies the result as the screen would: where it stopped, or watched (AndroidJS.takePlayerResult).
 
 import type { Item, TorrentFile } from './api'
-import { episodes, history, timecodes } from './store'
+import { episodes, history, nearEnd, timecodes } from './store'
 import { torr } from './torr'
 
 // PlayerDone: what our Android app says when the box's player closes (AndroidJS.playerResults) — seconds
@@ -18,11 +18,11 @@ type Away = { item: Item; hash: string; file: number; eps: Ep[]; at: number }
 const KEY = 'kg_box_away'
 
 // playedOut: the player says it played to the end (not within a minute with no position: it failed at once), or it
-// stopped in the last minutes, or (a player that says nothing, as Zidoo's) was open for 90% of the video's length
-export function playedOut(r: PlayerDone, d: number): boolean {
+// stopped in the last minutes or in the end credits (credits: where they start, when known), or (a player that says nothing, as Zidoo's) was open for 90% of the video's length
+export function playedOut(r: PlayerDone, d: number, credits?: number): boolean {
   const pos = r.position || 0
   return (r.end === 'playback_completion' && (pos > 0 || r.elapsed >= 60))
-    || (pos > 0 && d > 0 && pos >= d - Math.max(90, d * 0.04))
+    || nearEnd(pos, d, credits)
     || (!pos && d > 0 && r.elapsed >= d * 0.9)
 }
 
