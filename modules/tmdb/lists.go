@@ -3,7 +3,7 @@ package tmdb
 // Lists behind the side menu: a paged grid of a discover query (releases, a filter), popular persons
 // and a person's page, and the catalog of genres (each opens its own rows: see sections.go, genreSections).
 //
-//	GET /m/tmdb/discover/{movie|tv}?page=&<discover filters>  -> {"items", "more"}
+//	GET /m/tmdb/discover/{movie|tv}?page=&<discover filters>  -> {"items", "more", "pages"}
 //	GET /m/tmdb/persons?page=                                   -> {"persons": [{id, name, photo, known}], "more", "pages"}
 //	GET /m/tmdb/person/{id}                                     -> {id, name, photo, bio, born, died, place, rows,
 //	                                                               roles: [{id, title, items (role: the note)}]}
@@ -75,7 +75,8 @@ func (m *Module) handleDiscover(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	withKinoDBPictures(r.Context(), items)
-	core.WriteJSON(w, 200, map[string]any{"items": items, "more": page+1 < min(res.Pages, 500)})
+	pages := min(res.Pages, 500)
+	core.WriteJSON(w, 200, map[string]any{"items": items, "more": page+1 < pages, "pages": pages})
 }
 
 type person struct {

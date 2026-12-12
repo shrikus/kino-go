@@ -23,6 +23,7 @@ import { Card } from './screens/card'
 import { Home } from './screens/home'
 import { Library, Search, Status as StatusScreen } from './screens/other'
 import { Catalog, Person, Persons, Releases, RowList, Torrents } from './screens/lists'
+import { FilterList } from './screens/filter'
 import { Login } from './screens/login'
 import { Settings } from './screens/settings'
 import { Player } from './screens/player'
@@ -53,7 +54,7 @@ const menu: { id: string; title: string; icon: () => JSX.Element; route: Route; 
   { id: 'cartoons', title: 'Мультфильмы', kids: true, icon: IconCartoon, route: { name: 'category', cat: 'cartoons' }, match: (r) => r.name === 'category' && r.cat === 'cartoons' },
   { id: 'anime', title: 'Аниме', icon: IconAnime, route: { name: 'category', cat: 'anime' }, match: (r) => r.name === 'category' && r.cat === 'anime' },
   { id: 'persons', title: 'Персоны', icon: IconPerson, route: { name: 'persons' }, match: (r) => r.name === 'persons' },
-  { id: 'catalog', title: 'Каталог', icon: IconCatalog, route: { name: 'catalog' }, match: (r) => r.name === 'catalog' },
+  { id: 'catalog', title: 'Каталог', icon: IconCatalog, route: { name: 'catalog' }, match: (r) => r.name === 'catalog' || r.name === 'filter' },
   { id: 'releases', title: 'Релизы', icon: IconRelease, route: { name: 'releases' }, match: (r) => r.name === 'releases' },
   { id: 'live', title: 'ТВ', kids: true, tv: true, icon: IconLive, route: { name: 'tv' }, match: (r) => r.name === 'tv' },
   { id: 'radio', title: 'Радио', kids: true, icon: IconRadio, route: { name: 'radio' }, match: (r) => r.name === 'radio' },
@@ -146,6 +147,8 @@ function Screen({ route, active }: { route: Route; active: boolean }) {
       return <Home key={route.kind + route.id} active={active} cat={route.kind} genre={route.id} title={route.title} />
     case 'row':
       return <RowList key={route.cat + '|' + route.genre + '|' + route.id} cat={route.cat} genre={route.genre} id={route.id} title={route.title} active={active} />
+    case 'filter':
+      return <FilterList f={route.f} active={active} />
     case 'releases':
       return <Releases active={active} />
     case 'torrents':

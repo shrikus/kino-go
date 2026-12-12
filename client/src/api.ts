@@ -591,7 +591,7 @@ export const api = {
     get<{ title: string; items: Item[]; more: boolean; pages?: number }>(`/m/tmdb/row?cat=${cat}&genre=${genre}&id=${encodeURIComponent(id)}&page=${page}`),
   home: (cat = '', page = 0, genre = '') => get<{ rows: Row[]; more: boolean }>(`/m/tmdb/home?cat=${cat}&page=${page}${genre ? '&genre=' + genre : ''}`),
   discover: (kind: Kind, params: Record<string, string>, page: number) =>
-    get<{ items: Item[]; more: boolean }>(`/m/tmdb/discover/${kind}?page=${page}&` + new URLSearchParams(params).toString()),
+    get<{ items: Item[]; more: boolean; pages?: number }>(`/m/tmdb/discover/${kind}?page=${page}&` + new URLSearchParams(params).toString()),
   persons: (page: number) => get<{ persons: Person[]; more: boolean; pages?: number }>(`/m/tmdb/persons?page=${page}`),
   person: (id: number) => get<PersonPage>(`/m/tmdb/person/${id}`),
   genres: () => get<Record<Kind, Genre[]>>('/m/tmdb/genres'),

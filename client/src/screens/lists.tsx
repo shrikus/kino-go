@@ -10,6 +10,7 @@ import { isTV } from '../platform'
 import { focus } from '../nav'
 import { Button, FactTile, Modal, MoreTile, Poster, Row, Spinner, Strip } from '../ui/parts'
 import { PosterView } from '../ui/posterview'
+import { FilterBar } from './filter'
 
 // usePaged loads pages while the end of the list nears the screen (two screens ahead)
 function usePaged<T>(load: (page: number) => Promise<{ list: T[]; more: boolean }>) {
@@ -43,45 +44,45 @@ function usePaged<T>(load: (page: number) => Promise<{ list: T[]; more: boolean 
   return { list, error, end }
 }
 
-// ---- persons ----
+// Paged: one page of a paged screen — what it shows, whether there is a next one, how many pages there are (0: not
+// known)
+export type Paged<T> = { list: T[]; more: boolean; pages: number }
 
-const PERSONS_PER = 4 // the server's pages (TMDB's 20 persons) on one page of the screen
+// gather: a screen's page made of `per` of the server's pages from `from` — the first says how many there are, the
+// rest are asked together; a title twice (a list moving between pages) shown once
+export async function gather<T>(from: number, per: number, load: (page: number) => Promise<{ list: T[]; more: boolean; pages?: number }>,
+  key: (x: T) => string, offset = 0): Promise<Paged<T>> {
+  const first = await load(from)
+  const total = first.pages || 0
+  const last = total ? Math.min(from + per, total) : from + per // the server's pages past this one's end
+  const rest = first.more ? Array.from({ length: Math.max(0, last - from - 1) }, (_, i) => from + 1 + i) : []
+  const all = [first, ...(await Promise.all(rest.map(load)))]
+  const seen = new Set<string>()
+  const list: T[] = []
+  for (const r of all) for (const x of r.list) if (!seen.has(key(x))) { seen.add(key(x)); list.push(x) }
+  return { list, more: all[all.length - 1].more, pages: total ? Math.ceil((total - offset) / per) : 0 }
+}
 
-type PersonsPage = { list: P[]; more: boolean; pages: number }
-
-// Persons: the popular persons page by page (80), as a section's row whole (RowList): «← Назад» first and «Дальше →»
-// last in the grid; the next page and its photos are fetched while this one is looked at
-export function Persons({ active }: { active: boolean }) {
-  // the focused person's photo blurred behind, as the titles' frames elsewhere
-  const glow = useAmbient(active)
-  const lit = (p: P) => { if (p.photo) glow({ id: p.id, type: 'movie', title: p.name, poster: p.photo }) }
-  const pages = useRef(new Map<number, Promise<PersonsPage>>())
+// usePages: a screen shown page by page, «← Назад» and «Дальше →» its tiles (a grid growing as the remote ran down it
+// showed the pictures coming in): the page asked for, the next one and its pictures fetched while this one is looked
+// at, so it comes at once; a new page puts the focus on its first tile past «Назад» (first: its selector)
+export function usePages<T>(load: (k: number) => Promise<Paged<T>>, picture: (x: T) => string, first: string) {
+  const pages = useRef(new Map<number, Promise<Paged<T>>>())
   const [n, setN] = useState(0)
-  const [shown, setShown] = useState<{ n: number; page: PersonsPage } | null>(null)
+  const [shown, setShown] = useState<{ n: number; page: Paged<T> } | null>(null)
   const [error, setError] = useState('')
   const box = useRef<HTMLDivElement>(null)
-  const fetchPage = (k: number): Promise<PersonsPage> => {
+  const fetchPage = (k: number): Promise<Paged<T>> => {
     let p = pages.current.get(k)
     if (!p) {
-      p = (async () => {
-        // the first of a page's server pages says how many there are; the rest of them together
-        const from = k * PERSONS_PER
-        const first = await api.persons(from)
-        const total = first.pages || 0
-        const rest = first.more ? Array.from({ length: Math.max(0, Math.min(PERSONS_PER - 1, (total || from + PERSONS_PER) - from - 1)) }, (_, i) => from + 1 + i) : []
-        const all = [first, ...(await Promise.all(rest.map((x) => api.persons(x))))]
-        const seen = new Set<number>()
-        const list: P[] = []
-        for (const r of all) for (const x of r.persons) if (!seen.has(x.id)) { seen.add(x.id); list.push(x) }
-        return { list, more: all[all.length - 1].more, pages: Math.ceil(total / PERSONS_PER) }
-      })()
+      p = load(k)
       p.catch(() => pages.current.delete(k)) // asked again next time
       pages.current.set(k, p)
     }
     return p
   }
-  // the next page and its photos, quietly (the browser keeps the pictures: they show at once)
-  const warm = (k: number) => fetchPage(k).then((r) => { for (const x of r.list) if (x.photo) new Image().src = img('w185', x.photo) }, () => {})
+  // the next page and its pictures, quietly (the browser keeps the pictures: they show at once)
+  const warm = (k: number) => fetchPage(k).then((r) => { for (const x of r.list) { const u = picture(x); if (u) new Image().src = u } }, () => {})
   useEffect(() => {
     let alive = true
     setError('')
@@ -92,13 +93,28 @@ export function Persons({ active }: { active: boolean }) {
     }, (e) => alive && setError(String(e.message || e)))
     return () => { alive = false }
   }, [n])
-  // a new page: the focus to its first person (past «Назад»; the top of the page in sight)
   useEffect(() => {
     if (!shown || !box.current) return
-    if (shown.n > 0 || isTV) focus(box.current.querySelector<HTMLElement>('.person:not(.person--more)'))
+    if (shown.n > 0 || isTV) focus(box.current.querySelector<HTMLElement>(first))
   }, [shown && shown.n])
   const page = shown && shown.n === n ? shown.page : null
   const total = page && page.pages > 1 ? page.pages : 0
+  return { n, setN, shown, page, total, error, box }
+}
+
+// ---- persons ----
+
+const PERSONS_PER = 4 // the server's pages (TMDB's 20 persons) on one page of the screen
+
+// Persons: the popular persons page by page (80), as a section's row whole (RowList): «← Назад» first and «Дальше →»
+// last in the grid; the next page and its photos are fetched while this one is looked at
+export function Persons({ active }: { active: boolean }) {
+  // the focused person's photo blurred behind, as the titles' frames elsewhere
+  const glow = useAmbient(active)
+  const lit = (p: P) => { if (p.photo) glow({ id: p.id, type: 'movie', title: p.name, poster: p.photo }) }
+  const { n, setN, shown, page, total, error, box } = usePages<P>(
+    (k) => gather(k * PERSONS_PER, PERSONS_PER, (x) => api.persons(x).then((r) => ({ list: r.persons, more: r.more, pages: r.pages })), (p) => String(p.id)),
+    (p) => (p.photo ? img('w185', p.photo) : ''), '.person:not(.person--more)')
   return (
     <div class="page" ref={box}>
       <h1 class="page__title">Персоны</h1>
@@ -391,6 +407,7 @@ export function Catalog({ active }: { active: boolean }) {
       <h1 class="page__title">Каталог</h1>
       {error ? <div class="error">{error}</div> : !genres ? <Spinner /> : (
         <>
+          <FilterBar genres={genres} />
           {block('movie', 'Фильмы')}
           {block('tv', 'Сериалы')}
         </>
@@ -431,69 +448,35 @@ export function Releases({ active }: { active: boolean }) {
 
 const ROW_PER = 4 // the server's pages (TMDB's 20 titles) on one page of the screen
 
-type RowPage = { items: Item[]; more: boolean; pages: number }
-
-// RowList: a row of a section (home, a category, a genre) whole — its «Ещё», going on from the row (its first page not again): page by page (80 titles), the tiles
-// «← Назад» first and «Дальше →» last in the grid; the next page and its posters are fetched while this one is looked at, so it comes at once
-// (a grid growing as the remote ran down it showed the posters coming in)
+// RowList: a row of a section (home, a category, a genre) whole — its «Ещё», going on from the row (its first page,
+// on the screen before, not again): page by page (80 titles), as usePages shows them
 export function RowList({ cat, genre, id, title, active }: { cat: string; genre: string; id: string; title: string; active: boolean }) {
   const glow = useAmbient(active)
-  const pages = useRef(new Map<number, Promise<RowPage>>())
-  const [n, setN] = useState(0)
-  const [shown, setShown] = useState<{ n: number; page: RowPage } | null>(null)
-  const [error, setError] = useState('')
-  const box = useRef<HTMLDivElement>(null)
-  const fetchPage = (k: number): Promise<RowPage> => {
-    let p = pages.current.get(k)
-    if (!p) {
-      p = (async () => {
-        // the row on the screen before was the server's first page: this goes on from its second. The first of a
-        // page's server pages says how many there are; the rest of them together
-        const from = 1 + k * ROW_PER
-        const first = await api.row(cat, genre, id, from)
-        const total = first.pages || 0
-        const rest = first.more ? Array.from({ length: Math.min(ROW_PER - 1, total - from - 1) }, (_, i) => from + 1 + i) : []
-        const all = [first, ...(await Promise.all(rest.map((x) => api.row(cat, genre, id, x))))]
-        const seen = new Set<string>()
-        const items: Item[] = []
-        for (const r of all) for (const x of r.items) if (!seen.has(x.type + ':' + x.id)) { seen.add(x.type + ':' + x.id); items.push(x) }
-        return { items, more: all[all.length - 1].more, pages: Math.ceil((total - 1) / ROW_PER) }
-      })()
-      p.catch(() => pages.current.delete(k)) // asked again next time
-      pages.current.set(k, p)
-    }
-    return p
-  }
-  // the next page and its posters, quietly (the browser keeps the pictures: they show at once)
-  const warm = (k: number) => fetchPage(k).then((r) => { for (const i of r.items) if (i.poster) new Image().src = img(rowPoster(), i.poster) }, () => {})
-  useEffect(() => {
-    let alive = true
-    setError('')
-    fetchPage(n).then((page) => {
-      if (!alive) return
-      setShown({ n, page })
-      if (page.more) warm(n + 1)
-    }, (e) => alive && setError(String(e.message || e)))
-    return () => { alive = false }
-  }, [n])
-  // a new page: the focus to its first title (past «Назад»; the top of the page in sight)
-  useEffect(() => {
-    if (!shown || !box.current) return
-    if (shown.n > 0 || isTV) focus(box.current.querySelector<HTMLElement>('.poster:not(.poster--more)'))
-  }, [shown && shown.n])
-  const page = shown && shown.n === n ? shown.page : null
-  const total = page && page.pages > 1 ? page.pages : 0
+  const { n, setN, shown, page, total, error, box } = usePages<Item>(
+    (k) => gather(1 + k * ROW_PER, ROW_PER, (x) => api.row(cat, genre, id, x).then((r) => ({ list: r.items, more: r.more, pages: r.pages })), (i) => i.type + ':' + i.id, 1),
+    (i) => (i.poster ? img(rowPoster(), i.poster) : ''), '.poster:not(.poster--more)')
   return (
     <div class="page" ref={box}>
       <h1 class="page__title">{title}</h1>
       {n > 0 || (shown && shown.page.more) ? <div class="muted page__hint">Страница {n + 1}{total ? ' из ' + total : ''}</div> : null}
-      {error ? <div class="error">{error}</div> : !shown ? <Spinner /> : (
-        <div class={'grid' + (page ? '' : ' grid--wait')}>
-          {n > 0 ? <MoreTile label="Назад" arrow="←" onClick={() => setN(n - 1)} /> : null}
-          {shown.page.items.map((i) => <Poster key={i.type + i.id} item={i} onFocus={glow} />)}
-          {shown.page.more ? <MoreTile label="Дальше" onClick={() => setN(n + 1)} /> : null}
-        </div>
-      )}
+      <PosterPages n={n} setN={setN} shown={shown} page={page} error={error} glow={glow} />
+    </div>
+  )
+}
+
+// PosterPages: a paged grid of posters (usePages): «← Назад» first, «Дальше →» last
+export function PosterPages({ n, setN, shown, page, error, glow, empty }: {
+  n: number; setN: (n: number) => void; shown: { n: number; page: Paged<Item> } | null; page: Paged<Item> | null; error: string
+  glow: (i: Item) => void; empty?: string
+}) {
+  if (error) return <div class="error">{error}</div>
+  if (!shown) return <Spinner />
+  if (!shown.page.list.length && n === 0) return <div class="muted">{empty || 'Ничего не нашлось'}</div>
+  return (
+    <div class={'grid' + (page ? '' : ' grid--wait')}>
+      {n > 0 ? <MoreTile label="Назад" arrow="←" onClick={() => setN(n - 1)} /> : null}
+      {shown.page.list.map((i) => <Poster key={i.type + i.id} item={i} onFocus={glow} />)}
+      {shown.page.more ? <MoreTile label="Дальше" onClick={() => setN(n + 1)} /> : null}
     </div>
   )
 }

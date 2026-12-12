@@ -3,6 +3,7 @@
 // the stack or opens the menu.
 import { useEffect, useState } from 'preact/hooks'
 import type { Card, Item, Kind, Release } from './api'
+import type { Filter } from './screens/filter'
 
 export type Route =
   | { name: 'home' }
@@ -13,6 +14,7 @@ export type Route =
   | { name: 'catalog' }
   | { name: 'genre'; kind: Kind; id: string; title: string }
   | { name: 'row'; cat: string; genre: string; id: string; title: string } // a section's row whole (its «Ещё»)
+  | { name: 'filter'; f: Filter } // what the catalog's filter finds
   | { name: 'releases' }
   | { name: 'torrents' }
   | { name: 'search'; text?: string } // text: what to look for at once (a person of a card without a TMDB id)

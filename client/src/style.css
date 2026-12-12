@@ -1225,6 +1225,22 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 .tabsrow::-webkit-scrollbar { display: none; }
 .tabsrow .tab { flex: none; white-space: nowrap; }
 .catalog__title { font-size: 1.4rem; margin: 1rem 0 1rem; }
+/* the catalog's filter: its values as buttons, a word over each; one set to something is lit */
+.fbar { display: flex; flex-wrap: wrap; gap: 0.8rem; align-items: center; margin-bottom: 2.2rem; }
+.fchip { flex-direction: column; align-items: flex-start; gap: 0.1rem; padding: 0.55rem 1.3rem; border-radius: 1rem; min-width: 8rem; }
+.fchip__k { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.fchip__v { font-size: 1.1rem; }
+.fchip--set .fchip__v { color: var(--accent-text); }
+.fchip.focused .fchip__k, .fchip.focused .fchip__v { color: var(--on-focus); }
+.fbar > .btn--primary { padding: 1.05rem 1.8rem; }
+/* its lists: a long one (the genres, the countries) in columns */
+.cpick { display: flex; flex-direction: column; gap: 0.6rem; align-items: flex-start; }
+.cpick--grid { display: grid; grid-template-columns: repeat(3, auto); gap: 0.6rem 0.8rem; }
+/* the years: a decade a line, the decade first */
+.years { display: flex; flex-direction: column; gap: 0.5rem; }
+.years__row { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+.years__row .btn { padding: 0.5rem 0.8rem; font-size: 1rem; min-width: 4.2rem; justify-content: center; }
+.years__row .btn:first-child { min-width: 6rem; margin-right: 0.6rem; }
 .catalog { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 1.2rem; margin-bottom: 2rem; }
 .genre { position: relative; aspect-ratio: 16 / 9; border-radius: var(--radius); overflow: hidden; background: var(--surface); cursor: pointer; outline: 0.22rem solid transparent; outline-offset: 0.25rem; }
 .genre img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
