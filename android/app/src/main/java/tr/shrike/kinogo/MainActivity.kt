@@ -323,6 +323,16 @@ class MainActivity : Activity() {
         if (requestCode == Bridge.REQ_PLAYER) bridge.playerDone(resultCode, data)
     }
 
+    override fun onStart() {
+        super.onStart()
+        apks.started()
+    }
+
+    override fun onStop() {
+        apks.stopped()
+        super.onStop()
+    }
+
     override fun onPause() {
         backDown = false
         menuDown = false

@@ -13,7 +13,10 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.widget.Toast
@@ -31,8 +34,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * let KinoGo install apps (the app opens that screen and goes on when the viewer comes back). Used for KinoGo's own
  * updates (Updater) and for installing TorrServe, the TorrServer app, on the box (TorrServe).
  *
- * A checked download that cannot go to the installer right now (the app is not in front, or waits for the permission)
- * is kept as pending — one per package, in the prefs (path, time, version code) — and installed from resumed(); it
+ * A checked download goes to the installer at once while the app is on the screen (started: a TV's own overlay may
+ * pause it while it still shows — a Philips TV did, and the update then waited for no reason). One that cannot go
+ * now (the app is away, or waits for the permission) is kept as pending — one per package, in the prefs (path, time, version code) — and installed from resumed(); it
  * expires after PENDING_TTL. Downloads are deleted once installed, and on the next start.
  *
  * The signer check needs an installed app to compare with: the first TorrServe install has nothing to pin offline,
@@ -41,6 +45,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 class Apks(private val activity: Activity) {
     private val prefs = activity.getSharedPreferences("kinogo", Context.MODE_PRIVATE)
     private var resumed = false
+    private var visible = false // started and not stopped: on the screen, maybe under another app's window
+    private var pausedAt = 0L // when the app last went under another window (the installer's, once it shows)
+    private val ui = Handler(Looper.getMainLooper())
     private val loading = HashSet<String>() // packages being downloaded (the UI thread's)
     private val launched = HashMap<String, Pair<File, Long>>() // handed to the installer: file, its version code
 
@@ -121,7 +128,7 @@ class Apks(private val activity: Activity) {
                 if (result == Result.OK || result == Result.NOT_NEWER) got(code)
                 if (result == Result.OK) {
                     drop(pkg) // a new download: its own time
-                    if (alive && resumed) install(pkg, f, code) else keep(pkg, f, code)
+                    if (alive && (resumed || visible)) install(pkg, f, code) else keep(pkg, f, code)
                     return@runOnUiThread
                 }
                 f.delete()
@@ -159,6 +166,15 @@ class Apks(private val activity: Activity) {
 
     fun paused() {
         resumed = false
+        pausedAt = SystemClock.uptimeMillis()
+    }
+
+    fun started() {
+        visible = true
+    }
+
+    fun stopped() {
+        visible = false
     }
 
     // ---- pending installs: {pkg: {"path", "at", "code"}} in the prefs ----
@@ -268,7 +284,19 @@ class Apks(private val activity: Activity) {
         } catch (e: ActivityNotFoundException) {
             f.delete()
             toast(R.string.apk_no_installer)
+            return
         }
+        // the installer did not come up: a Philips TV (Android 9) dropped the first start silently and showed it only
+        // when asked again. The app never went under its window in INSTALLER_WAIT: started once more
+        val at = SystemClock.uptimeMillis()
+        ui.postDelayed({
+            if (activity.alive() && visible && pausedAt < at && f.isFile && launched[pkg]?.first == f) {
+                try {
+                    activity.startActivity(i)
+                } catch (e: Exception) {
+                }
+            }
+        }, INSTALLER_WAIT)
     }
 
     // askPermission: the screen that lets KinoGo install apps; some boxes have none — then the security settings, or
@@ -299,6 +327,7 @@ class Apks(private val activity: Activity) {
         const val APK = "application/vnd.android.package-archive"
         private const val PENDING = "apk_pending"
         private const val PENDING_TTL = 10 * 60_000L
+        private const val INSTALLER_WAIT = 4000L
 
         @Suppress("DEPRECATION")
         private val SIGS = if (Build.VERSION.SDK_INT >= 28) {
