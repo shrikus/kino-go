@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -85,11 +86,45 @@ var (
 	Short = cache.Policy{Fresh: 30 * time.Minute, Stale: 24 * time.Hour, Keep: 7 * 24 * time.Hour, Negative: 30 * time.Second, Timeout: 15 * time.Second}
 )
 
+// PerSecond: requests to the master a second at most. kinoapi limits a key (30 a second at most) and bans the address
+// for half an hour after 200 requests over it in 10 minutes: a cold cache (a calendar, a home screen) must not get there.
+const PerSecond = 20
+
+var pace struct {
+	sync.Mutex
+	next time.Time
+}
+
+// wait: the request's turn — PerSecond spread evenly (ok false: ctx ended first)
+func wait(ctx context.Context) error {
+	pace.Lock()
+	now := time.Now()
+	at := pace.next
+	if at.Before(now) {
+		at = now
+	}
+	pace.next = at.Add(time.Second / PerSecond)
+	pace.Unlock()
+	if d := time.Until(at); d > 0 {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+		}
+	}
+	return nil
+}
+
 // Do: one request to the master (path from the root: /api/v1/…); body nil — a GET. Its errors carry no key.
 func Do(ctx context.Context, method, path string, q url.Values, body any) ([]byte, error) {
 	w := current.Load()
 	if w == nil {
 		return nil, ErrOff
+	}
+	if err := wait(ctx); err != nil {
+		return nil, err
 	}
 	u := w.base + path
 	if len(q) > 0 {
