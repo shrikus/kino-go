@@ -17,10 +17,12 @@ own player. TorrServer is not part of it: it stays the viewer's own program, and
 (the exceptions: the audio remux, and the tracks walk an admin turns on — the server reads releases' tracks through
 the owner's own TorrServer).
 
-This branch is `kino-client`: a KinoGo server is a lazy replica of the master database (a self-hosted Supabase that
-kino-db (a separate, private repository) fills with the catalog, the trackers' index and the releases' tracks). It
-holds no keys of the sites: TMDB's lists, pictures and the ratings come from kino-db through the master
-database's address, with the server's Supabase token.
+A KinoGo server reads the master — a kinoapi instance (github.com/oneevil/kino-api, a fork of kinoapi with our
+trackers' walk, releases and tracks) — through its API with the server's own key (`kino_live_…`, made in kinoapi's
+«Управление ключами»): the catalog (cards, search, people, seasons, skip markers, calendar), TMDB's lists through
+its TMDB passthrough, the ratings and Kinopoisk's extras, the trackers' releases and the releases' tracks. It holds
+no keys of the sites and keeps no copy of the catalog: answers are cached only. Viewer data is keyed by TMDB id, or
+"kp-<id>" for a title Kinopoisk alone knows.
 
 Docs: [README.md](README.md), installation — [docs/install.md](docs/install.md), configuration —
 [docs/config.md](docs/config.md), modules — [docs/modules.md](docs/modules.md), sending changes —
@@ -31,10 +33,10 @@ Docs: [README.md](README.md), installation — [docs/install.md](docs/install.md
 - `core/` — config, log, SQLite (module storage and KV), cache (memory + disk: fresh, stale, fallback), HTTP (module
   routes under `/m/<id>/`), background jobs, users (roles, guests, children's profiles, per-user data `/api/me`,
   `core.ViewerOf(ctx)` in every request).
-- `modules/` — `replica` (the master database: login, the lazy replica, the changes, handing back tracks and wants)
-  over `supa` (the PostgREST client), `kinodb` (the catalog database: titles with the aggregator's and TMDB's cards,
-  people, seasons, skip markers — a card is drawn from it), `tmdb` (TMDB's lists, search and pictures through
-  kino-db), `trackers` (tracker drivers, the index, /dl links),
+- `modules/` — `kinoapi` (the master: its address and key, the releases' and tracks' calls, the ratings and
+  Kinopoisk's extras under `/m/ratings/`; `kinoapi/api` is the HTTP client the others use), `kinodb` (the catalog
+  from the master's API: cards, search, people, seasons, skip markers, calendar — a card is drawn from it), `tmdb`
+  (TMDB's lists and search through the master, the pictures), `trackers` (tracker drivers, the index, /dl links),
   `rank` (title parsing and release scoring), `watch` ("Watch"), `torrserver` (each user's TorrServer address, file
   picking, track parsing, releases' tracks kept, audio remux, the tracks walk — the client itself talks to
   TorrServer), `iptv` (live TV playlists, shared ones streamed through the server), `radio`, `reactions`, `web`

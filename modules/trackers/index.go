@@ -144,7 +144,7 @@ func (x *Index) Search(ctx context.Context, tracker, text string, limit int) ([]
 	if q == "" {
 		return nil, nil
 	}
-	x.fromMaster(ctx, tracker, text) // a replica: the master's releases for the text first (master.go)
+	x.fromMaster(ctx, tracker, text) // with a master: the master's releases for the text first (master.go)
 	rows, err := x.db.QueryContext(ctx, `SELECT r.ref, r.title, r.details, r.magnet, r.infohash, r.cat, r.size,
 	r.seeders, r.leechers, r.grabs, r.date, r.extra
 FROM trackers_releases_fts f JOIN trackers_releases r ON r.rowid = f.rowid

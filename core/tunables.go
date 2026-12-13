@@ -39,7 +39,7 @@ var tunables = []Tunable{
 	{"watch.limit", "Смотреть", "Раздач в списке, не больше", "Сколько лучших раздач отдавать (список показывает их по 20, фильтры считают по всем)", "int", "300"},
 	{"client.file_list", "Смотреть", "Ожидание списка файлов", "Сколько ждать, пока TorrServer найдёт пиров и получит список файлов", "duration", "30s"},
 	{"client.probe", "Смотреть", "Проверка дорожек: на раздачу", "Сколько ждать одну раздачу при «Проверить дорожки»", "duration", "40s"},
-	// the catalog (the tmdb module): asked of kino-db through the master database's address, kept here
+	// the catalog (the tmdb module): asked of the master (kinoapi's TMDB passthrough), kept here
 	{"tmdb.timeout", "Каталог", "Ожидание мастер-базы", "Сколько ждать ответ мастер-базы на каталог и постеры", "duration", "8s"},
 	{"tmdb.api_fresh", "Каталог", "Каталог свежий", "Столько подборки и карточки отдаются из кеша сервера, не спрашивая мастер-базу", "duration", "6h"},
 	{"iptv.refresh", "ТВ", "Обновление плейлистов и программы", "Как часто перечитываются плейлисты и программа передач", "duration", "24h"},

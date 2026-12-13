@@ -1,22 +1,22 @@
 package tmdb
 
-// The pictures, fetched by this server itself (kino-db keeps the data, not the pictures): TMDB's straight from TMDB,
+// The pictures, fetched by this server itself (the master keeps the data, not the pictures): TMDB's straight from TMDB,
 // and when it does not answer from where the server stands (it shuts out some countries by DNS) from the public
 // mirrors — TMDB again in 10 minutes; Kinopoisk's from Kinopoisk's own addresses. All kept in this server's cache.
 //
 //	GET /img/{size}/{file}                  a TMDB picture (catalog.go)
 //	GET /m/ratings/kp/poster/{id}?small=1   a Kinopoisk title's poster
 //	GET /m/ratings/kp/staff/{id}            a person's photo
-//	GET /m/ratings/kp/cover/{id}            a title's backdrop (its address asked of kino-db: it is in the card)
+//	GET /m/ratings/kp/cover/{id}            a title's backdrop (its address asked of the master: it is in the card)
 //
 // The mirrors are picked at random each time (the load spread over them); one that fails is skipped for 5 minutes.
 // Failing is not answering: no connection, a 5xx, or a 200 that is not a picture; a 404 is an answer.
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"kino-go/modules/kinodb"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -31,7 +31,7 @@ import (
 var imgMirrors = []string{"https://imagetmdb.com/t/p/", "https://nl.imagetmdb.com/t/p/", "https://pl.imagetmdb.com/t/p/",
 	"https://de.imagetmdb.com/t/p/", "https://lampa.byskaz.ru/tmdb/img/t/p/"}
 
-// kpURLPol: a backdrop's address asked of kino-db — kept as long as its picture
+// kpURLPol: a backdrop's address asked of the master — kept as long as its picture
 var kpURLPol = cache.Policy{Fresh: 30 * 24 * time.Hour, Keep: 365 * 24 * time.Hour, Negative: time.Minute, Timeout: 20 * time.Second}
 
 // imgWays: how the pictures went lately
@@ -155,7 +155,7 @@ func (m *Module) handleKPStaff(w http.ResponseWriter, r *http.Request) {
 	m.kpPicture(w, r, "https://st.kp.yandex.net/images/actor_iphone/iphone360_"+strconv.Itoa(id)+".jpg", 4<<10)
 }
 
-// handleKPCover: a title's backdrop — its address is in the card kino-db holds (asked once, kept with the picture)
+// handleKPCover: a title's backdrop — its address is in the card the master holds (asked once, kept with the picture)
 func (m *Module) handleKPCover(w http.ResponseWriter, r *http.Request) {
 	id, ok := kpID(r)
 	if !ok {
@@ -178,37 +178,17 @@ func (m *Module) handleKPCover(w http.ResponseWriter, r *http.Request) {
 // errNoCover: Kinopoisk has no backdrop of the title (kept as a negative answer: a minute)
 var errNoCover = errors.New("Кинопоиск: фона нет")
 
-// kpCoverURL: a title's backdrop's address, from kino-db
+// kpCoverURL: a title's backdrop's address, from its card on the master
 func (m *Module) kpCoverURL(ctx context.Context, id int) (string, error) {
 	data, _, err := m.kpImg.Get(ctx, "kp-cover/"+strconv.Itoa(id), kpURLPol, func(ctx context.Context) ([]byte, error) {
-		w := theMaster()
-		if w == nil {
-			return nil, errNoMaster
-		}
-		token := ""
-		if w.token != nil {
-			t, err := w.token(ctx)
-			if err != nil {
-				return nil, redactErr(err)
-			}
-			token = t
-		}
-		data, _, err := m.get(ctx, w.url+"/m/ratings/kp/cover/"+strconv.Itoa(id)+"?url=1", token)
+		u, err := kinodb.KPCover(ctx, id)
 		if err != nil {
-			var ue upstreamError
-			if errors.As(err, &ue) && ue.status == http.StatusNotFound {
-				return nil, errNoCover
-			}
 			return nil, redactErr(err)
 		}
-		var c struct {
-			URL string `json:"url"`
-		}
-		if json.Unmarshal(data, &c) != nil || !kpPictureHost(c.URL) {
-			m.log.Warn("tmdb: kino-db's answer is no Kinopoisk picture's address", "kp", id, "answer", string(data[:min(len(data), 200)]))
+		if !kpPictureHost(u) {
 			return nil, errNoCover
 		}
-		return []byte(c.URL), nil
+		return []byte(u), nil
 	})
 	if err != nil {
 		return "", err

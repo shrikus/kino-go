@@ -2,7 +2,7 @@
 // the server's, the same for every device (the address we use, and TorrServer's own settings through its API).
 import { Fragment, type ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { api, type ProbeWalk, type ReplicaSettings, type TrackersIndex, type Tunable, type AuthState, type FoundTS, type TrackerAccount, type TsSettings, type TvSource } from '../api'
+import { api, type ProbeWalk, type MasterSettings as MasterConf, type TrackersIndex, type Tunable, type AuthState, type FoundTS, type TrackerAccount, type TsSettings, type TvSource } from '../api'
 import { applyLook, isTV, mode, setMode } from '../platform'
 import { framed } from '../shell'
 import { roleName } from '../role'
@@ -36,7 +36,7 @@ type Ask =
   | { kind: 'password' }
   | { kind: 'tracker'; account: TrackerAccount }
   | { kind: 'login' }
-  | { kind: 'master'; m: ReplicaSettings; onSaved: (m: ReplicaSettings) => void }
+  | { kind: 'master'; m: MasterConf; onSaved: (m: MasterConf) => void }
 
 // IndexPace: the index's pace (admins): catalog pages a minute, the latest releases, the walk's
 // cycle — each a list of steps, «по умолчанию» the config's (tune.go)
@@ -304,7 +304,7 @@ const players: Option<S['player']>[] = [{ label: 'Плеер приставки'
 // the rating sites a card shows (Settings → Интерфейс → Рейтинги)
 const ratingSites = [
   { id: 'kp', short: 'КП', label: 'Кинопоиск' }, { id: 'imdb', short: 'IMDb', label: 'IMDb' }, { id: 'tmdb', short: 'TMDB', label: 'TMDB' },
-  { id: 'rt', short: 'RT', label: 'Rotten Tomatoes' }, { id: 'mc', short: 'MC', label: 'Metacritic' }, { id: 'lb', short: 'LB', label: 'Letterboxd' },
+  { id: 'rt', short: 'RT', label: 'Rotten Tomatoes' }, { id: 'mc', short: 'MC', label: 'Metacritic' },
 ]
 const tvPlayers: Option<S['player']>[] = [{ label: 'Плеер телевизора', value: 'box' }, { label: 'Встроенный KinoGo', value: 'inner' }]
 const resolutions: Option<number>[] = [{ label: '4K', value: 2160 }, { label: '1080p', value: 1080 }, { label: '720p', value: 720 }]
@@ -1162,59 +1162,49 @@ function InputAsk({ ask, onClose }: { ask: Extract<Ask, { kind: 'input' }>; onCl
   )
 }
 
-// MasterAsk: the master database's connection in one form — address, public key, e-mail, password — checked and
-// saved together; an empty key or password keeps the one set (a new e-mail needs its password)
+// MasterAsk: the master's connection in one form — kinoapi's address and this server's API key there — checked and
+// saved together; an empty key keeps the one set (a new address needs its key)
 function MasterAsk({ ask, onClose }: { ask: Extract<Ask, { kind: 'master' }>; onClose: () => void }) {
   const m = ask.m
   const [url, setUrl] = useState(m.url)
   const [key, setKey] = useState('')
-  const [login, setLogin] = useState(m.login)
-  const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const send = async (body: Parameters<typeof api.setReplica>[0]) => {
+  const send = async (body: Parameters<typeof api.setMaster>[0]) => {
     setBusy(true)
     try {
-      ask.onSaved(await api.setReplica(body))
+      ask.onSaved(await api.setMaster(body))
       onClose()
     } catch (e) {
       setError(String((e as Error).message || e))
     }
     setBusy(false)
   }
+  const sameURL = url.trim().replace(/[/]+$/, '') === m.url
   const save = () => {
-    const l = login.trim()
     if (!/^https?:[/][/]/.test(url.trim())) return setError('Адрес — https://…')
-    if (!m.anon_key && !key.trim()) return setError('Нужен публичный ключ')
-    if (!/^[^@\s]+@[^@\s]+[.][^@\s]+$/.test(l)) return setError('E-mail — целиком, name@example.com')
-    if ((!m.password || l !== m.login) && !password) return setError('Нужен пароль')
-    const body: Parameters<typeof api.setReplica>[0] = { url: url.trim(), login: l }
-    if (key.trim()) body.anon_key = key.trim()
-    if (password) body.password = password
+    const k = key.trim()
+    if ((!m.key || !sameURL) && !k) return setError('Нужен ключ API')
+    if (k && !k.startsWith('kino_live_')) return setError('Ключ API начинается с kino_live_')
+    const body: Parameters<typeof api.setMaster>[0] = { url: url.trim() }
+    if (k) body.key = k
     send(body)
   }
   const enter = (e: KeyboardEvent) => { if (e.key === 'Enter') save() }
-  const text = (v: string, set: (v: string) => void, placeholder: string, auto?: boolean) => (
-    <input class="search__input settings__input" type="text" data-f data-autofocus={auto || undefined} spellcheck={false} autocomplete="off"
-      placeholder={placeholder} value={v} onInput={(e) => { set((e.target as HTMLInputElement).value); setError('') }} onKeyDown={enter} />
-  )
   return (
     <Modal settings title="Мастер-база" onClose={onClose}>
-      <div class="muted">Адрес и публичный ключ даёт администратор KinoDB вместе с учётной записью этого сервера.</div>
+      <div class="muted">Адрес kinoapi и ключ API этого сервера: ключ создаётся в kinoapi, «Управление ключами».</div>
       <div class="muted">Адрес мастер-базы</div>
-      {text(url, setUrl, 'https://db.example.com', true)}
-      <div class="muted">Публичный ключ (anon key)</div>
-      {text(key, setKey, m.anon_key ? 'задан — пусто, чтобы оставить' : 'anon key')}
-      <div class="muted">E-mail</div>
-      {text(login, setLogin, 'name@example.com')}
-      <div class="muted">Пароль</div>
-      <SecretInput class="search__input settings__input" data-f value={password}
-        placeholder={m.password && login.trim() === m.login ? 'задан — пусто, чтобы оставить' : 'пароль'}
-        onInput={(e) => { setPassword((e.target as HTMLInputElement).value); setError('') }} onKeyDown={enter} />
+      <input class="search__input settings__input" type="text" data-f data-autofocus spellcheck={false} autocomplete="off"
+        placeholder="https://kinoapi.example.com" value={url} onInput={(e) => { setUrl((e.target as HTMLInputElement).value); setError('') }} onKeyDown={enter} />
+      <div class="muted">Ключ API</div>
+      <SecretInput class="search__input settings__input" data-f value={key}
+        placeholder={m.key && sameURL ? 'задан — пусто, чтобы оставить' : 'kino_live_…'}
+        onInput={(e) => { setKey((e.target as HTMLInputElement).value); setError('') }} onKeyDown={enter} />
       {error ? <div class="error">{error}</div> : null}
       <div class="settings__buttons">
         <Button primary onClick={() => !busy && save()}>{busy ? 'Проверяю…' : 'Сохранить'}</Button>
-        {m.url || m.login ? <Button onClick={() => !busy && send({ url: '', anon_key: '', login: '', password: '' })}>Отключить</Button> : null}
+        {m.url ? <Button onClick={() => !busy && send({ url: '', key: '' })}>Отключить</Button> : null}
         <Button onClick={onClose}>Отмена</Button>
       </div>
     </Modal>
@@ -1835,11 +1825,11 @@ function Tuning({ section, flash, ask }: { section: SettingsSection; flash: (s: 
 // SyncSettings: the other KinoGo servers this one takes the index of releases and the tracks in releases' files from
 // (Settings → Синхронизация, admins): several at once, every 30 minutes only what is new; shown live while open
 // MasterSettings: where this server takes the catalog, the trackers' releases and the tracks from — the master
-// database (Supabase) kino-db fills, and kino-db itself (TMDB's catalog, the ratings)
+// (kinoapi: TMDB's and Kinopoisk's catalog, the ratings, our releases and tracks), by this server's API key there
 function MasterSettings({ flash, ask }: { flash: (s: string) => void; ask: (a: Ask) => void }) {
-  const [m, setM] = useState<ReplicaSettings | null>(null)
+  const [m, setM] = useState<MasterConf | null>(null)
   useEffect(() => {
-    const load = () => { if (!document.hidden) api.replicaSettings().then(setM, (e) => flash(String(e.message || e))) }
+    const load = () => { if (!document.hidden) api.masterSettings().then(setM, (e) => flash(String(e.message || e))) }
     load()
     const t = setInterval(load, 10000)
     return () => clearInterval(t)
@@ -1852,23 +1842,16 @@ function MasterSettings({ flash, ask }: { flash: (s: string) => void; ask: (a: A
   }
   return (
     <div class="params">
-      <div class="uadmin__hint muted">Каталог фильмов и сериалов, раздачи трекеров и дорожки сервер берёт из мастер-базы, по мере того как их
-        открывают; ключей TMDB, Кинопоиска и других сайтов ему не нужно. Дорожки, которые прочитал ваш TorrServer, уходят в мастер-базу для всех.</div>
+      <div class="uadmin__hint muted">Каталог фильмов и сериалов, рейтинги, раздачи трекеров и дорожки сервер берёт из мастер-базы
+        (kinoapi); ключей TMDB, Кинопоиска и других сайтов ему не нужно. Дорожки, которые прочитал ваш TorrServer, уходят в мастер-базу для всех.</div>
       <Param name="Состояние" value={!m.on ? 'не настроена' : m.status.error ? 'ошибка' : m.status.at ? 'работает' : 'ещё не спрашивал'}
         warn={!m.on || !!m.status.error}
-        descr={!m.on ? 'Нажмите, чтобы указать адрес, публичный ключ, e-mail и пароль мастер-базы' : m.status.error ? m.status.error : m.status.at ? 'Последний ответ ' + ago(m.status.at) : ''}
-        onClick={() => (m.on ? api.replicaSettings().then(setM, () => {}) : edit())} />
+        descr={!m.on ? 'Нажмите, чтобы указать адрес мастер-базы и ключ API' : m.status.error ? m.status.error : m.status.at ? 'Последний ответ ' + ago(m.status.at) : ''}
+        onClick={() => (m.on ? api.masterSettings().then(setM, () => {}) : edit())} />
       <Param name="Адрес мастер-базы" value={m.url ? m.url.replace(/^https?:[/][/]/, '') : 'нет'} warn={!m.url}
-        descr="https://db.example.com — через него же идут каталог TMDB, постеры и рейтинги (kino-db)"
-        onClick={edit} />
-      <Param name="Публичный ключ" value={m.anon_key ? 'есть' : 'нет'} warn={!m.anon_key}
-        descr="anon key мастер-базы: его даёт администратор kino-db"
-        onClick={edit} />
-      <Param name="E-mail" value={m.login || 'нет'} warn={!m.login}
-        descr="Учётная запись этого сервера в мастер-базе — e-mail целиком: её заводит администратор kino-db"
-        onClick={edit} />
-      <Param name="Пароль" value={m.password ? '••••••' : 'нет'} warn={!m.password}
-        onClick={edit} />
+        descr="https://kinoapi.example.com" onClick={edit} />
+      <Param name="Ключ API" value={m.key ? 'есть' : 'нет'} warn={!m.key}
+        descr="kino_live_… — создаётся в kinoapi, «Управление ключами»" onClick={edit} />
     </div>
   )
 }

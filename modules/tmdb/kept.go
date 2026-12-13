@@ -1,16 +1,18 @@
 package tmdb
 
-// A title's card is drawn from KinoDB: the master database's card of it (names, plot, genres, pictures, TMDB's
-// rating, what a children's profile is judged by), its trailers and related, with KinoDB's seasons and people. TMDB
-// (through kino-db) is asked for a title KinoDB has none of, and for one whose card came without TMDB's part
-// (the client's ?src=tmdb).
+// A title's card is drawn from the master's (kinoapi's) card of it (names, plot, genres, pictures, TMDB's rating,
+// what a children's profile is judged by), its trailers and related, with its seasons and people. TMDB (through the
+// master) is asked for a title the master has none of, and for one whose card came without TMDB's part (the
+// client's ?src=tmdb).
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
 
+	"kino-go/core"
 	"kino-go/modules/kinodb"
 )
 
@@ -140,4 +142,66 @@ func withKinoDBPictures(ctx context.Context, items []Item) {
 			}
 		}
 	}
+}
+
+// handleKPCard: /m/ratings/kp/card/{id} — the card of a title the client knows by Kinopoisk's id alone ("kp-…"): the
+// master's, its id the client's; one TMDB knows too is the same card as TMDB's id gives
+func (m *Module) handleKPCard(w http.ResponseWriter, r *http.Request) {
+	kp, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || kp <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	ctx := r.Context()
+	p, ok := kinodb.PageKP(ctx, kp)
+	if !ok {
+		core.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "нет такого фильма"})
+		return
+	}
+	kids := kidsOf(ctx)
+	if kids && !p.HasTMDB { // a children's profile: only a card with TMDB's part (its genres, its rating) is judged
+		core.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "недоступно в детском профиле"})
+		return
+	}
+	k := pageCard(p.Type, p.TMDB, p)
+	k.KP = kpInfo(ctx, p, kids)
+	c := k.Card
+	if kids {
+		var code int
+		if c, code, err = kidsCard(ctx, k); err != nil {
+			core.WriteJSON(w, code, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	if actors, makers, ok := kinodb.People(ctx, p.Type, p.TMDB, kp, p.IMDb); ok {
+		c.withKinoDBPeople(actors, makers)
+	}
+	// the id the client asked by (Item's id is TMDB's number)
+	b, _ := json.Marshal(c)
+	var out map[string]any
+	json.Unmarshal(b, &out)
+	if p.TMDB <= 0 {
+		out["id"] = "kp-" + strconv.Itoa(kp)
+	}
+	core.WriteJSON(w, 200, out)
+}
+
+// handleKPSeason: /m/ratings/kp/season/{id}/{n} — a season of a series known by Kinopoisk's id, as handleSeason's
+func (m *Module) handleKPSeason(w http.ResponseWriter, r *http.Request) {
+	kp, err1 := strconv.Atoi(r.PathValue("id"))
+	n, err2 := strconv.Atoi(r.PathValue("n"))
+	if err1 != nil || err2 != nil || kp <= 0 || n < 0 {
+		http.NotFound(w, r)
+		return
+	}
+	name, list, ok := kinodb.SeasonEpisodes(r.Context(), 0, kp, n)
+	if !ok {
+		core.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "нет такого сезона"})
+		return
+	}
+	eps := []Episode{}
+	for _, e := range list {
+		eps = append(eps, Episode{e.N, first(e.NameRu, e.NameEn), first(e.AboutRu, e.AboutEn), e.Still, e.AirDate, e.Runtime, round1(e.Rating)})
+	}
+	core.WriteJSON(w, 200, map[string]any{"n": n, "name": name, "episodes": eps})
 }

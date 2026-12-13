@@ -15,7 +15,7 @@
   },
   "rank": {},
   "watch": {},
-  "replica": {"url": "https://db.example.com", "anon_key": "", "login": "", "password": ""},
+  "kinoapi": {"url": "https://kinoapi.example.com", "key": ""},
   "torrserver": {"url": "http://192.168.1.10:8090"},
   "web": {}
  }

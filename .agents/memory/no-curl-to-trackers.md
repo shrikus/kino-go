@@ -14,5 +14,5 @@ of the ban risk.
 **How to apply:** probe and test trackers only through KinoGo itself (its `Session` sends a browser UA on every
 request and redirect, limits concurrency, caches) or, when a one-off script is unavoidable, with an explicit browser
 User-Agent and a couple of requests at most. In Go code every request to a third-party site goes through `Session`,
-never `http.Get` / `http.DefaultClient`. Respect per-site limits in drivers (`Info.Parallel`; catalog walks are kino-db's).
+never `http.Get` / `http.DefaultClient`. Respect per-site limits in drivers (`Info.Parallel`; catalog walks are the master's (kinoapi)).
 curl is fine for KinoGo's own API and TorrServer.

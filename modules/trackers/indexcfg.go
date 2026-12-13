@@ -1,6 +1,6 @@
 package trackers
 
-// The index's scope. A KinoGo walks no catalog (kino-db does): its index is what its searches find, here and in
+// The index's scope. A KinoGo walks no catalog (the master does): its index is what its searches find, here and in
 // the master database.
 
 // IndexConfig: the index's scope

@@ -39,7 +39,7 @@ func clientErr(err error) string {
 	return "мастер-база не отвечает"
 }
 
-// errBadBody: kino-db answered 200 with something that is not what was asked (a challenge page, a cut-off body)
+// errBadBody: the master answered 200 with something that is not what was asked (a challenge page, a cut-off body)
 var errBadBody = errors.New("TMDB: not the answer asked for")
 
 // checkBody: an API answer must be JSON, an image an image

@@ -1,6 +1,6 @@
 package tmdb
 
-// Kinopoisk's part of a title's card (KinoDB's: kino-db takes it from the aggregator) — its age and MPAA rating, IMAX
+// Kinopoisk's part of a title's card (the master's, from Kinopoisk) — its age and MPAA rating, IMAX
 // and 3D, a series' years, the Russian critics and the reviews, the frames, the money, the premieres and the
 // distributors, the awards, Kinopoisk's relations and people. The pictures go through this server (/m/kp/ya/…,
 // /m/ratings/kp/poster|staff/…). A children's profile gets the relations fit for it and no people (their pages are

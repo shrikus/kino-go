@@ -1,7 +1,7 @@
 package trackers
 
 // Live seeders back to the master: a live search here sees a tracker's seeders now; they are sent to the master's
-// index (submit_seeds), which kino-db's crawl refreshes far less often — every KinoGo's viewers keep it fresh for the
+// index (submit_seeds), which the master's crawl refreshes far less often — every KinoGo's viewers keep it fresh for the
 // others. Gathered and sent every seedsEvery, a batch of at most seedsBatch; a release sent once in seedsAgain. Only
 // numbers go (tracker, ref, seeders, leechers: no account's data); the master takes them for releases it has.
 

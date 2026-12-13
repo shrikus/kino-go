@@ -15,11 +15,11 @@ import (
 	"kino-go/core"
 
 	_ "kino-go/modules/iptv"
+	_ "kino-go/modules/kinoapi"
 	_ "kino-go/modules/kinodb"
 	_ "kino-go/modules/radio"
 	_ "kino-go/modules/rank"
 	_ "kino-go/modules/reactions"
-	_ "kino-go/modules/replica"
 	_ "kino-go/modules/tmdb"
 	_ "kino-go/modules/torrserver"
 	_ "kino-go/modules/trackers"

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -17,9 +16,8 @@ func TestRow(t *testing.T) {
 	var mu sync.Mutex
 	asked := map[string]string{} // TMDB path -> page asked
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		u, _ := url.Parse(strings.TrimPrefix(r.URL.Path, "/tmdb/") + "?" + r.URL.RawQuery)
 		mu.Lock()
-		asked[strings.TrimPrefix(u.Path, "/3/")] = u.Query().Get("page")
+		asked[strings.TrimPrefix(r.URL.Path, "/api/v1/kinogo/tmdb/")] = r.URL.Query().Get("page")
 		mu.Unlock()
 		w.Write([]byte(`{"results":[{"id":1,"name":"A","poster_path":"/a.jpg"},{"id":2,"name":"B","poster_path":"/b.jpg"}],"total_pages":3}`))
 	}))

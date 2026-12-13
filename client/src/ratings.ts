@@ -1,5 +1,5 @@
-// Other sites' ratings for a film's card, from the ratings module (Kinopoisk, IMDb, Rotten Tomatoes, Metacritic,
-// Letterboxd): asked once when the card opens, kept on the server. No module or no keys: nothing is shown, TMDB's
+// Other sites' ratings for a film's card, from the ratings module (Kinopoisk, IMDb, Rotten Tomatoes,
+// Metacritic): asked once when the card opens, kept on the server. No module or no keys: nothing is shown, TMDB's
 // rating stays.
 import { useEffect, useState } from 'preact/hooks'
 import type { Item } from './api'

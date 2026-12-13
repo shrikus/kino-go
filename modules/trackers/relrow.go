@@ -1,7 +1,7 @@
 package trackers
 
-// A release as the index hands it on (syncRow): kino-db publishes its index so into the master database (kino-db's
-// Export, master/publish), and a KinoGo keeps what its searches find there (Import, master.go). A row keeps the time it last
+// A release as the index hands it on (syncRow): the master hands its releases so (its rel_search),
+// and a KinoGo keeps what its searches find there (Import, master.go). A row keeps the time it last
 // changed and replaces ours only when newer.
 
 import (

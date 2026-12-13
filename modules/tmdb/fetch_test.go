@@ -15,9 +15,10 @@ import (
 
 	"kino-go/core"
 	"kino-go/core/cache"
+	"kino-go/modules/kinoapi/api"
 )
 
-// testModule: a module whose kino-db is at srv (no request leaves for TMDB itself), with the token "TOKEN"
+// testModule: a module whose master (kinoapi) is at srv (no request leaves for TMDB itself), with the key "TOKEN"
 func testModule(t *testing.T, srv string) *Module {
 	db, err := core.OpenDB(filepath.Join(t.TempDir(), "kino.db"))
 	if err != nil {
@@ -32,16 +33,17 @@ func testModule(t *testing.T, srv string) *Module {
 		api: c.Namespace("api"), img: c.Namespace("img"), hc: &http.Client{Timeout: 5 * time.Second}}
 	m.apiPol = cache.Policy{Fresh: time.Hour, Negative: time.Minute, Timeout: 10 * time.Second}
 	m.imgPol = cache.Policy{Fresh: time.Hour, Negative: time.Minute, Timeout: 10 * time.Second}
-	SetMaster(srv, func(context.Context) (string, error) { return "TOKEN", nil })
-	t.Cleanup(func() { SetMaster("", nil) })
+	api.Set(srv, "TOKEN", c.Namespace("kinoapi"))
+	SetMaster(api.TMDB)
+	t.Cleanup(func() { SetMaster(nil); api.Set("", "", nil) })
 	return m
 }
 
-// TestViaMaster: the catalog goes to kino-db's /tmdb/ with the token, its key's place held by masterKey
+// TestViaMaster: the catalog goes to the master's TMDB passthrough with the server's key, no TMDB key of ours
 func TestViaMaster(t *testing.T) {
 	var got atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got.Store(r.Header.Get("Authorization") + " " + r.URL.String())
+		got.Store(r.Header.Get("X-API-Key") + " " + r.URL.String())
 		w.Write([]byte(`{"id":550}`))
 	}))
 	defer srv.Close()
@@ -50,10 +52,10 @@ func TestViaMaster(t *testing.T) {
 	if err := m.call(context.Background(), "movie/550", nil, &d); err != nil || d.ID != 550 {
 		t.Fatalf("%v %+v", err, d)
 	}
-	if g := got.Load().(string); g != "Bearer TOKEN /tmdb/https://api.themoviedb.org/3/movie/550?api_key=master&language=ru-RU" {
+	if g := got.Load().(string); g != "TOKEN /api/v1/kinogo/tmdb/movie/550?language=ru-RU" {
 		t.Fatalf("asked %q", g)
 	}
-	SetMaster("", nil)
+	SetMaster(nil)
 	if err := m.call(context.Background(), "movie/552", nil, &d); !errors.Is(err, errNoMaster) {
 		t.Fatalf("no master: %v", err)
 	}
@@ -85,7 +87,7 @@ func TestBadBody(t *testing.T) {
 	}
 }
 
-// TestKeysOut: kino-db failing tells nobody the token or a key (not the client, not the negative cache)
+// TestKeysOut: the master failing tells nobody the token or a key (not the client, not the negative cache)
 func TestKeysOut(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

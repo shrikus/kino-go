@@ -1,41 +1,38 @@
 package tmdb
 
-// TMDB through kino-db: a KinoGo holds no TMDB key — the catalog's API goes through kino-db's
-// /tmdb/ proxy at the master database's address (modules/replica sets it), with this server's token there, and
-// kino-db puts its own key in (masterKey stands for it in the addresses). The pictures need no key: this server
-// fetches them itself (pictures.go).
+// TMDB through the master: a KinoGo holds no TMDB key — the catalog's API goes through the master's TMDB passage
+// (modules/kinoapi sets it), which puts its own key in (masterKey stands for it in the addresses). The pictures need no
+// key: this server fetches them itself (pictures.go).
 
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync/atomic"
 )
 
 const (
 	apiBase = "https://api.themoviedb.org/3/"
 	imgBase = "https://image.tmdb.org/t/p/"
-	// masterKey: the TMDB key in the addresses — kino-db's own goes in its place
+	// masterKey: the TMDB key in the addresses — the master's own goes in its place
 	masterKey = "master"
 )
 
-type masterWay struct {
-	url   string
-	token func(ctx context.Context) (string, error) // this server's token for kino-db
-}
+// way: TMDB's API asked through the master (modules/kinoapi: its key, not ours)
+type way func(ctx context.Context, upstream string) ([]byte, error)
 
-var master atomic.Pointer[masterWay]
+var master atomic.Pointer[way]
 
-// SetMaster: TMDB through kino-db at url, with token (url "" — none: the catalog is off)
-func SetMaster(url string, token func(ctx context.Context) (string, error)) {
-	if url == "" {
+// SetMaster: how TMDB's API is asked (nil — no master: the catalog is off)
+func SetMaster(f func(ctx context.Context, upstream string) ([]byte, error)) {
+	if f == nil {
 		master.Store(nil)
 		return
 	}
-	master.Store(&masterWay{strings.TrimRight(url, "/"), token})
+	w := way(f)
+	master.Store(&w)
 }
 
-func theMaster() *masterWay { return master.Load() }
+func theMaster() *way { return master.Load() }
 
-// errNoMaster: no master database set (Settings → Мастер-база)
+// errNoMaster: no master set (Settings → Мастер-база)
 var errNoMaster = errors.New("каталог: мастер-база не настроена — Настройки → Мастер-база")

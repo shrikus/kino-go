@@ -165,7 +165,7 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
     return () => go({ name: 'row', cat: cat || '', genre: genre || '', id: r.id, title: r.title })
   }
 
-  // Kinopoisk's collections (kino-db's KinoDB): the rows the viewer's order holds, asked once each
+  // Kinopoisk's collections (the master's): the rows the viewer's order holds, asked once each
   const [kpRows, setKpRows] = useState<Record<string, Item[]>>({})
   useEffect(() => {
     if (cat || !active || !layout) return

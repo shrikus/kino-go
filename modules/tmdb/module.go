@@ -1,10 +1,11 @@
-// Package tmdb: the catalog (TMDB's lists, cards, people) for the client, asked of kino-db (master.go), and the
+// Package tmdb: the catalog (TMDB's lists, cards, people) for the client, asked through the master (master.go), and the
 // pictures (TMDB's, Kinopoisk's), fetched here (pictures.go); all kept in the core cache: API answers for hours
 // (stale-while-revalidate), pictures on disk for a long time.
 package tmdb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 
 	"kino-go/core"
 	"kino-go/core/cache"
+	"kino-go/modules/kinoapi/api"
 )
 
 func init() { core.Register("tmdb", func() core.Module { return &Module{} }) }
@@ -26,7 +28,7 @@ type Config struct {
 	APIFresh core.Duration `json:"api_fresh"` // default 6h; then served and refreshed in the background for 2 days
 	// PicturesDir: a folder (a disk, a NAS share) TMDB's pictures are kept in for good (picdir.go); "" — the cache
 	PicturesDir string        `json:"pictures_dir"`
-	Timeout     core.Duration `json:"timeout"` // an answer (kino-db's, a picture's), default 8s
+	Timeout     core.Duration `json:"timeout"` // an answer (the master's, a picture's), default 8s
 }
 
 type Module struct {
@@ -85,33 +87,33 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	r.HandleFunc("GET /person/{id}", m.handlePerson)
 	r.HandleFunc("GET /genres", m.handleGenres)
 	r.HandleRootFunc("GET /img/{size}/{file}", m.handleImage)
-	// Kinopoisk's pictures: here, not through kino-db (the rest of /m/ratings/ goes there: modules/replica)
+	// Kinopoisk's pictures (the rest of /m/ratings/ is modules/kinoapi's)
 	r.HandleRootFunc("GET /m/ratings/kp/poster/{id}", m.handleKPPoster)
+	r.HandleRootFunc("GET /m/ratings/kp/card/{id}", m.handleKPCard)         // kept.go: a title Kinopoisk alone knows
+	r.HandleRootFunc("GET /m/ratings/kp/season/{id}/{n}", m.handleKPSeason) // catalog.go: its season
 	r.HandleRootFunc("GET /m/ratings/kp/staff/{id}", m.handleKPStaff)
 	r.HandleRootFunc("GET /m/ratings/kp/cover/{id}", m.handleKPCover)
 	r.HandleRootFunc("GET /m/kp/ya/{path...}", m.handleKPYa) // kpextras.go: the frames, the awards' pictures
 	return nil
 }
 
-// fetch: a TMDB address through kino-db (its /tmdb/ proxy, this server's token): what was asked (JSON from the
-// API, a picture from the images — a cut-off body is not cached); its errors carry no keys (they are kept as the
+// fetch: a TMDB address through the master (its TMDB passage); its errors carry no keys (they are kept as the
 // cache's negative answers too)
 func (m *Module) fetch(ctx context.Context, upstream string) ([]byte, error) {
 	w := theMaster()
 	if w == nil {
 		return nil, errNoMaster
 	}
-	token := ""
-	if w.token != nil {
-		t, err := w.token(ctx)
-		if err != nil {
-			return nil, redactErr(err)
-		}
-		token = t
+	ctx, cancel := context.WithTimeout(ctx, m.cfg.Timeout.Or(8*time.Second))
+	defer cancel()
+	start := time.Now()
+	data, err := (*w)(ctx, upstream)
+	core.NoteCall("tmdb via master", time.Since(start))
+	if errors.Is(err, api.ErrNotFound) { // TMDB has no such thing (the master hands its 404 on)
+		err = upstreamError{http.StatusNotFound}
 	}
-	data, cut, err := m.get(ctx, w.url+"/tmdb/"+upstream, token)
 	if err == nil {
-		err = checkBody(upstream, data, cut)
+		err = checkBody(upstream, data, false)
 	}
 	return data, redactErr(err)
 }
@@ -155,7 +157,7 @@ type upstreamError struct{ status int }
 
 func (e upstreamError) Error() string { return fmt.Sprintf("TMDB: HTTP %d", e.status) }
 
-// callName: where a fetch went, for the timings — the host, and kino-db's TMDB proxy or a picture told apart
+// callName: where a fetch went, for the timings — the host, and the master's TMDB passthrough or a picture told apart
 func callName(upstream string) string {
 	u, err := url.Parse(upstream)
 	if err != nil {

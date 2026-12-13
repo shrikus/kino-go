@@ -1,217 +1,78 @@
-// Package kinodb: KinoDB — the database of films and series, one record a title whatever catalog it came from. A
-// title has KinoDB's own id inside (16 letters and digits, the same wherever the title went); the client knows titles
-// by the other systems' ids (TMDB's, Kinopoisk's) and KinoDB finds the one title by any of them, a merged or a changed
-// one too.
+// Package kinodb: the catalog's titles — the master's (kinoapi's: TMDB's and Kinopoisk's in one card), read through
+// modules/kinoapi/api and kept in the core cache. Nothing is held here of its own: a title is asked of the master when
+// opened (its card, people, seasons, skip markers) and served from the cache while fresh.
 //
-// KinoDB fetches nothing itself: what it has not got comes from its source (source.go) — on a KinoGo the master
-// database (remote.go: the titles viewers open are taken from it and kept here), on kino-db the aggregator
-// (master/kinofill). The same database and the same reading on both.
-//
-//	GET  /m/kinodb/title/{id}[?kind=movie|tv]  a title: {"uid", "kind", "ids": {...}, "deleted"?, "card"} — id is
-//	                                           KinoDB's own, or another system's (TMDB's number with ?kind=, kp-…,
-//	                                           tt…): found here, or taken from the source
-//	GET  /m/kinodb/search?q=&limit=            titles by name (Russian, English, original), the most voted first:
-//	                                           [{"uid", "kind", "ru", "en", "orig", "year", "poster", "rating",
-//	                                           "ids": {"tmdb"?, "kp"?}}]
-//	GET  /m/kinodb/status                      (admin) what it holds
-//	GET  /m/kinodb/calendar, /next             the release calendar, the series' next episodes (schedule.go)
-//	GET  /m/kinodb/markers?tmdb=&kp=&kind=&season=&episode=&duration=   a film's or an episode's intro and credits
-//	                                           (markers.go)
+//	GET /m/kinodb/search?q=&limit=        titles by name: [{"kind", "ru", "en", "orig", "year", "poster", "rating",
+//	                                      "ids": {"tmdb"?, "kp"?}}]
+//	GET /m/kinodb/people?q=               people by name (two words at least): [{"tmdb", "ru", "en", "photo", "titles"}]
+//	GET /m/kinodb/calendar?days=30&kind=&known=1   the titles coming out, day by day: [{"id", "type", "title",
+//	                                      "original"?, "year"?, "poster"?, "rating"?, "date"}]
+//	GET /m/kinodb/next?ids=1399,kp-123    each series' next episode: {"1399": {"date", "s", "e", "name"?}, "kp-123":
+//	                                      {"ended": true}}
+//	GET /m/kinodb/markers?tmdb=&kp=&kind=&season=&episode=&duration=   a film's or an episode's intro, recap, credits
+//	GET /m/kinodb/markers/warm?items=1399:2,kp-123:1   series' seasons whose markers the master is asked ahead
+//	GET /m/kinodb/status                  (admin) what the master holds
 package kinodb
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
+	"net/url"
+	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"kino-go/core"
+	"kino-go/modules/kinoapi/api"
 )
 
 func init() { core.Register("kinodb", func() core.Module { return &Module{} }) }
 
-// Config: forget_days — a title nobody opened for so many days is forgotten (taken from the master again as it
-// opens; a replica only); 0 — never, unset — 30
-type Config struct {
-	ForgetDays *int `json:"forget_days"`
-}
-
 type Module struct {
-	cfg   Config
-	db    *DB
-	path  string // the database's file
-	store *core.Store
-	log   interface {
+	log interface {
 		Info(string, ...any)
 		Warn(string, ...any)
 	}
 }
 
 func (m *Module) Manifest() core.Manifest {
-	return core.Manifest{ID: "kinodb", Name: "KinoDB", Version: "1"}
+	return core.Manifest{ID: "kinodb", Name: "Каталог", Version: "2"}
 }
 
 func (m *Module) Init(ctx context.Context, h *core.Host) error {
-	m.store, m.log = h.Store(), h.Log()
-	if err := h.Config(&m.cfg); err != nil {
-		return err
+	m.log = h.Log()
+	// the database a server before the master's API kept (a replica of the old master): not used any more
+	for _, f := range []string{"kinodb.db", "kinodb.db-wal", "kinodb.db-shm"} {
+		if err := os.Remove(filepath.Join(h.Store().Dir, f)); err == nil {
+			m.log.Info("kinodb: the old database removed", "file", f)
+		}
 	}
-	m.path = filepath.Join(h.Store().Dir, "kinodb.db")
-	db, err := Open(m.path, h.Log())
-	if err != nil {
-		return err
-	}
-	m.db = db
-	current.Store(m)
-
 	r := h.HTTP()
-	r.HandleFunc("GET /title/{id}", m.handleTitle)
 	r.HandleFunc("GET /search", m.handleSearch)
 	r.HandleFunc("GET /people", m.handlePeople)
 	r.HandleFunc("GET /status", m.handleStatus)
-	r.HandleFunc("GET /markers", m.handleMarkers)   // markers.go: the player's «Пропустить заставку»
-	r.HandleFunc("GET /markers/warm", m.handleWarm) // markers.go: a viewer's series' seasons asked ahead
-	r.HandleFunc("GET /calendar", m.handleCalendar) // schedule.go: the films and series coming out
-	r.HandleFunc("GET /next", m.handleNext)         // schedule.go: the series' next episodes
-
-	// Status's numbers counted ahead (a count takes seconds: Status opened after a start waited for it); while Status
-	// is open they are counted again once a minute in the background (titleCounts, counts), else every half an hour
-	h.Jobs().Every("kinodb-counts", 30*time.Minute, 20*time.Second, func(ctx context.Context) error {
-		m.titleCounts(ctx)
-		m.counts(ctx)
-		return nil
-	})
-	// the file shrunk once a day when much of it is empty (core/vacuum.go)
-	// the titles nobody opens, forgotten once a day (forget.go)
-	h.Jobs().Every("kinodb-forget", 24*time.Hour, 15*time.Minute, m.forget)
-	h.Jobs().Every("kinodb-compact", 24*time.Hour, 25*time.Minute, func(ctx context.Context) error {
-		_, err := core.Compact(ctx, m.db.db, filepath.Join(h.Store().Dir, "kinodb.db"), h.Log())
-		return err
-	})
+	r.HandleFunc("GET /markers", m.handleMarkers)
+	r.HandleFunc("GET /markers/warm", m.handleWarm)
+	r.HandleFunc("GET /calendar", m.handleCalendar)
+	r.HandleFunc("GET /next", m.handleNext)
 	return nil
 }
 
-// card: what the client gets of a title
-func (m *Module) card(ctx context.Context, t int64) (map[string]any, error) {
-	x, err := m.db.Title(ctx, t)
-	if err != nil {
-		return nil, err
-	}
-	uid, err := m.db.UID(ctx, t)
-	if err != nil {
-		return nil, err
-	}
-	ids, err := m.db.IDs(ctx, t)
-	if err != nil {
-		return nil, err
-	}
-	refs := map[string]any{}
-	for _, i := range ids {
-		switch {
-		case strings.HasPrefix(i.Sys, "tmdb:"):
-			n, _ := strconv.Atoi(i.Val)
-			if refs["tmdb"] == nil {
-				refs["tmdb"] = n
-			}
-		case i.Sys == "kp":
-			n, _ := strconv.Atoi(i.Val)
-			if refs["kp"] == nil {
-				refs["kp"] = n
-			}
-		case i.Sys == "imdb":
-			if refs["imdb"] == nil {
-				refs["imdb"] = i.Val
-			}
-		}
-	}
-	out := map[string]any{"uid": uid, "kind": x.Kind, "ids": refs, "ru": x.Ru, "en": x.En, "orig": x.Orig, "year": x.Year}
-	if x.Deleted > 0 {
-		out["deleted"] = x.Deleted
-	}
-	if c, ok, err := m.db.Card(ctx, t); err == nil && ok {
-		out["card"] = c
-	}
-	return out, nil
+func fail(w http.ResponseWriter, err error) {
+	core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 }
 
-func (m *Module) handleTitle(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	id, kind := r.PathValue("id"), r.URL.Query().Get("kind")
-	var t int64
-	var err error
-	if isUID(id) {
-		if t, err = m.db.ByUID(ctx, id); err == nil && t == 0 {
-			if r := theRemote(); r != nil && m.pull(ctx, r, ID{"uid", id}) {
-				t, err = m.db.ByUID(ctx, id)
-			}
-		}
-	} else if legacy, ok := Legacy(id, kind); ok {
-		t, err = m.resolve(ctx, legacy) // not here yet: taken from the source (resolve, source.go)
-	} else {
-		http.NotFound(w, r)
-		return
-	}
-	if err != nil {
-		core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-		return
-	}
-	if t == 0 {
-		http.NotFound(w, r)
-		return
-	}
-	c, err := m.card(ctx, t)
-	if err != nil {
-		core.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	m.db.Seen(ctx, t)
-	core.WriteJSON(w, 200, c)
-}
-
-// forget: the titles nobody opened for forget_days out — on a replica only (with no master they would not come back)
-func (m *Module) forget(ctx context.Context) error {
-	days := 30
-	if m.cfg.ForgetDays != nil {
-		days = *m.cfg.ForgetDays
-	}
-	if days <= 0 || theRemote() == nil {
-		return nil
-	}
-	n, err := m.db.Forget(ctx, time.Now().AddDate(0, 0, -days).Unix())
-	if n > 0 {
-		m.log.Info("kinodb: titles nobody opened forgotten", "titles", n, "days", days)
-	}
-	return err
-}
-
-// handlePeople: people by name (two words at least: a name and a surname) in the master's KinoDB — [] without one
-func (m *Module) handlePeople(w http.ResponseWriter, r *http.Request) {
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	out := []PersonHit{}
-	rem := theRemote()
-	if rem == nil || len(strings.Fields(q)) < 2 {
-		core.WriteJSON(w, 200, out)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
-	defer cancel()
-	list, err := rem.People(ctx, q, 24)
-	if err != nil {
-		core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-		return
-	}
-	if list != nil {
-		out = list
-	}
-	core.WriteJSON(w, 200, out)
+func admin(r *http.Request) bool {
+	v, ok := core.ViewerOf(r.Context())
+	return ok && v.Admin
 }
 
 func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
-	q := ftsQuery(r.URL.Query().Get("q"))
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if limit <= 0 || limit > 100 {
 		limit = 30
@@ -221,139 +82,60 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 		core.WriteJSON(w, 200, out)
 		return
 	}
-	if list, ok := remoteSearch(r.Context(), r.URL.Query().Get("q"), limit); ok {
-		core.WriteJSON(w, 200, list) // a replica: the master's whole KinoDB is searched, not the few titles here
+	var res struct {
+		Data []apiTitle `json:"data"`
+	}
+	if err := api.Get(r.Context(), "/titles/search", url.Values{"q": {q}, "limit": {strconv.Itoa(limit)}}, api.Short, &res); err != nil {
+		fail(w, err)
 		return
 	}
-	rows, err := m.db.db.QueryContext(r.Context(), `SELECT t.uid, t.kind, t.ru, t.en, t.orig, t.year, t.poster, t.rating,
-	COALESCE((SELECT val FROM ids WHERE title = t.id AND sys LIKE 'tmdb:%' ORDER BY prio DESC LIMIT 1), ''),
-	COALESCE((SELECT val FROM ids WHERE title = t.id AND sys = 'kp' ORDER BY prio DESC LIMIT 1), '')
-FROM titles_fts f JOIN titles t ON t.id = f.rowid WHERE titles_fts MATCH ? AND t.deleted = 0 AND t.merged_into = 0
-ORDER BY t.votes DESC LIMIT ?`, q, limit)
-	if err != nil {
-		core.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var uid, kind, ru, en, orig, poster, tmdb, kp string
-		var year int
-		var rating float64
-		if rows.Scan(&uid, &kind, &ru, &en, &orig, &year, &poster, &rating, &tmdb, &kp) == nil {
-			it := map[string]any{"uid": uid, "kind": kind, "ru": ru, "en": en, "orig": orig, "year": year, "poster": poster, "rating": rating}
-			ids := map[string]any{}
-			if n, _ := strconv.Atoi(tmdb); n > 0 {
-				ids["tmdb"] = n
-			}
-			if n, _ := strconv.Atoi(kp); n > 0 {
-				ids["kp"] = n
-				if poster == "" { // no card's picture: Kinopoisk's through the server
-					it["poster"] = "/m/ratings/kp/poster/" + kp
-				}
-			}
-			it["ids"] = ids
-			out = append(out, it)
+	for i := range res.Data {
+		t := &res.Data[i]
+		ids := map[string]any{}
+		if t.ID.TMDB > 0 {
+			ids["tmdb"] = t.ID.TMDB
 		}
+		if t.ID.Kinopoisk > 0 {
+			ids["kp"] = t.ID.Kinopoisk
+		}
+		poster := TMDBPath(img(t.Images.Poster))
+		if poster == "" && t.ID.Kinopoisk > 0 {
+			poster = "/m/ratings/kp/poster/" + strconv.Itoa(t.ID.Kinopoisk)
+		}
+		out = append(out, map[string]any{"kind": t.Type, "ru": strings.TrimSpace(t.Title["ru"]), "en": strings.TrimSpace(t.Title["en"]),
+			"orig": strings.TrimSpace(t.Title["original"]), "year": t.Release.Year, "poster": poster, "rating": t.rating(), "ids": ids})
 	}
 	core.WriteJSON(w, 200, out)
 }
 
-// ftsQuery: every word, as a word's start ("дюна" finds "Дюна:")
-func ftsQuery(text string) string {
-	var parts []string
-	for _, w := range strings.FieldsFunc(searchText(text), func(r rune) bool {
-		return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'а' && r <= 'я' || r > 0x7f && r != 'ё')
-	}) {
-		parts = append(parts, `"`+strings.ReplaceAll(w, `"`, "")+`"*`)
+// handlePeople: people by name (two words at least: a name and a surname) — [] without one
+func (m *Module) handlePeople(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	out := []map[string]any{}
+	if len(strings.Fields(q)) < 2 {
+		core.WriteJSON(w, 200, out)
+		return
 	}
-	return strings.Join(parts, " ")
-}
-
-func admin(r *http.Request) bool {
-	v, ok := core.ViewerOf(r.Context())
-	return ok && v.Admin
-}
-
-var titleCountsCache struct {
-	sync.Mutex
-	c       map[string]int64
-	at      time.Time
-	running bool
-}
-
-// titleCounts: Status's numbers of KinoDB — the titles counted in one pass over them (each its own pass took a second
-// on a million: Status, asking every five seconds, waited ten for KinoDB and kept the database busy), once a minute
-func (m *Module) titleCounts(ctx context.Context) map[string]int64 {
-	titleCountsCache.Lock()
-	if titleCountsCache.c == nil { // after a start: the last numbers kept, shown at once while they are counted again
-		var k struct {
-			C  map[string]int64 `json:"c"`
-			At int64            `json:"at"`
+	var res struct {
+		Data []struct {
+			ID    int    `json:"id"`
+			Ru    string `json:"name_ru"`
+			En    string `json:"name_en"`
+			Photo string `json:"profile_path"`
+		} `json:"data"`
+	}
+	if err := api.Get(r.Context(), "/people", url.Values{"q": {q}, "limit": {"24"}}, api.Short, &res); err != nil {
+		fail(w, err)
+		return
+	}
+	for _, p := range res.Data {
+		en := p.En
+		if cyrillic(en) {
+			en = ""
 		}
-		if b, ok, _ := m.store.KV(ctx, "counts.titles"); ok && json.Unmarshal(b, &k) == nil && k.C != nil {
-			titleCountsCache.c, titleCountsCache.at = k.C, time.Unix(k.At, 0)
-		}
+		out = append(out, map[string]any{"tmdb": p.ID, "ru": p.Ru, "en": en, "photo": TMDBPath(img(p.Photo)), "titles": 0})
 	}
-	c, at := titleCountsCache.c, titleCountsCache.at
-	if c != nil {
-		// gone stale: counted again in the background, the last numbers served meanwhile (a pass takes seconds)
-		if time.Since(at) >= time.Minute && !titleCountsCache.running {
-			titleCountsCache.running = true
-			go func() {
-				n, err := m.countTitles(context.WithoutCancel(ctx))
-				titleCountsCache.Lock()
-				if err == nil {
-					titleCountsCache.c, titleCountsCache.at = n, time.Now()
-					m.keepCounts("counts.titles", n)
-				}
-				titleCountsCache.running = false
-				titleCountsCache.Unlock()
-			}()
-		}
-		titleCountsCache.Unlock()
-		return c
-	}
-	titleCountsCache.Unlock()
-	// to its end even when the request is gone; a failed count is not kept (its zeros were shown for a minute)
-	c, err := m.countTitles(context.WithoutCancel(ctx))
-	if err == nil {
-		titleCountsCache.Lock()
-		titleCountsCache.c, titleCountsCache.at = c, time.Now()
-		m.keepCounts("counts.titles", c)
-		titleCountsCache.Unlock()
-	}
-	return c
-}
-
-func (m *Module) countTitles(ctx context.Context) (map[string]int64, error) {
-	var titles, films, series, deleted, merged, credits, seasons, conflicts, persons, episodes int64
-	err := m.db.db.QueryRowContext(ctx, `SELECT
-	COALESCE(SUM(merged_into = 0 AND deleted = 0), 0),
-	COALESCE(SUM(merged_into = 0 AND deleted = 0 AND kind = 'movie'), 0),
-	COALESCE(SUM(merged_into = 0 AND deleted = 0 AND kind = 'tv'), 0),
-	COALESCE(SUM(deleted > 0 AND merged_into = 0), 0),
-	COALESCE(SUM(merged_into > 0), 0),
-	COALESCE(SUM(merged_into = 0 AND deleted = 0 AND credits_at > 0), 0),
-	COALESCE(SUM(merged_into = 0 AND deleted = 0 AND kind = 'tv' AND seasons_at > 0), 0)
-FROM titles`).Scan(&titles, &films, &series, &deleted, &merged, &credits, &seasons)
-	for _, q := range []struct {
-		dst *int64
-		sql string
-	}{{&conflicts, `SELECT COUNT(*) FROM conflicts`}, {&persons, `SELECT COUNT(*) FROM persons`}, {&episodes, `SELECT COUNT(*) FROM episodes`}} {
-		if e := m.db.db.QueryRowContext(ctx, q.sql).Scan(q.dst); e != nil && err == nil {
-			err = e
-		}
-	}
-	return map[string]int64{"titles": titles, "films": films, "series": series, "deleted": deleted, "merged": merged,
-		"conflicts": conflicts, "persons": persons, "with_credits": credits, "with_seasons": seasons, "episodes": episodes}, err
-}
-
-// keepCounts: Status's numbers kept across a restart (counting them again takes seconds, minutes on a slow disk)
-func (m *Module) keepCounts(name string, c any) {
-	b, err := json.Marshal(map[string]any{"c": c, "at": time.Now().Unix()})
-	if err == nil {
-		m.store.SetKV(context.Background(), name, b)
-	}
+	core.WriteJSON(w, 200, out)
 }
 
 func (m *Module) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -361,11 +143,283 @@ func (m *Module) handleStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "только для администратора", http.StatusForbidden)
 		return
 	}
-	ctx := r.Context()
-	out := map[string]any{}
-	for k, v := range m.titleCounts(ctx) {
-		out[k] = v
+	var res struct {
+		Data map[string]any `json:"data"`
 	}
-	out["counts"] = m.counts(ctx) // part by part
+	out := map[string]any{"key_set": api.On()}
+	if err := api.Get(r.Context(), "/stats", nil, api.Short, &res); err != nil {
+		out["error"] = err.Error()
+	} else {
+		for k, v := range res.Data {
+			out[k] = v
+		}
+	}
 	core.WriteJSON(w, 200, out)
+}
+
+// --- the calendar and the next episodes
+
+const calendarDays = 60
+
+// calendarDay: a day's titles of a kind coming out (the master's 100 most popular of it)
+func calendarDay(ctx context.Context, day, kind string) []map[string]any {
+	var res struct {
+		Data []apiTitle `json:"data"`
+	}
+	q := url.Values{"from": {day}, "to": {day}, "type": {kind}, "limit": {"100"}}
+	if api.Get(ctx, "/releases/calendar", q, api.Card, &res) != nil {
+		return nil
+	}
+	var out []map[string]any
+	for i := range res.Data {
+		if it := res.Data[i].listItem(); it != nil {
+			it["date"] = day
+			it["votes"] = res.Data[i].votes()
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+func (t *apiTitle) votes() int {
+	n := 0
+	for _, r := range []*apiRating{t.Ratings.Kinopoisk, t.Ratings.IMDb, t.Ratings.TMDB} {
+		if r != nil && r.Votes > n {
+			n = r.Votes
+		}
+	}
+	return n
+}
+
+func (m *Module) handleCalendar(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if v, ok := core.ViewerOf(ctx); ok && v.Kids { // a children's profile: the calendar is not sorted for them
+		core.WriteJSON(w, 200, []any{})
+		return
+	}
+	days, _ := strconv.Atoi(r.URL.Query().Get("days"))
+	if days <= 0 || days > calendarDays {
+		days = 30
+	}
+	kinds := []string{"movie", "tv"}
+	if k := r.URL.Query().Get("kind"); k == "movie" || k == "tv" {
+		kinds = []string{k}
+	}
+	known := r.URL.Query().Get("known") == "1"
+	type job struct {
+		day, kind string
+		n         int
+	}
+	var jobs []job
+	for d := 0; d <= days; d++ {
+		for _, k := range kinds {
+			jobs = append(jobs, job{time.Now().AddDate(0, 0, d).Format("2006-01-02"), k, len(jobs)})
+		}
+	}
+	got := make([][]map[string]any, len(jobs))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for _, j := range jobs {
+		wg.Add(1)
+		go func(j job) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			got[j.n] = calendarDay(ctx, j.day, j.kind)
+		}(j)
+	}
+	wg.Wait()
+	out := []map[string]any{}
+	for d := 0; d < len(got); {
+		// a day: its kinds together, the most voted first
+		day := jobs[d].day
+		var list []map[string]any
+		for ; d < len(got) && jobs[d].day == day; d++ {
+			list = append(list, got[d]...)
+		}
+		sort.SliceStable(list, func(i, j int) bool { return list[i]["votes"].(int) > list[j]["votes"].(int) })
+		for _, it := range list {
+			delete(it, "votes")
+			if known && (it["poster"] == nil || !cyrillic(it["title"].(string))) {
+				continue
+			}
+			out = append(out, it)
+		}
+		if len(out) >= 400 {
+			out = out[:400]
+			break
+		}
+	}
+	w.Header().Set("Cache-Control", "private, max-age=600")
+	core.WriteJSON(w, 200, out)
+}
+
+type nextEp struct {
+	Date  string `json:"date,omitempty"`
+	S     int    `json:"s,omitempty"`
+	E     int    `json:"e,omitempty"`
+	Name  string `json:"name,omitempty"`
+	Ended bool   `json:"ended,omitempty"`
+}
+
+// seriesRef: a client's id of a series ("1399", "kp-123")
+func seriesRef(id string) ref {
+	if kp, ok := strings.CutPrefix(id, "kp-"); ok {
+		n, _ := strconv.Atoi(kp)
+		return ref{kind: "tv", kp: n}
+	}
+	n, _ := strconv.Atoi(id)
+	return ref{kind: "tv", tmdb: n}
+}
+
+func (m *Module) handleNext(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	out := map[string]nextEp{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 6)
+	for n, id := range strings.Split(r.URL.Query().Get("ids"), ",") {
+		id = strings.TrimSpace(id)
+		s := seriesRef(id)
+		if id == "" || n >= 100 || !s.ok() {
+			continue
+		}
+		wg.Add(1)
+		go func(id string, s ref) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			t, ok := title(ctx, s)
+			if !ok || t.Type != "tv" {
+				return
+			}
+			var e nextEp
+			if t.ID.TMDB > 0 {
+				var res struct {
+					Data []struct {
+						S      int    `json:"season_number"`
+						E      int    `json:"episode_number"`
+						NameRu string `json:"name_ru"`
+						NameEn string `json:"name_en"`
+						Date   string `json:"air_date"`
+					} `json:"data"`
+				}
+				if api.Get(ctx, "/tv/"+strconv.Itoa(t.ID.TMDB)+"/schedule", nil, api.Short, &res) == nil && len(res.Data) > 0 {
+					x := res.Data[0]
+					e = nextEp{Date: x.Date, S: x.S, E: x.E, Name: first(x.NameRu, x.NameEn)}
+				}
+			}
+			if e.Date == "" && (t.Release.Status == "Ended" || t.Release.Status == "Canceled") {
+				e.Ended = true
+			}
+			if e.Date != "" || e.Ended {
+				mu.Lock()
+				out[id] = e
+				mu.Unlock()
+			}
+		}(id, s)
+	}
+	wg.Wait()
+	core.WriteJSON(w, 200, out)
+}
+
+// --- the skip markers
+
+type apiMarks struct {
+	IntroStart   *float64 `json:"introStart"`
+	IntroEnd     *float64 `json:"introEnd"`
+	RecapStart   *float64 `json:"recapStart"`
+	RecapEnd     *float64 `json:"recapEnd"`
+	CreditsStart *float64 `json:"creditsStart"`
+	CreditsEnd   *float64 `json:"creditsEnd"`
+	PreviewStart *float64 `json:"previewStart"`
+	PreviewEnd   *float64 `json:"previewEnd"`
+}
+
+func num(p *float64) float64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+// handleMarkers: a film's or an episode's markers for the player
+func (m *Module) handleMarkers(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	tmdb, _ := strconv.Atoi(q.Get("tmdb"))
+	kp, _ := strconv.Atoi(q.Get("kp"))
+	season, _ := strconv.Atoi(q.Get("season"))
+	episode, _ := strconv.Atoi(q.Get("episode"))
+	dur, _ := strconv.ParseFloat(q.Get("duration"), 64)
+	kind := q.Get("kind")
+	if kind != "tv" {
+		kind, season, episode = "movie", 0, 0
+	}
+	t := ref{kind: kind, tmdb: tmdb, kp: kp}
+	out := map[string]any{}
+	if !t.ok() || kind == "tv" && (season <= 0 || episode <= 0) {
+		core.WriteJSON(w, 200, out)
+		return
+	}
+	var path string
+	aq := url.Values{}
+	if kind == "tv" {
+		path = seriesPath(t) + "/seasons/" + strconv.Itoa(season) + "/episodes/" + strconv.Itoa(episode) + "/skip-markers"
+	} else {
+		path, aq = t.path()+"/skip-markers", t.query("")
+	}
+	if dur > 0 {
+		aq.Set("duration_ms", strconv.FormatInt(int64(dur*1000), 10))
+	}
+	var res struct {
+		Data apiMarks `json:"data"`
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	if api.Get(ctx, path, aq, api.Short, &res) == nil {
+		d := res.Data
+		for name, p := range map[string][2]float64{"intro": {num(d.IntroStart), num(d.IntroEnd)}, "recap": {num(d.RecapStart), num(d.RecapEnd)},
+			"credits": {num(d.CreditsStart), num(d.CreditsEnd)}, "preview": {num(d.PreviewStart), num(d.PreviewEnd)}} {
+			if p[1] > p[0] || (name == "credits" && p[0] > 0) {
+				out[name] = p
+			}
+		}
+	}
+	w.Header().Set("Cache-Control", "private, max-age=600")
+	core.WriteJSON(w, 200, out)
+}
+
+var warming sync.Mutex // one warm at a time: the next ones wait
+
+// handleWarm: series' seasons whose markers the master is asked ahead, in the background (it fetches them softly)
+func (m *Module) handleWarm(w http.ResponseWriter, r *http.Request) {
+	var paths []string
+	for n, it := range strings.Split(r.URL.Query().Get("items"), ",") {
+		id, s, ok := strings.Cut(strings.TrimSpace(it), ":")
+		season, _ := strconv.Atoi(s)
+		t := seriesRef(id)
+		if !ok || season <= 0 || n >= 40 || !t.ok() {
+			continue
+		}
+		p := seriesPath(t) + "/seasons/" + strconv.Itoa(season) + "/skip-markers"
+		var none struct{}
+		if !api.Peek(p, url.Values{"episodes": {"all"}}, api.Short, &none) {
+			paths = append(paths, p)
+		}
+	}
+	core.WriteJSON(w, 200, map[string]int{"asked": len(paths)})
+	if len(paths) == 0 {
+		return
+	}
+	go func() {
+		warming.Lock()
+		defer warming.Unlock()
+		for _, p := range paths {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			var res struct{}
+			api.Get(ctx, p, url.Values{"episodes": {"all"}}, api.Short, &res)
+			cancel()
+		}
+	}()
 }

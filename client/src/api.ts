@@ -102,7 +102,7 @@ export interface Money {
   currency?: string
 }
 
-// KPPerson: a person as Kinopoisk knows them (kino-db's KinoDB: /m/ratings/kp/person/{id})
+// KPPerson: a person as Kinopoisk knows them (the master's: /m/ratings/kp/person/{id})
 export interface KPPerson {
   kp: number
   ru?: string
@@ -470,30 +470,12 @@ export interface TrackersIndex {
   mine: boolean
 }
 
-// ReplicaSettings: the master database this server reads (admins): its account there; password — set or not
-export interface ReplicaSettings {
+// MasterSettings: the master this server reads (admins) — kinoapi's address and this server's API key there (set or not)
+export interface MasterSettings {
   url: string
-  anon_key: boolean
-  login: string
-  password: boolean
+  key: boolean
   on: boolean
   status: { at?: number; error?: string }
-  // the master's own copying of another database (a master that is a copy): the source, the last good round (unix),
-  // its rows and time, the last error while it lasts
-  mirror?: { source?: string; ok?: number; rows?: number; took_ms?: number; error?: string; error_at?: number }
-}
-
-// KinoDBCounts: KinoDB's parts here
-export interface KinoDBCounts {
-  titles: number
-  persons: number
-  credits: number // titles with their people
-  seasons: number // seasons with their episodes
-  episodes: number
-  marks: number // films and episodes with the intro's and credits' markers
-  tmdb?: number // titles with TMDB's card kept (their related, trailers, logo)
-  calendar?: number
-  bytes?: number
 }
 
 // DeviceInfo: one of the user's devices (settings: its own document — see store.ts; somebody else's come without)
@@ -570,8 +552,8 @@ export const api = {
   setTunable: (key: string, value: string) => post<{ key: string; value: string }>('/api/tunables', { key, value }),
   restart: () => post<{ ok: boolean }>('/api/restart', {}),
   trackersIndex: () => get<TrackersIndex>('/m/trackers/index', false),
-  replicaSettings: () => get<ReplicaSettings>('/m/replica/settings', false),
-  setReplica: (body: Partial<{ url: string; anon_key: string; login: string; password: string }>) => post<ReplicaSettings>('/m/replica/settings', body),
+  masterSettings: () => get<MasterSettings>('/m/kinoapi/settings', false),
+  setMaster: (body: Partial<{ url: string; key: string }>) => post<MasterSettings>('/m/kinoapi/settings', body),
   setMyTrackersIndex: (on: boolean) => post<TrackersIndex>('/m/trackers/index/mine', { on }),
   // runSync: take from every source now, or from one (id)
   setAvatar: (avatar: string) => post<{}>('/api/auth/avatar', { avatar }),
@@ -621,11 +603,9 @@ export const api = {
   // kpTrailers: a title's Russian-voiced trailers on Kinopoisk (by its Kinopoisk id) — asked when TMDB has none; one
   // plays from /m/ratings/kp/trailer/{id}/index.m3u8 (through the server)
   kpTrailers: (kp: number) => get<{ trailers: { id: number; name: string }[] }>('/m/ratings/kp/trailers/' + kp, false),
-  // KinoDB (the server's own catalog): its state and its aggregator's key (admins)
-  kinodbStatus: () => get<{ key_set: boolean; blocked_until?: number; counts?: KinoDBCounts; calendar?: { day: string; done: number }; titles: number; persons?: number; with_credits?: number; with_seasons?: number; episodes?: number; films: number; series: number; deleted?: number; merged?: number
-    conflicts?: number; error?: string; fill?: { page: number; started: number; done: number; taken: number; kind?: string; year?: number; sweep?: boolean; swept?: number }
-    feed?: { at: number; taken: number }
-    check?: { at: number; orphans: number; loops: number; tmdb_dups: number; db: string; fixed: number } }>('/m/kinodb/status', false),
+    // kinodbStatus: the master's catalog (kinoapi's counts) and whether this server's key is set (admins)
+  kinodbStatus: () => get<{ key_set: boolean; movies?: number; shows?: number; seasons?: number; episodes?: number; people?: number
+    markers?: number; error?: string }>('/m/kinodb/status', false),
   season(id: ItemId, n: number) {
     const c = catalogOf(id)
     return get<{ n: number; name: string; episodes: Episode[] }>(c ? `${c.base}/season/${c.id}/${n}` : `/m/tmdb/season/${id}/${n}`)
@@ -658,7 +638,7 @@ export const api = {
     return get<Markers>('/m/kinodb/markers?' + p.join('&'), false)
   },
 
-  // facts: Kinopoisk's «Знаете ли вы, что…» and «Ошибки в фильме» of a title (kino-db answers, through the server) —
+  // facts: Kinopoisk's «Знаете ли вы, что…» and «Ошибки в фильме» of a title (the master's, through the server) —
   // by its TMDB id or Kinopoisk's, and the Kinopoisk and IMDb ids the card knows
   facts(item: Item, kp?: number, imdb?: string) {
     const p = [`kind=${item.type === 'tv' ? 'tv' : 'movie'}`]
@@ -668,12 +648,12 @@ export const api = {
     if (imdb) p.push(`imdb=${q(imdb)}`)
     return get<{ facts: Fact[] }>('/m/ratings/facts?' + p.join('&'), false).then((r) => r.facts || [])
   },
-  // personFacts: Kinopoisk's «Знаете ли вы, что…» of a person (found there by the name and the birthday; kino-db
-  // answers), and their Kinopoisk page once found (height, birth place, spouses)
+  // personFacts: Kinopoisk's «Знаете ли вы, что…» of a person (none for now: the master links no TMDB
+  // person to Kinopoisk's), and their Kinopoisk page once found (height, birth place, spouses)
   personFacts: (id: number, name: string, born?: string) =>
     get<{ facts: Fact[]; kp?: number; person?: KPPerson }>('/m/ratings/person-facts?' + new URLSearchParams({ tmdb: String(id), name, born: born || '' }).toString(), false)
       .then((r) => ({ facts: r.facts || [], person: r.person })),
-  // kpPerson: a person by Kinopoisk's id (a card's Kinopoisk people), kino-db's KinoDB
+  // kpPerson: a person by Kinopoisk's id (a card's Kinopoisk people), the master's
   kpPerson: (kp: number) => get<KPPerson>('/m/ratings/kp/person/' + kp, false),
   // kpCollection: a Kinopoisk collection (top250-movies, top250-tv, popular-movies, popular-tv, popular) as items
   kpCollection: (name: string, limit = 40) => get<{ items: Item[]; total: number }>(`/m/ratings/kp/collection/${name}?limit=${limit}`, false),

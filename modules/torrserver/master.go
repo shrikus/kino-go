@@ -1,6 +1,6 @@
 package torrserver
 
-// The master: releases' tracks kept elsewhere (modules/master — a Supabase database the master KinoGo publishes into).
+// The master: releases' tracks kept elsewhere (the master, kinoapi: modules/kinoapi).
 // With one set, every release's tracks this server reads (a client's, the tracks walk's) are handed to the master as
 // they came (TorrServer's answer and the file list: the master reads them with its own parser), and the tracks of
 // releases not known here are asked from it and kept here.

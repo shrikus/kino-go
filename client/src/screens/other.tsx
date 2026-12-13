@@ -1,6 +1,6 @@
 import { useAmbient } from '../ui/ambient'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { api, ApiError, sizeText, type Item, type Person, type KinoDBCounts, type ReplicaSettings, type Timing } from '../api'
+import { api, ApiError, sizeText, type Item, type Person, type MasterSettings, type Timing } from '../api'
 import { torr } from '../torr'
 import { bookmarks, history, searches } from '../store'
 import { IconHistory } from '../ui/icons'
@@ -257,41 +257,23 @@ function CacheTables({ cache }: { cache: any }) {
   )
 }
 
-// CatalogTable: what this server holds of the master database's catalog (KinoDB here: the titles its viewers opened,
-// each with what came with it) as tiles, and under them where it comes from (an admin's)
-// mirrorProc: the master's copying of another database — fresh (a round within 5 minutes), behind, or failing
-function mirrorProc(m: NonNullable<ReplicaSettings['mirror']>) {
-  const age = m.ok ? Date.now() / 1000 - m.ok : Infinity
-  const since = (s: number) => s < 90 ? Math.max(1, Math.round(s)) + ' с назад' : s < 5400 ? Math.round(s / 60) + ' мин назад'
-    : s < 172800 ? Math.round(s / 3600) + ' ч назад' : Math.round(s / 86400) + ' дн назад'
-  const state = m.error ? 'ошибка' : age > 300 ? 'отстаёт' : 'идёт'
-  const note = [
-    'с ' + (m.source || 'другой базы'),
-    m.ok ? 'последний круг ' + since(age) + (m.rows ? ' · ' + n(m.rows) + ' строк за ' + ((m.took_ms || 0) / 1000).toFixed(1).replace('.', ',') + ' с' : '') : 'ещё не было',
-    m.error ? m.error : '',
-  ].filter(Boolean).join(' · ')
-  return { key: 'mirror', label: 'Синхронизация', state, cls: m.error || age > 300 ? 'bad' : 'ok', note }
-}
-
-function CatalogTable({ c, master }: { c: Awaited<ReturnType<typeof api.kinodbStatus>>; master?: ReplicaSettings | null }) {
-  const counts = c.counts || ({} as KinoDBCounts)
+// CatalogTable: the master's catalog (kinoapi: TMDB's and Kinopoisk's in one) as tiles, and under them where it comes
+// from (an admin's)
+function CatalogTable({ c, master }: { c: Awaited<ReturnType<typeof api.kinodbStatus>>; master?: MasterSettings | null }) {
   const tiles: Tile[] = [
-    { key: 'titles', label: 'Фильмы и сериалы', value: n(c.titles), note: 'фильмов ' + n(c.films) + ' · сериалов ' + n(c.series) + ' · то, что здесь открывали' },
-    { key: 'persons', label: 'Персоны', value: n(c.persons || 0), note: 'составы: ' + n(c.with_credits || 0) },
-    { key: 'episodes', label: 'Серии', value: n(c.episodes || 0), note: 'сезоны: ' + n(c.with_seasons || 0) },
-    { key: 'marks', label: 'Тайминги заставок', value: n(counts.marks || 0), note: 'для «Пропустить заставку»' },
-    { key: 'tmdb', label: 'Карточки TMDB', value: n(counts.tmdb || 0), note: 'похожие, трейлеры, логотип' },
-    { key: 'calendar', label: 'Календарь релизов', value: n(counts.calendar || 0), note: 'из мастер-базы, раз в 6 часов' },
+    { key: 'movies', label: 'Фильмы', value: n(c.movies || 0), note: 'в мастер-базе' },
+    { key: 'shows', label: 'Сериалы', value: n(c.shows || 0), note: 'сезонов ' + n(c.seasons || 0) },
+    { key: 'episodes', label: 'Серии', value: n(c.episodes || 0), note: 'названия, описания, даты' },
+    { key: 'people', label: 'Персоны', value: n(c.people || 0), note: 'актёры и создатели' },
+    { key: 'markers', label: 'Тайминги заставок', value: n(c.markers || 0), note: 'для «Пропустить заставку»' },
   ]
   type Proc = { key: string; label: string; state: string; cls: string; note: string; action?: { label: string; run: () => void } }
   const procs: Proc[] = [
     ...(master !== undefined ? [{ key: 'master', label: 'Мастер-база',
-      state: !master || !master.on ? 'не настроена' : master.status.error ? 'ошибка' : 'работает',
-      cls: !master || !master.on || master.status.error ? 'bad' : 'ok',
-      note: !master || !master.on ? 'Настройки → Мастер-база: адрес, ключ, e-mail и пароль' : master.status.error || master.url.replace(/^https?:[/][/]/, '') + ' · ' + master.login,
+      state: !master || !master.on ? 'не настроена' : master.status.error || c.error ? 'ошибка' : 'работает',
+      cls: !master || !master.on || master.status.error || c.error ? 'bad' : 'ok',
+      note: !master || !master.on ? 'Настройки → Мастер-база: адрес и ключ API' : master.status.error || c.error || master.url.replace(/^https?:[/][/]/, ''),
       action: { label: 'Настроить', run: () => go({ name: 'settings', section: 'sync' }) } }] : []),
-    ...(master && master.on && master.mirror ? [mirrorProc(master.mirror)] : []),
-    { key: 'db', label: 'База', state: counts.bytes ? sizeText(counts.bytes) : '—', cls: '', note: 'kinodb.db · растёт по мере того, что открывают' },
   ]
   return (
     <>
@@ -368,7 +350,7 @@ export function Status({ active = true }: { active?: boolean }) {
   const [timings, setTimings] = useState<Awaited<ReturnType<typeof api.timings>> | null>(null)
   const [probes, setProbes] = useState<Awaited<ReturnType<typeof api.probesCount>> | null>(null)
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof api.kinodbStatus>> | null | undefined>(undefined) // an admin's only; undefined: loading
-  const [master, setMaster] = useState<ReplicaSettings | null | undefined>(undefined)
+  const [master, setMaster] = useState<MasterSettings | null | undefined>(undefined)
   // a user sees the trackers and their TorrServer; the cache, the tracks, KinoDB and the master database are the server's — an
   // admin's (undefined: not known yet)
   const [admin, setAdmin] = useState<boolean | undefined>(undefined)
@@ -393,7 +375,7 @@ export function Status({ active = true }: { active?: boolean }) {
           // refused — nothing to show (its place goes); failed (the server restarting, a slow answer) — the last one
           // stays, or the placeholder until one comes (a failure measured as nothing took the placeholder away)
           api.kinodbStatus().then(setCatalog, (e) => setCatalog((x) => (refused(e) ? null : x))),
-          api.replicaSettings().then(setMaster, (e) => setMaster((x) => (refused(e) ? null : x))),
+          api.masterSettings().then(setMaster, (e) => setMaster((x) => (refused(e) ? null : x))),
         ] : []),
       ]).then(() => { busy = false })
     }
@@ -450,7 +432,7 @@ export function Status({ active = true }: { active?: boolean }) {
       <h2>Дорожки</h2>
       {!trackers || probes === null ? <Placeholder name="status.probes" kind="tiles" guess={130} tiles={3} row /> : (
         <Measured name="status.probes">{!probes.probes && !probes.master?.probes ? <div class="muted">Дорожки ещё не разбирались</div> : (
-          // a replica: the master database's count big, this server's in the note (as the trackers' «В мастер-базе»,
+          // with a master: the master's count big, this server's in the note (as the trackers' «В мастер-базе»,
           // «Здесь»); without a master, this server's own
           <Tiles tiles={([['releases', 'Раздачи', 'probes'], ['audio', 'Звук', 'audio'], ['subs', 'Субтитры', 'subs']] as const).map(([key, label, f]) => {
             const here = probes[f] || 0, all = probes.master ? probes.master[f] : undefined
@@ -462,7 +444,7 @@ export function Status({ active = true }: { active?: boolean }) {
           })} row />
         )}</Measured>
       )}
-      <h2>KinoDB</h2>
+      <h2>Каталог</h2>
       {!trackers || catalog === undefined ? <Placeholder name="status.kinodb" kind="tiles" guess={360} tiles={3} then="rows" />
         : <Measured name="status.kinodb">{catalog ? <CatalogTable c={catalog} master={master} /> : null}</Measured>}
       <h2>Скорость</h2>

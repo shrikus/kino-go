@@ -1,8 +1,8 @@
 # Modules
 
 KinoGo's core (`core/`) is almost empty: config, log, storage (SQLite), cache, HTTP, background jobs, login.
-Everything else is a module in `modules/`: the master database (`replica`, over `supa`, the PostgREST client), the
-catalog database (`kinodb`), TMDB's lists through kino-db and the pictures fetched by the server itself (`tmdb`), trackers (`trackers`), release
+Everything else is a module in `modules/`: the master (`kinoapi`, over `kinoapi/api`, its HTTP client), the
+catalog (`kinodb`, from the master's API), TMDB's lists through the master and the pictures fetched by the server itself (`tmdb`), trackers (`trackers`), release
 scoring (`rank`), "Watch" (`watch`), TorrServer (`torrserver`), live TV (`iptv`), `radio`, `reactions`, the web
 client (`web`). A module is compiled into the binary and registers itself.
 
@@ -87,32 +87,35 @@ A released step is never renumbered or edited: a change is a new step. Write eac
 its change is there already (`IF NOT EXISTS`, `core.AddColumn`) — a database an older KinoGo changed before its
 steps were noted only notes them.
 
-## The master database
+## The master
 
-A KinoGo is a lazy replica of the master database (`modules/replica`): kino-db (a separate, private repository) fills a
-self-hosted Supabase with KinoDB's titles, the trackers' releases and the releases' tracks, and this server takes
-what a viewer opens and keeps it (kinodb.db, the index, the `torrserver_*` tables). Nothing is stored as JSON on
-either side: a title comes as `kdb_title`'s answer and is laid out in KinoDB's tables (`cards.go`).
+The master is a kinoapi instance (github.com/oneevil/kino-api: kinoapi with our trackers' walk, releases and tracks
+added). A KinoGo reads it through its API (`modules/kinoapi`, `kinoapi/api`) and keeps no copy of the catalog: the
+answers are cached (the cache's `kinoapi` namespace, `api.Card` and `api.Short` policies), the trackers' releases a
+search finds go into the local index, the tracks read go into the `torrserver_*` tables.
 
-- **An account, no anonymous reads.** The server signs in to Supabase (GoTrue, `supa.Login`: login and password from
-  `kino-db key add`, plus the anon key) and goes with the account's token, renewed before it runs out. The same
-  token opens kino-db's `/tmdb/` (`tmdb.SetMaster`, an `Authorization` header) and `/m/ratings/` (the replica's
-  proxy, with `X-Kino-Viewer` for the viewer).
-- **Handed back:** the tracks read here (`submit_probe`), what a title opened here lacks (`kdb_want`).
-- **Changes:** `kdb_changes` every 5 minutes; a held title changed on the master is taken again when next opened.
+- **A key, no anonymous reads.** The server goes with its own API key (`kino_live_…`, made by a kinoapi admin in
+  «Управление ключами»; `X-API-Key`). Settings → Мастер-база, or the config's `kinoapi` section.
+- **The catalog** (`kinodb`): `/titles/by/{tmdb|kinopoisk}/…` with its credits, seasons and episodes, skip markers,
+  `/titles/search`, `/people`, `/releases/calendar`, `/tv/{id}/schedule` — laid into the client's shapes
+  (`kinodb.Card`, `TitlePage`). A title is the client's by TMDB id, or "kp-<id>" when Kinopoisk alone knows it.
+- **TMDB's lists** (`tmdb`): through the master's passthrough `/api/v1/kinogo/tmdb/<path>` (its TMDB key, not ours;
+  `tmdb.SetMaster(api.TMDB)`).
+- **The ratings and Kinopoisk's extras** (`/m/ratings/…`, `kinoapi/ratings.go`): ratings, facts, Kinopoisk people
+  and collections from the master's titles; Kinopoisk's Russian-voiced trailers streamed through this server.
+- **Releases and tracks:** the master's KinoGo calls `/api/v1/kinogo/rpc/<fn>` — `rel_search`, `rel_counts`,
+  `rel_unprobed`, `probes_get`, `probes_counts`; handed back: the tracks read here (`submit_probe`) and the live
+  seeders (`submit_seeds`).
 
 ## Background work
 
-A KinoGo walks no site's catalog: kino-db does, softly, for everybody. What is left here is a job each
+A KinoGo walks no site's catalog: the master does, softly, for everybody. What is left here is a job each
 (`h.Jobs().Every`):
 
-- **The master's changes** (replica `changes`, every 5 minutes) and its calendar (every 6 hours).
 - **The tracks walk** (torrserver `probewalk.go`, off until an admin turns it on): the public trackers' releases nobody
   read yet on the master (`rel_unprobed`), most seeded first, read through the owner's own TorrServer; what it reads
   goes to the master too (`submit_probe`). An admin sets its window, releases an hour and traffic a day.
-- **Refreshed when opened.** A title a viewer opens is taken again from the master database in the background when
-  it was not lately (`kinodb.remoteFresh`): its card is one, in the master's own format (`kinodb.Card`, the table
-  `card`), kept fresh by kino-db.
+- **Skip markers warmed:** a series' seasons the viewer is near are asked of the master ahead (`/m/kinodb/markers/warm`).
 - Housekeeping: the counts for Status, compacting the databases, the index's non-video purge, IPTV's refresh.
 
 ## A source for "Watch"

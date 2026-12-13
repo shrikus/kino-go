@@ -1,8 +1,8 @@
 package trackers
 
-// The master: the trackers' index kept in the master database (Supabase, filled by kino-db, read through the
-// replica module). This server's index is a lazy replica: a search asks the master's index for that tracker and text
-// (once in a while), keeps what came here and searches here as before. This server walks no catalog: kino-db
+// The master: the trackers' index kept in the master (kinoapi, which walks the trackers; read through the kinoapi
+// module). This server's index is a lazy replica: a search asks the master's index for that tracker and text
+// (once in a while), keeps what came here and searches here as before. This server walks no catalog: the master
 // crawls the trackers, softly, for everybody. Live searches go on as they were (the viewers' own accounts).
 
 import (
