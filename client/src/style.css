@@ -838,6 +838,12 @@ html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-s
 .mode-desktop:not(.kbd) .card__buttons .btn--primary.focused:not(:hover) { background: rgba(242, 194, 48, 0.22); }
 .mode-desktop:not(.kbd) .topbar__icon.focused:not(:hover) { background: none; color: var(--text); }
 .mode-desktop:not(.kbd) .side__item.focused:not(:hover) { background: none; color: var(--text); }
+/* the filter's chips: the focus a mouse left keeps their own colours (no dark text on the plain chip); under the
+   mouse the chip is light, so its label and value go dark as the focused one's */
+.mode-desktop:not(.kbd) .fchip.focused:not(:hover) .fchip__k { color: var(--muted); }
+.mode-desktop:not(.kbd) .fchip.focused:not(:hover) .fchip__v { color: var(--text); }
+.mode-desktop:not(.kbd) .fchip--set.focused:not(:hover) .fchip__v { color: var(--accent-text); }
+.mode-desktop .fchip:hover .fchip__k, .mode-desktop .fchip:hover .fchip__v { color: var(--on-focus); }
 .mode-desktop:not(.kbd) .side__item--on.focused:not(:hover) { color: var(--accent-text); }
 .mode-desktop:not(.kbd) .tab.focused { box-shadow: none; }
 .mode-desktop:not(.kbd) .release.focused:not(:hover) { background: var(--surface); box-shadow: none; }
