@@ -62,7 +62,7 @@ if [ ! -f /etc/kino/kino.json ]; then
  "log_level": "info",
  "cache": {"memory_mb": 64, "disk_mb": 4096},
  "modules": {
-  "trackers": {"flaresolverr": "$FS", "trackers": {"rutor": {}, "megapeer": {}, "bitru": {}, "noname-club": {}}},
+  "trackers": {"flaresolverr": "$FS", "trackers": {"rutor": {}, "megapeer": {}, "bitru": {}, "noname-club": {}, "torrentby": {}, "ultradox": {}}},
   "rank": {},
   "watch": {},
   "torrserver": {"url": ""},
