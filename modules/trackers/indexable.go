@@ -12,8 +12,9 @@ import (
 	"time"
 )
 
-// nonVideoTitle: a title that is plainly no film: e-books, audio books, music, software
-var nonVideoTitle = regexp.MustCompile(`(?i)\b(?:fb2|epub|pdf|djvu|mobi|azw3|mp3|flac|ape|alac|m4b|repack|portable)\b|аудиокниг|дискографи|discography`)
+// nonVideoTitle: a title that is plainly no film: e-books, audio books, music, software. MP3 is often typed in
+// Cyrillic (МР3); Go's \b knows only ASCII letters, so the word's edges are spelled out.
+var nonVideoTitle = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])(?:fb2|epub|pdf|djvu|mobi|azw3|[mм][pр]3|flac|ape|alac|m4b|repack|portable)(?:[^\p{L}\p{N}_]|$)|аудиокниг|дискографи|discography`)
 
 // families: the Newznab families the tracker indexes (2 films, 5 TV; 6 an adult tracker's)
 func (t *Tracker) families() map[int]bool {
