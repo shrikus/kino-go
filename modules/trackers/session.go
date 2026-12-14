@@ -3,6 +3,7 @@ package trackers
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,6 +55,9 @@ type Session struct {
 	sem     chan struct{}
 	solver  *flareSolverr // Cloudflare challenges; nil = not configured
 	referer bool          // send the site's own address as Referer (Megapeer answers 403 without it)
+	// refererURL: the Referer of every request, redirects too ("" none); transport: the site's own (its CA)
+	refererURL string
+	transport  http.RoundTripper
 	log     *slog.Logger
 
 	mu    sync.Mutex // guards saved, ua
@@ -88,7 +92,8 @@ func newSession(id, site, cs string, parallel int, acc Account, store *core.Stor
 	if strings.EqualFold(cs, "windows-1251") {
 		s.enc = charmap.Windows1251
 	}
-	s.client = &http.Client{Jar: j, Timeout: timeout, Transport: browserUA{s, http.DefaultTransport}}
+	s.transport = http.DefaultTransport
+	s.client = &http.Client{Jar: j, Timeout: timeout, Transport: browserUA{s, s.transport}}
 	return s, nil
 }
 
@@ -96,12 +101,13 @@ func newSession(id, site, cs string, parallel int, acc Account, store *core.Stor
 // requests (the site counts our address, not our users).
 func (s *Session) forUser(user string, acc Account) *Session {
 	n := &Session{ID: s.ID, key: userKey(s.ID, user), Base: s.Base, Account: acc, jar: newJar(), enc: s.enc, store: s.store,
-		sem: s.sem, solver: s.solver, referer: s.referer, log: s.log.With("user", user)}
+		sem: s.sem, solver: s.solver, referer: s.referer, refererURL: s.refererURL, transport: s.transport,
+		log: s.log.With("user", user)}
 	n.ua = acc.UserAgent
 	if n.ua == "" {
 		n.ua = defaultUA
 	}
-	n.client = &http.Client{Jar: n.jar, Timeout: s.client.Timeout, Transport: browserUA{n, http.DefaultTransport}}
+	n.client = &http.Client{Jar: n.jar, Timeout: s.client.Timeout, Transport: browserUA{n, n.transport}}
 	return n
 }
 
@@ -498,7 +504,26 @@ func (b browserUA) RoundTrip(req *http.Request) (*http.Response, error) {
 		req = req.Clone(req.Context())
 		req.Header.Set("User-Agent", b.s.userAgent())
 	}
+	// Go's client sets the Referer of a redirect to the page it came from: the site's own address, which a gate
+	// like Ultradox's turns away
+	if b.s.refererURL != "" && req.Header.Get("Referer") != b.s.refererURL {
+		req = req.Clone(req.Context())
+		req.Header.Set("Referer", b.s.refererURL)
+	}
 	return b.next.RoundTrip(req)
+}
+
+// trustCA: the site's requests trust a PEM file of certs/ besides the system's roots
+func (s *Session) trustCA(name string) error {
+	pool, err := siteRoots(name)
+	if err != nil {
+		return err
+	}
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.TLSClientConfig = &tls.Config{RootCAs: pool}
+	s.transport = t
+	s.client = &http.Client{Jar: s.client.Jar, Timeout: s.client.Timeout, Transport: browserUA{s, t}}
+	return nil
 }
 
 // account: a copy of the credentials (they change from the device)

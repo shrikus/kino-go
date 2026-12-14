@@ -130,6 +130,12 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 			return fmt.Errorf("tracker %s: %w", id, err)
 		}
 		s.referer = info.Referer
+		s.refererURL = info.RefererURL
+		if info.CA != "" {
+			if err := s.trustCA(info.CA); err != nil {
+				return fmt.Errorf("tracker %s: %w", id, err)
+			}
+		}
 		s.loadCookies(ctx)
 		t := &Tracker{
 			drv: drv, info: info, s: s, tags: tc.Tags,

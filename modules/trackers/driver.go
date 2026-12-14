@@ -32,6 +32,11 @@ type Info struct {
 	Parallel int      // concurrent requests to the site, default 2
 	Rev      int      // parser revision: bump when parsing changes, so cached results of the old parser are not served
 	Referer  bool     // the site wants its own address as Referer
+	// RefererURL: a Referer the site wants on every request, redirects too (Ultradox's gate lets in only visitors
+	// from a search engine)
+	RefererURL string
+	// CA: a PEM file in certs/ trusted for this site besides the system's (Torrent.by serves no intermediate)
+	CA string
 	Tags     []string // default tags ("adult": kept out of general searches), the config's replace them
 	// Freeleech: the site marks releases whose download is not counted ("gold") or half ("silver"): Extra["fl"]
 	Freeleech bool
