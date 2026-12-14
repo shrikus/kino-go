@@ -13,8 +13,26 @@ func TestNonVideoTitle(t *testing.T) {
 		"Змеиный полдень [1-8 серии из 8] (2024) WEB-DLRip": false,
 		"Mp3шка (2020) WEB-DL":                              false,
 		"Escape (2023) WEB-DL 1080p":                        false,
+		"The Portable Door (2023) BDRip 1080p":              false,
+		"Movie.2020.REPACK.1080p.WEB-DL":                    false,
 	} {
 		if got := nonVideoTitle.MatchString(title); got != want {
+			t.Errorf("%q: %v, want %v", title, got, want)
+		}
+	}
+}
+
+func TestGameTitle(t *testing.T) {
+	for title, want := range map[string]bool{
+		"Euro Truck Simulator 2 [v 1.61.1.1s + DLCs] (2012) PC | RePack от селезень": true,
+		"Helic: Action Shooter (2013) PC | Лицензия":                                 true,
+		"JetBrains RustRover 2025.2 (x64-arm64) Repack by Sitego [2025, En]":         true,
+		"Игра / 2014 / PC": true,
+		"Бюро магических услуг / The Portable Door (2023) BDRip 1080p": false,
+		"Прочь / Get Out (2017) BDRip 1080p | D, P | Лицензия":         false,
+		"Movie.2020.REPACK.1080p.WEB-DL":                               false,
+	} {
+		if got := gameTitle.MatchString(title); got != want {
 			t.Errorf("%q: %v, want %v", title, got, want)
 		}
 	}

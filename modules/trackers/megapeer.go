@@ -73,11 +73,12 @@ func megapeerRows(s *Session, p *Page, cat string) []Release {
 			return
 		}
 		out = append(out, Release{
-			Title:    clean(a.Text()),
-			Ref:      m[1],
-			Details:  s.URL(strings.TrimLeft(a.AttrOr("href", ""), "/")),
-			Cat:      cat,
-			Size:     parseSize(row.Find(`td[align="right"]`).First().Text()),
+			Title:   clean(a.Text()),
+			Ref:     m[1],
+			Details: s.URL(strings.TrimLeft(a.AttrOr("href", ""), "/")),
+			Cat:     cat,
+			// the last right-aligned cell: a release with comments has their count in one before it
+			Size:     parseSize(row.Find(`td[align="right"]`).Last().Text()),
 			Seeders:  atoi(row.Find(`font[color="#008000"]`).First().Text()),
 			Leechers: atoi(row.Find(`font[color="#8b0000"]`).First().Text()),
 			Date:     rutorDate(row.Find("td").First().Text()), // "26 Авг 26", the same format as RuTor
