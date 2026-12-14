@@ -1,4 +1,4 @@
-// The side menu's lists: persons, the catalog of genres, releases (a paged grid) and the torrents
+// The side menu's lists: persons, the catalog of genres, releases (shown page by page) and the torrents
 // TorrServer holds.
 import { useAmbient } from '../ui/ambient'
 import { useEffect, useRef, useState } from 'preact/hooks'
@@ -11,38 +11,6 @@ import { focus } from '../nav'
 import { Button, FactTile, Modal, MoreTile, Poster, Row, Spinner, Strip } from '../ui/parts'
 import { PosterView } from '../ui/posterview'
 import { FilterBar } from './filter'
-
-// usePaged loads pages while the end of the list nears the screen (two screens ahead)
-function usePaged<T>(load: (page: number) => Promise<{ list: T[]; more: boolean }>) {
-  const [list, setList] = useState<T[] | null>(null)
-  const [error, setError] = useState('')
-  const state = useRef({ page: 0, more: true, busy: false })
-  const end = useRef<HTMLDivElement>(null)
-  const more = () => {
-    const s = state.current
-    if (!s.more || s.busy) return
-    s.busy = true
-    load(s.page).then((r) => {
-      s.page++
-      s.more = r.more
-      s.busy = false
-      setList((prev) => [...(prev || []), ...r.list])
-    }, (e) => {
-      s.busy = false
-      if (!s.page) setError(String(e.message || e))
-    })
-  }
-  useEffect(more, [])
-  useEffect(() => {
-    const el = end.current
-    const screen = el && el.closest('.screen')
-    if (!el || !screen) return
-    const io = new IntersectionObserver((e) => { if (e[0].isIntersecting) more() }, { root: screen, rootMargin: '0px 0px 200% 0px' })
-    io.observe(el)
-    return () => io.disconnect()
-  }, [list])
-  return { list, error, end }
-}
 
 // Paged: one page of a paged screen — what it shows, whether there is a next one, how many pages there are (0: not
 // known)
@@ -429,17 +397,21 @@ function releaseParams(): Record<string, string> {
   }
 }
 
+// page by page (80 titles: ROW_PER of the server's), «← Назад» and «Дальше →», as a row's «Ещё»
 export function Releases({ active }: { active: boolean }) {
   const glow = useAmbient(active) // the focused title's frame behind, as on the home screen
   const params = useRef(releaseParams())
-  const { list, error, end } = usePaged((page) => api.discover('movie', params.current, page).then((r) => ({ list: r.items, more: r.more })))
+  const { n, setN, shown, page, total, error, box } = usePages<Item>(
+    (k) => gather(k * ROW_PER, ROW_PER, (x) => api.discover('movie', params.current, x).then((r) => ({ list: r.items, more: r.more, pages: r.pages })), (i) => i.type + ':' + i.id),
+    (i) => (i.poster ? img(rowPoster(), i.poster) : ''), '.poster:not(.poster--more)')
   return (
-    <div class="page">
+    <div class="page" ref={box}>
       <h1 class="page__title">Релизы</h1>
-      <div class="muted page__hint">Вышли в цифре за последние три месяца — их уже раздают в хорошем качестве</div>
-      {list ? <div class="grid">{list.map((i) => <Poster key={i.type + i.id} item={i} onFocus={glow} />)}</div>
-        : error ? <div class="error">{error}</div> : <Spinner />}
-      <div ref={end} />
+      <div class="muted page__hint">
+        Вышли в цифре за последние три месяца — их уже раздают в хорошем качестве
+        {n > 0 || (shown && shown.page.more) ? ' · страница ' + (n + 1) + (total ? ' из ' + total : '') : ''}
+      </div>
+      <PosterPages n={n} setN={setN} shown={shown} page={page} error={error} glow={glow} />
     </div>
   )
 }
