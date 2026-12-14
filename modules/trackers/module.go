@@ -73,7 +73,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	}
 	dlPol := cache.Policy{
 		Fresh:    24 * time.Hour,
-		Keep:     90 * 24 * time.Hour,
+		Keep:     30 * 24 * time.Hour, // past a day only a fallback, when the tracker fails (kinozal's daily cap, a block)
 		Negative: time.Minute,
 		Timeout:  2*timeout + 70*time.Second,
 		File:     true,
