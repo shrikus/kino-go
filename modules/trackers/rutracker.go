@@ -99,9 +99,14 @@ func (rutracker) Search(ctx context.Context, s *Session, q Query) ([]Release, er
 	return out, nil
 }
 
-// tsInt / tsTime read TorrentPier's sortable cell values (data-ts_text, or <u> with the raw number).
+// tsInt / tsTime read TorrentPier's sortable cell values.
+// tsInt: the cell as a number — data-ts_text, data-sort-value in the newer ones (tapochek), or
+// the hidden <u> number
 func tsInt(sel *goquery.Selection) int64 {
 	v, ok := sel.Attr("data-ts_text")
+	if !ok {
+		v, ok = sel.Attr("data-sort-value")
+	}
 	if !ok {
 		v = sel.Find("u").First().Text()
 	}
