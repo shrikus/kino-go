@@ -7,7 +7,11 @@ import (
 	"testing"
 )
 
-type fakeSeedsMaster struct{ got [][]SeedRow }
+type fakeSeedsMaster struct {
+	got  [][]SeedRow
+	rels [][]ReleaseRow
+	fail bool
+}
 
 func (f *fakeSeedsMaster) Search(context.Context, string, string, int) (json.RawMessage, error) {
 	return json.RawMessage(`[]`), nil
@@ -15,6 +19,13 @@ func (f *fakeSeedsMaster) Search(context.Context, string, string, int) (json.Raw
 func (f *fakeSeedsMaster) Counts(context.Context) (map[string]int, error) { return nil, nil }
 func (f *fakeSeedsMaster) Seeds(_ context.Context, rows []SeedRow) (int, error) {
 	f.got = append(f.got, append([]SeedRow(nil), rows...))
+	return len(rows), nil
+}
+func (f *fakeSeedsMaster) Releases(_ context.Context, rows []ReleaseRow) (int, error) {
+	f.rels = append(f.rels, append([]ReleaseRow(nil), rows...))
+	if f.fail {
+		return 0, context.DeadlineExceeded
+	}
 	return len(rows), nil
 }
 

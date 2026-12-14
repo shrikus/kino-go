@@ -23,6 +23,8 @@ type Master interface {
 	Counts(ctx context.Context) (map[string]int, error)
 	// Seeds: live seeders seen here, for the releases the master's index has (seeds.go) -> how many it updated
 	Seeds(ctx context.Context, rows []SeedRow) (int, error)
+	// Releases: the releases a live search here found (submit.go): the master adds the ones it lacks -> how many
+	Releases(ctx context.Context, rows []ReleaseRow) (int, error)
 }
 
 // masterCounts: the master's counts as last asked (Status shows them; asked again after countsFresh, in the

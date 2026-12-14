@@ -256,9 +256,11 @@ func (t *Tracker) fetch(ctx context.Context, a *acct, q Query, shared bool) ([]R
 	t.log.Debug("search", "query", q.Text, "cats", len(q.Cats), "results", len(rels), "ms", time.Since(start).Milliseconds())
 	if t.indexed() && shared {
 		// every live search teaches the index (titles users look for are covered before the walk gets there)
-		if err := t.index.Upsert(ctx, t.info.ID, t.indexable(rels)); err != nil {
+		keep := t.indexable(rels)
+		if err := t.index.Upsert(ctx, t.info.ID, keep); err != nil {
 			t.log.Warn("index upsert", "err", err)
 		}
+		noteReleases(t.info.ID, keep, t.log) // and the master's: every KinoGo sees them (submit.go)
 	}
 	noteSeeds(t.info.ID, rels, t.log) // the seeders now, to the master's index (seeds.go)
 	if rels == nil {
