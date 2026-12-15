@@ -165,6 +165,36 @@ func (a *Auth) loadDevices(ctx context.Context) {
 			a.dev.list[d.ID] = &d
 		}
 	}
+	a.imgHighOnce(ctx)
+}
+
+// imgHighOnce: «Качество картинок» became «высокое» by default on a TV as well — every device's choice is set
+// to it once, a TV's «среднее» too; a device picks another again on its own afterwards
+func (a *Auth) imgHighOnce(ctx context.Context) {
+	const mark = "once/device-img-high"
+	if _, ok, err := a.store.KV(ctx, mark); err != nil || ok {
+		return
+	}
+	for _, d := range a.dev.list {
+		var s map[string]any
+		if len(d.Settings) == 0 || json.Unmarshal(d.Settings, &s) != nil || s == nil {
+			continue
+		}
+		dev, _ := s["device"].(map[string]any)
+		if dev == nil {
+			dev = map[string]any{}
+		}
+		if dev["imgQuality"] == "high" {
+			continue
+		}
+		dev["imgQuality"] = "high"
+		s["device"] = dev
+		if b, err := json.Marshal(s); err == nil {
+			d.Settings = b
+			a.saveDevice(ctx, d)
+		}
+	}
+	a.store.SetKV(ctx, mark, []byte("1"))
 }
 
 func (a *Auth) saveDevice(ctx context.Context, d *Device) {

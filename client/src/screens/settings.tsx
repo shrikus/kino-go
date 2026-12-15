@@ -336,7 +336,7 @@ const tsToggles: { key: string; name: string; descr: string }[] = [
 const fastToggle = tsToggles[0] // ResponsiveMode: shown first (or its warning in its place, when on)
 
 
-const imgQualities: Option<string>[] = [{ label: 'Низкое', value: 'low' }, { label: 'Среднее (по экрану; на ТВ по умолчанию)', value: 'mid' }, { label: 'Высокое (по умолчанию)', value: 'high' }]
+const imgQualities: Option<string>[] = [{ label: 'Низкое', value: 'low' }, { label: 'Среднее (по экрану)', value: 'mid' }, { label: 'Высокое (по умолчанию)', value: 'high' }]
 
 const sectionOrder: SettingsSection[] = ['interface', 'player', 'releases', 'torrserver', 'trackers', 'sync', 'tv', 'radio', 'ratings', 'access', 'other']
 const sectionTitles: Record<SettingsSection, string> = {
@@ -1038,9 +1038,9 @@ export function Settings({ section, active = true }: { section?: SettingsSection
       {section === 'ratings' ? (
         <>
       <div class="params">
-        <Param name="Качество картинок" value={label(imgQualities, s.imgQuality || (isTV ? 'mid' : 'high'))}
+        <Param name="Качество картинок" value={label(imgQualities, s.imgQuality || 'high')}
           descr="Постеры и фоны: низкое — быстрее и меньше трафика, высокое — чётче на большом экране · на этом устройстве"
-          onClick={() => pick('Качество картинок', imgQualities, s.imgQuality || (isTV ? 'mid' : 'high'), (v) => set({ imgQuality: v as 'low' | 'mid' | 'high' }))} />
+          onClick={() => pick('Качество картинок', imgQualities, s.imgQuality || 'high', (v) => set({ imgQuality: v as 'low' | 'mid' | 'high' }))} />
       </div>
         </>
       ) : null}

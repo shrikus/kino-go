@@ -233,3 +233,35 @@ func TestAutoNameTV(t *testing.T) {
 		}
 	}
 }
+
+// every device's «Качество картинок» is set to «высокое» once; a choice made afterwards stays
+func TestImgHighOnce(t *testing.T) {
+	a, _ := testAuth(t)
+	ctx := context.Background()
+	a.store.DeleteKV(ctx, "once/device-img-high")
+	for id, s := range map[string]string{
+		"aa000000000000000000000000000000": `{"device":{"imgQuality":"mid","scale":1.2},"device_sync":"off"}`,
+		"bb000000000000000000000000000000": `{"device_ts":{"url":"http://ts.example"}}`,
+	} {
+		b, _ := json.Marshal(Device{ID: id, Name: "x", Settings: json.RawMessage(s)})
+		a.store.SetKV(ctx, "device/"+id, b)
+	}
+	a.loadDevices(ctx)
+	for _, id := range []string{"aa000000000000000000000000000000", "bb000000000000000000000000000000"} {
+		var s struct {
+			Device map[string]any `json:"device"`
+		}
+		json.Unmarshal(a.device(id).Settings, &s)
+		if s.Device["imgQuality"] != "high" {
+			t.Fatalf("%s: %v", id, s.Device)
+		}
+	}
+	if s := string(a.device("aa000000000000000000000000000000").Settings); !strings.Contains(s, `"scale":1.2`) || !strings.Contains(s, `"device_sync":"off"`) {
+		t.Fatalf("other settings lost: %s", s)
+	}
+	a.changeDevice(ctx, "aa000000000000000000000000000000", func(d *Device) { d.Settings = json.RawMessage(`{"device":{"imgQuality":"low"}}`) })
+	a.loadDevices(ctx)
+	if s := string(a.device("aa000000000000000000000000000000").Settings); !strings.Contains(s, `"low"`) {
+		t.Fatalf("set again: %s", s)
+	}
+}

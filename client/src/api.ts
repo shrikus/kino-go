@@ -751,13 +751,12 @@ function imgMode() {
   return imgWay
 }
 
-// imgStep: the quality as a step — unset: high on a computer or a phone, the screen's own on a TV (its graphics
-// decode big posters slowly, row after row)
+// imgStep: the quality as a step — unset: high, a TV too (a weak box is set to «среднее» by hand: its graphics decode
+// big posters slowly, row after row)
 function imgStep(q?: string): number {
   if (q === 'low') return -1
   if (q === 'mid') return 0
-  if (q === 'high') return 1
-  return document.documentElement.classList.contains('mode-tv') ? 0 : 1
+  return 1
 }
 
 // sized: a picture's TMDB size moved a step along its own kind's sizes by the device's picture quality (Настройки →
