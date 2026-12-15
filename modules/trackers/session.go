@@ -58,7 +58,7 @@ type Session struct {
 	// refererURL: the Referer of every request, redirects too ("" none); transport: the site's own (its CA)
 	refererURL string
 	transport  http.RoundTripper
-	log     *slog.Logger
+	log        *slog.Logger
 
 	mu    sync.Mutex // guards saved, ua
 	saved string
