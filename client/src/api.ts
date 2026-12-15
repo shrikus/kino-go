@@ -591,8 +591,18 @@ export const api = {
   nextEpisodes: (ids: ItemId[]) => {
     type Next = Record<string, { date?: string; s?: number; e?: number; name?: string; ended?: boolean }>
     const list = ids.filter((i) => (typeof i === 'number' && i > 0) || (typeof i === 'string' && i.startsWith('kp-')))
-    return get<Next>('/m/kinodb/next?ids=' + list.join(','), false).catch(() => get<Next>('/m/tmdb/next?ids=' +
-      list.filter((i) => typeof i === 'number').join(','), false))
+    const tmdb = (ids: ItemId[]) => {
+      const nums = ids.filter((i) => typeof i === 'number')
+      return nums.length ? get<Next>('/m/tmdb/next?ids=' + nums.join(','), false) : Promise.resolve({} as Next)
+    }
+    // the series KinoDB says nothing of (a new one its catalog has by Kinopoisk's id alone, or none at all): TMDB's
+    return get<Next>('/m/kinodb/next?ids=' + list.join(','), false).then(
+      (r) => {
+        const missing = list.filter((i) => !r[String(i)])
+        return missing.length ? tmdb(missing).then((t) => ({ ...t, ...r }), () => r) : r
+      },
+      () => tmdb(list),
+    )
   },
   // calendar: the films and series coming out in the next days (KinoDB; known: the ones with a Russian name and a poster)
   calendar: (days = 30, known = true) => get<(Item & { date: string })[]>(`/m/kinodb/calendar?days=${days}${known ? '&known=1' : ''}`, false),
