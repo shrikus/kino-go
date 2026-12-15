@@ -17,6 +17,11 @@ import { caughtUp } from '../ui/seen'
 const firstPages = new Map<string, { rows: RowT[]; more: boolean; at: number }>()
 const firstPageFresh = 30 * 60 * 1000
 
+// upcomingKept: the last answer on the series finished up to an episode (their next episodes), for this run of the app
+type UpcomingMap = Record<string, { date?: string; s?: number; e?: number; ended?: boolean }>
+type UpcomingAnswer = { ids: string; v: UpcomingMap; at: number }
+let upcomingKept: UpcomingAnswer | null = null
+
 export function Home({ active, cat, genre, title }: { active: boolean; cat?: string; genre?: string; title?: string }) {
   const pageKey = (cat || '') + '|' + (genre || '')
   const kept = firstPages.get(pageKey)
@@ -98,12 +103,22 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
     return () => window.removeEventListener('kg-settings', again)
   }, [])
 
-  // the series finished up to an episode: their next episodes (when they air), to tell the ones caught up with
-  const [upcoming, setUpcoming] = useState<Record<string, { date?: string; s?: number; e?: number; ended?: boolean }>>({})
+  // the series finished up to an episode: their next episodes (when they air), to tell the ones caught up with. A series finished up to an episode stays out of «Продолжить просмотр» until the answer comes: drawn first and taken
+  // out a moment later, it jumped out of the row under the viewer's eyes. The answer is kept for this run of the app
+  // (upcomingKept): the home screen opened again knows at once
   const doneTv = cat ? '' : history.list().filter((w) => w.done && w.item.type === 'tv' && !w.hidden).map((w) => w.item.id).slice(0, 20).join(',')
+  const [upc, setUpc] = useState<UpcomingAnswer | null>(upcomingKept)
+  const answered = new Set(upc ? upc.ids.split(',') : []) // the series the answer covers
+  const upcoming = upc ? upc.v : {}
   useEffect(() => {
     if (!active || !doneTv) return
-    api.nextEpisodes(doneTv.split(',').map((x) => (/^\d+$/.test(x) ? Number(x) : x))).then(setUpcoming, () => {})
+    const ids = doneTv
+    const done = (v: UpcomingMap) => {
+      upcomingKept = { ids, v, at: Date.now() }
+      setUpc(upcomingKept)
+    }
+    // asked again each time the screen comes back (a new episode out brings the series back), a kept answer drawn meanwhile
+    api.nextEpisodes(ids.split(',').map((x) => (/^\d+$/.test(x) ? Number(x) : x))).then(done, () => done(upc && upc.ids === ids ? upc.v : {}))
   }, [active, doneTv])
   // the viewer's own rows only on the home screen; "continue" says where each was left. Not in it: what the viewer
   // took out or marked watched (a long OK on the poster), a film watched to the end, a series caught up with (its
@@ -113,7 +128,7 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
   const old = Date.now() - 60 * 24 * 3600 * 1000
   const watched = cat ? [] : history.list().filter((w) => {
     if (w.hidden || w.at < old) return false
-    if (w.done && w.item.type === 'tv' && caughtUp(w, upcoming[w.item.id])) return false
+    if (w.done && w.item.type === 'tv' && (!answered.has(String(w.item.id)) || caughtUp(w, upcoming[w.item.id]))) return false
     if (w.done && w.item.type !== 'tv') return false
     const tc = w.hash && w.file !== undefined ? timecodes.get(w.hash, w.file) : undefined
     if (tc && tc.d && tc.t / tc.d > 0.92 && w.item.type !== 'tv') return false
