@@ -3,7 +3,7 @@
 // remux): the result then reaches a fresh page. What the player screen was waiting for is kept here (away), and the
 // fresh page applies the result as the screen would: where it stopped, or watched (AndroidJS.takePlayerResult).
 
-import type { Item, TorrentFile } from './api'
+import type { Card, Item, TorrentFile } from './api'
 import { episodes, history, nearEnd, timecodes } from './store'
 import { torr } from './torr'
 
@@ -13,23 +13,34 @@ export type PlayerDone = { ok: boolean; elapsed: number; position?: number; dura
 type Ep = { id: number; s: number; e: number }
 // Away: the title, the release's torrent and the file handed to the player, the episodes in its order (season and
 // episode of each: the player may go on along them), when
-type Away = { item: Item; hash: string; file: number; eps: Ep[]; at: number }
+type Away = { item: Item; hash: string; file: number; eps: Ep[]; at: number; runtime?: number }
 
 const KEY = 'kg_box_away'
 
 // playedOut: the player says it played to the end (not within a minute with no position: it failed at once), or it
-// stopped in the last minutes or in the end credits (credits: where they start, when known), or (a player that says nothing, as Zidoo's) was open for 90% of the video's length
-export function playedOut(r: PlayerDone, d: number, credits?: number): boolean {
+// stopped in the last minutes or in the end credits (credits: where they start, when known), or (a player that says nothing, as Zidoo's) was open for 90% of the video's length.
+// The player's own «to the end» with a position is taken only where that position is near the end, when a length is
+// known — the file's (d), else the card's runtime (runtime, seconds: a cut may differ, so 80% of it): VLC says
+// «completed» too when it quits early (a stream that ran dry, a decoder it lacks) — at 0:08 that is no watched film
+export function playedOut(r: PlayerDone, d: number, credits?: number, runtime?: number): boolean {
   const pos = r.position || 0
-  return (r.end === 'playback_completion' && (pos > 0 || r.elapsed >= 60))
+  const end = d > 0 ? d * 0.9 : runtime && runtime > 0 ? runtime * 0.8 : 0
+  return (r.end === 'playback_completion' && (pos > 0 ? pos >= end : r.elapsed >= 60))
     || nearEnd(pos, d, credits)
     || (!pos && d > 0 && r.elapsed >= d * 0.9)
+}
+
+// runtimeOf: a film's runtime from its card, in seconds (a series' episodes differ: none)
+export const runtimeOf = (item: Item): number | undefined => {
+  const m = item.type === 'movie' ? (item as Card).runtime : undefined
+  return m && m > 0 ? m * 60 : undefined
 }
 
 export const boxAway = {
   // set: the player screen hands a file to the box's player
   set(item: Item, hash: string, file: TorrentFile, eps: Ep[]) {
-    const a: Away = { item: { type: item.type, id: item.id, title: item.title, year: item.year, poster: item.poster, backdrop: item.backdrop }, hash, file: file.id, eps, at: Date.now() }
+    const a: Away = { item: { type: item.type, id: item.id, title: item.title, year: item.year, poster: item.poster, backdrop: item.backdrop }, hash, file: file.id, eps, at: Date.now(),
+      runtime: runtimeOf(item) }
     try {
       localStorage.setItem(KEY, JSON.stringify(a))
     } catch { /* full */ }
@@ -82,19 +93,20 @@ async function applyLate() {
     }
   }
   let d = r.duration || 0
-  if (!d && !r.position) d = await Promise.race([
+  if (!d) d = await Promise.race([
     torr.tracks(a.hash, cur).then((t) => t.duration || 0, () => 0),
     new Promise<number>((res) => setTimeout(() => res(0), 10000)),
   ])
   const pos = r.position || 0
   const e = ep(cur)
-  if (r.end === 'next' || playedOut(r, d)) {
+  if (r.end === 'next' || playedOut(r, d, undefined, a.runtime)) {
     timecodes.remove(a.hash, cur)
     if (tv && e && e.s && e.e) episodes.done(a.item, e.s, e.e)
     history.finished(a.item)
-  } else if (pos > 30 && d > 0) {
-    timecodes.set(a.hash, cur, pos, d)
-    if (tv && e && e.s && e.e) episodes.watching(a.item, e.s, e.e, pos, d)
+  } else if (pos > 30 && (d || a.runtime || 0) > pos) {
+    const len = d || a.runtime || 0 // the card's runtime when the file's length is not known
+    timecodes.set(a.hash, cur, pos, len)
+    if (tv && e && e.s && e.e) episodes.watching(a.item, e.s, e.e, pos, len)
   }
   window.dispatchEvent(new Event('kg-seen')) // the posters and cards shown draw their marks again
 }

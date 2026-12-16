@@ -14,7 +14,7 @@ import { Badges, Button, Modal, noPoster } from '../ui/parts'
 import { ErrorView, explain, openTorrServe } from '../ui/errors'
 import { radio } from '../radio'
 import { handOff } from '../handoff'
-import { boxAway, playedOut, type PlayerDone } from '../boxlate'
+import { boxAway, playedOut, runtimeOf, type PlayerDone } from '../boxlate'
 
 // The player: starts a release itself (TorrServer add -> peers -> files -> tracks -> buffer) behind an animated
 // launch screen, then plays it in <video> — directly when the browser can, else remuxed by the server (ffmpeg:
@@ -815,11 +815,12 @@ export function Player({ launch }: { launch: Launch }) {
     }
     if (gone.current) return
     const pos = r.position || 0
-    const ended = playedOut(r, d, creditsOf(a.hash, cur))
+    const ended = playedOut(r, d, creditsOf(a.hash, cur), runtimeOf(item))
     if (!ended) {
-      if (pos > 30 && d > 0) {
-        timecodes.set(a.hash, cur.id, pos, d)
-        epNote(cur, pos, d)
+      const len = d || runtimeOf(item) || 0 // the card's runtime when the file's length is not known: the resume point kept
+      if (pos > 30 && len > pos) {
+        timecodes.set(a.hash, cur.id, pos, len)
+        epNote(cur, pos, len)
       }
       leave()
       return
