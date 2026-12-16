@@ -6,7 +6,7 @@ import { api, catalogOf, fillCard, img, posterSize, rowPoster, sized, type Card 
 import { enterScreen, focus, focused } from '../nav'
 import { cardDim, isTV } from '../platform'
 import { go } from '../router'
-import { asRelease, bookmarks, episodes as epMarks, history, settings, timecodes, trailerDelay, type Watched } from '../store'
+import { asRelease, bookmarks, episodes as epMarks, freshen, history, settings, timecodes, trailerDelay, type Watched } from '../store'
 import { dimTo } from '../glow'
 import { Button, FactTile, Modal, noPoster, Row, Spinner, useDragScroll, Strip } from '../ui/parts'
 import { Behind } from '../ui/layer'
@@ -370,6 +370,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
       if (!alive) return
       setCard(c)
       pick(c)
+      freshen(c) // bookmarks and the history: its title and poster as they are now
       // KinoDB's card: TMDB's brings the rest (the related, the trailers, the logo) — the card is drawn meanwhile
       if (c.more) {
         api.cardMore(item.type, item.id).then((t) => { if (alive) setCard((prev) => fillCard(prev || c, t)) }, () => {})

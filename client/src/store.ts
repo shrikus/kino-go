@@ -73,6 +73,42 @@ export const searches = {
   },
 }
 
+// freshen: a stored item's names and year as the card has them now — bookmarks and the history keep the item as it
+// was when it was added (a title named in English then, translated later), so an open card brings them up to date.
+// Not the pictures (the card's may be another size than a tile's). Written only when something changed
+const fresher = (old: Item, now: Item): Item | null => {
+  const next = strip(old)
+  let changed = false
+  for (const k of ['title', 'original', 'year'] as const) {
+    const v = now[k]
+    if (!v) continue
+    if (next[k] !== v) {
+      ;(next as any)[k] = v
+      changed = true
+    }
+  }
+  return changed ? next : null
+}
+
+export function freshen(now: Item) {
+  const marks = bookmarks.list()
+  const bi = marks.findIndex((b) => same(b, now))
+  const b = bi >= 0 ? fresher(marks[bi], now) : null
+  if (b) {
+    const list = marks.slice()
+    list[bi] = b
+    write('bookmarks', list)
+  }
+  const seen = history.list()
+  const hi = seen.findIndex((w) => same(w.item, now))
+  const h = hi >= 0 ? fresher(seen[hi].item, now) : null
+  if (h) {
+    const list = seen.slice()
+    list[hi] = { ...list[hi], item: h }
+    write('history', list)
+  }
+}
+
 export const bookmarks = {
   list: () => read<Item[]>('bookmarks', []),
   has: (i: Item) => bookmarks.list().some((b) => same(b, i)),
