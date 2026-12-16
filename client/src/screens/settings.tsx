@@ -694,6 +694,9 @@ export function Settings({ section, active = true }: { section?: SettingsSection
         <div class="uadmin__hint muted">Звуковые дорожки и встроенные субтитры переключает плеер приставки — его меню или кнопки пульта.
           Встроенный плеер KinoGo в приложении играет дорожку файла по умолчанию.</div>
       ) : null}
+      {/* the skip markers' sources; IntroDB's data is under the ODbL, which asks for this attribution where it is shown */}
+      <div class="uadmin__hint muted">«Пропустить заставку» и титры: тайминги TheIntroDB, IntroDB, SkipDB и AniSkip.
+        Contains data from IntroDB (introdb.app), available under the ODbL.</div>
 
         </>
       ) : null}
