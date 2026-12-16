@@ -88,6 +88,21 @@ function chosen(list: Track[], p: { key: string; n: number }): Track | undefined
   return list.find((t) => trackKey(t) === p.key) || list.find((t) => t.n === p.n)
 }
 
+// knownTracks: the release's tracks the server keeps (by its hash, else its tracker ref) — one file's, read before;
+// another file of the release (a series' episode) has its sound but not its length. No remux on them: that is offered
+// only on this TorrServer's own reading
+async function knownTracks(hash: string, ref: string | undefined, name: string): Promise<Tracks | null> {
+  try {
+    const r = await api.probes({ hashes: [hash.toLowerCase()], refs: ref ? [ref] : [] })
+    const p = r.hash[hash.toLowerCase()] || (ref ? r.ref[ref] : undefined)
+    if (!p || !p.audio || !p.audio.length) return null
+    const same = !p.file || fileName(p.file) === fileName(name)
+    return { duration: same ? p.duration || 0 : 0, video: p.video, audio: p.audio, subs: p.subs || [], browser: false, remux: false }
+  } catch {
+    return null
+  }
+}
+
 function nextFile(files: TorrentFile[], cur: TorrentFile): TorrentFile | undefined {
   const videos = files.filter((f) => f.video)
   if (cur.episode) {
@@ -475,10 +490,13 @@ export function Player({ launch }: { launch: Launch }) {
       }
       setPhase('tracks')
       // what's inside decides how to play: as is, or remuxed with the Russian track
+      // the release's tracks already known on the server (read before, here or by the master), asked meanwhile: when
+      // this TorrServer's ffprobe does not answer (none in a box's build, the head not in yet), they are the list
+      const known = knownTracks(p.hash, release.ref, f.name)
       const t = await Promise.race([
         torr.tracks(p.hash, f.id, { ref: release.ref, name: f.name }).catch(() => null),
         new Promise<null>((r) => setTimeout(() => r(null), 25000)),
-      ])
+      ]) || await known
       if (gone.current) return
       setTracks(t)
       const canRemux = !!t && t.remux && !android
