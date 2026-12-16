@@ -694,9 +694,6 @@ export function Settings({ section, active = true }: { section?: SettingsSection
         <div class="uadmin__hint muted">Звуковые дорожки и встроенные субтитры переключает плеер приставки — его меню или кнопки пульта.
           Встроенный плеер KinoGo в приложении играет дорожку файла по умолчанию.</div>
       ) : null}
-      {/* the skip markers' sources; IntroDB's data is under the ODbL, which asks for this attribution where it is shown */}
-      <div class="uadmin__hint muted">«Пропустить заставку» и титры: тайминги TheIntroDB, IntroDB, SkipDB и AniSkip.
-        Contains data from IntroDB (introdb.app), available under the ODbL.</div>
 
         </>
       ) : null}
@@ -1597,11 +1594,21 @@ function About() {
       <div class="muted">Свободная программа, лицензия MIT.</div>
       <div class="muted about__note">KinoGo не хранит и не раздаёт фильмы и сериалы и не держит для этого своих серверов: он ищет
         по источникам, которые вы сами настроили, вашими аккаунтами, и показывает через ваш сервер воспроизведения. Сведения о фильмах —
-        открытые данные TMDB. За то, что вы ищете, скачиваете и смотрите, и за соблюдение законов своей страны отвечаете вы.</div>
+        открытые данные (источники ниже). За то, что вы ищете, скачиваете и смотрите, и за соблюдение законов своей страны отвечаете вы.</div>
       <div class="about__tmdb">
         <span class="about__tmdb-mark">TMDB</span>
         <span>Данные о фильмах и сериалах и картинки — The Movie Database (themoviedb.org).
           <br /><span class="muted">This product uses the TMDB API but is not endorsed or certified by TMDB.</span></span>
+      </div>
+      {/* every source whose data is shown, with the attribution its terms ask for: IMDb's datasets, OMDb's CC BY-NC,
+          IntroDB's ODbL (where its markers are shown: the skip button) */}
+      <div class="about__sources">
+        <div>Описания, рейтинги и кадры на русском — Кинопоиск (kinopoisk.ru).</div>
+        <div>Рейтинги IMDb. <span class="muted">Information courtesy of IMDb (imdb.com). Used with permission.</span></div>
+        <div>Оценки Rotten Tomatoes и Metacritic — OMDb API (omdbapi.com), CC BY-NC 4.0.</div>
+        <div>Аниме — Shikimori (shikimori.one) и MyAnimeList (myanimelist.net); нумерация серий — TheXEM (thexem.info).</div>
+        <div>«Пропустить заставку» и титры — тайминги TheIntroDB, IntroDB, SkipDB и AniSkip.
+          <span class="muted"> Contains data from IntroDB (introdb.app), available under the ODbL.</span></div>
       </div>
     </div>
   )
