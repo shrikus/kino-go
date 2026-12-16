@@ -1603,16 +1603,30 @@ function About() {
       {/* every source whose data is shown, with the attribution its terms ask for: IMDb's datasets, OMDb's CC BY-NC,
           IntroDB's ODbL (where its markers are shown: the skip button) */}
       <div class="about__sources">
-        <div>Описания, рейтинги и кадры на русском — Кинопоиск (kinopoisk.ru).</div>
-        <div>Рейтинги IMDb. <span class="muted">Information courtesy of IMDb (imdb.com). Used with permission.</span></div>
-        <div>Оценки Rotten Tomatoes и Metacritic — OMDb API (omdbapi.com), CC BY-NC 4.0.</div>
-        <div>Аниме — Shikimori (shikimori.one) и MyAnimeList (myanimelist.net); нумерация серий — TheXEM (thexem.info).</div>
-        <div>«Пропустить заставку» и титры — тайминги TheIntroDB, IntroDB, SkipDB и AniSkip.
-          <span class="muted"> Contains data from IntroDB (introdb.app), available under the ODbL.</span></div>
+        {sources.map((x) => (
+          <div key={x.mark} class="about__src">
+            <span class={'about__mark about__mark--' + x.cls}>{x.mark}</span>
+            <span>{x.text}{x.note ? <><br /><span class="muted">{x.note}</span></> : null}</span>
+          </div>
+        ))}
       </div>
     </div>
   )
 }
+
+// sources: every source whose data is shown, under TMDB, as a mark in its own colours (a name, not its logo: the
+// logos' terms keep them to their owners) and the attribution its terms ask for — IMDb's datasets, OMDb's CC BY-NC,
+// IntroDB's ODbL (where its markers are shown: the skip button)
+const sources: { mark: string; cls: string; text: string; note?: string }[] = [
+  { mark: 'Кинопоиск', cls: 'kp', text: 'Описания, рейтинги и кадры на русском (kinopoisk.ru)' },
+  { mark: 'IMDb', cls: 'imdb', text: 'Рейтинги IMDb', note: 'Information courtesy of IMDb (imdb.com). Used with permission.' },
+  { mark: 'OMDb', cls: 'omdb', text: 'Оценки Rotten Tomatoes и Metacritic — OMDb API (omdbapi.com)', note: 'CC BY-NC 4.0' },
+  { mark: 'Shikimori', cls: 'shiki', text: 'Аниме — Shikimori (shikimori.one)' },
+  { mark: 'MAL', cls: 'mal', text: 'Аниме — MyAnimeList (myanimelist.net)' },
+  { mark: 'TheXEM', cls: 'xem', text: 'Нумерация серий (thexem.info)' },
+  { mark: 'IntroDB', cls: 'intro', text: '«Пропустить заставку» и титры — тайминги TheIntroDB, IntroDB, SkipDB и AniSkip',
+    note: 'Contains data from IntroDB (introdb.app), available under the ODbL.' },
+]
 
 // MenuEditor: the side menu's sections — shown or hidden, moved up and down (the user's settings; menu.ts)
 function MenuEditor({ onClose, onChange }: { onClose: () => void; onChange: (p: { menuOrder: string[]; menuHidden: string[] }) => void }) {

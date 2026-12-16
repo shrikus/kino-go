@@ -1323,10 +1323,20 @@ html.theme-light {
 .about__name { font-size: 1.3rem; }
 .about__name .brand { font-size: 1.5rem; }
 .about__tmdb { display: flex; gap: 1rem; align-items: center; margin-top: 0.4rem; line-height: 1.4; }
-.about__tmdb-mark { flex: none; padding: 0.35rem 0.7rem; border-radius: 0.5rem; font-weight: 800; letter-spacing: 0.04em; color: #0d253f;
+.about__tmdb-mark { flex: none; width: 7.6rem; box-sizing: border-box; text-align: center; padding: 0.35rem 0.7rem; border-radius: 0.5rem; font-weight: 800; letter-spacing: 0.04em; color: #0d253f;
   background: linear-gradient(90deg, #90cea1, #01b4e4); }
 .about__note { font-size: 0.92rem; line-height: 1.45; }
-.about__sources { display: grid; gap: 0.3rem; margin-top: 0.6rem; font-size: 0.92rem; line-height: 1.4; }
+.about__sources { display: grid; gap: 0.55rem; margin-top: 0.7rem; font-size: 0.92rem; line-height: 1.4; }
+.about__src { display: flex; gap: 1rem; align-items: center; }
+.about__mark { flex: none; width: 7.6rem; box-sizing: border-box; text-align: center; padding: 0.3rem 0.6rem; border-radius: 0.5rem;
+  font-weight: 800; font-size: 0.85rem; letter-spacing: 0.02em; color: #fff; }
+.about__mark--kp { background: linear-gradient(90deg, #ff5500, #ff8a00); }
+.about__mark--imdb { background: #f5c518; color: #000; }
+.about__mark--omdb { background: #2d3a4a; border: 1px solid #5b6b80; }
+.about__mark--shiki { background: #343434; border: 1px solid #6d6d6d; }
+.about__mark--mal { background: #2e51a2; }
+.about__mark--xem { background: #4a6b2f; }
+.about__mark--intro { background: #6c3fc5; }
 
 /* a group's heading inside a settings list (TorrServer: this device / the server's) */
 .params__title { margin: 1.1em 0 0.35em 0.2em; font-size: 0.8em; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
