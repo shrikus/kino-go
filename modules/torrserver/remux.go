@@ -71,8 +71,9 @@ func (m *Module) handleRemux(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// ffmpeg reads the stream through the relay: the address is the user's, so this server dials it only as a
-	// user's address may go (not into the home network, unless it is the owner's own TorrServer there, or the
-	// user is an admin), and ffmpeg itself dials nothing but the loopback relay
+	// user's address may go (into the home network only when it is the owner's own TorrServer there, the user is
+	// an admin, or the user is at home themselves — their own TorrServer next to them; never the server's
+	// loopback), and ffmpeg itself dials nothing but the loopback relay
 	if u, err := url.Parse(c.URL); err != nil || !plainBase(u) {
 		http.Error(w, "TorrServer: адрес вида http://192.168.1.10:8090", http.StatusBadRequest) // kept from before the check
 		return
@@ -83,7 +84,7 @@ func (m *Module) handleRemux(w http.ResponseWriter, r *http.Request) {
 	if c.User != "" {
 		header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(c.User+":"+c.Password)))
 	}
-	src, stop, err := core.Relay(target, header, core.Outbound(v.Admin, m.ownerTorrServers(r.Context()), 0))
+	src, stop, err := core.Relay(target, header, core.Outbound(v.Admin, atHome(r), m.ownerTorrServers(r.Context()), 0))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -162,4 +163,11 @@ func hasDoviFilter(ffmpeg string) bool {
 		doviFilter.ok = err == nil && strings.Contains(string(out), "dovi_rpu")
 	})
 	return doviFilter.ok
+}
+
+// atHome: the request comes from the server's home network itself (not loopback: that is the server, or a proxy
+// in front of it that did not say who the client is)
+func atHome(r *http.Request) bool {
+	ip, err := netip.ParseAddr(core.ClientIP(r))
+	return err == nil && ip.Unmap().IsPrivate()
 }

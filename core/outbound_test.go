@@ -45,21 +45,25 @@ func TestRelay(t *testing.T) {
 		b, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, string(b)
 	}
-	if c, _ := get(Outbound(false, nil, 0), "/f", ""); c != http.StatusBadGateway {
+	if c, _ := get(Outbound(false, false, nil, 0), "/f", ""); c != http.StatusBadGateway {
 		t.Fatalf("a user's address into loopback: %d", c)
 	}
+	// a user at home: the home network is theirs, the server's loopback still is not
+	if c, _ := get(Outbound(false, true, nil, 0), "/f", ""); c != http.StatusBadGateway {
+		t.Fatalf("at home, loopback: %d", c)
+	}
 	allow := Resolve(context.Background(), src.URL)
-	if c, b := get(Outbound(false, allow, 0), "/f", "bytes=2-4"); c != http.StatusPartialContent || b != "234" {
+	if c, b := get(Outbound(false, false, allow, 0), "/f", "bytes=2-4"); c != http.StatusPartialContent || b != "234" {
 		t.Fatalf("allowed, a range: %d %q", c, b)
 	}
-	if c, b := get(Outbound(true, nil, 0), "/f", ""); c != 200 || b != "0123456789" {
+	if c, b := get(Outbound(true, false, nil, 0), "/f", ""); c != 200 || b != "0123456789" {
 		t.Fatalf("an admin's: %d %q", c, b)
 	}
-	if c, _ := get(Outbound(true, nil, 0), "/moved", ""); c != http.StatusBadGateway {
+	if c, _ := get(Outbound(true, false, nil, 0), "/moved", ""); c != http.StatusBadGateway {
 		t.Fatalf("a redirect: %d", c)
 	}
 	// a token forgotten after stop
-	local, stop, _ := Relay(src.URL+"/f", nil, Outbound(true, nil, 0))
+	local, stop, _ := Relay(src.URL+"/f", nil, Outbound(true, false, nil, 0))
 	stop()
 	if resp, err := http.Get(local); err != nil || resp.StatusCode != 404 {
 		t.Fatalf("after stop: %v", err)
@@ -75,6 +79,29 @@ func TestBlocked(t *testing.T) {
 	for _, s := range []string{"8.8.8.8", "2001:4860:4860::8888"} {
 		if Blocked(netip.MustParseAddr(s)) {
 			t.Errorf("%s blocked", s)
+		}
+	}
+}
+
+func TestRefuseExceptHome(t *testing.T) {
+	for _, c := range []struct {
+		addr string
+		home bool
+		ok   bool
+	}{
+		{"192.168.1.5:8090", false, false},
+		{"192.168.1.5:8090", true, true},
+		{"10.0.0.7:8090", true, true},
+		{"[fd00::5]:8090", true, true},
+		{"127.0.0.1:9118", true, false},
+		{"[::1]:9118", true, false},
+		{"169.254.169.254:80", true, false},
+		{"100.64.0.1:80", true, false},
+		{"8.8.8.8:80", false, true},
+	} {
+		err := refuseExcept(nil, c.home)("tcp", c.addr, nil)
+		if (err == nil) != c.ok {
+			t.Errorf("%s home=%v: err %v", c.addr, c.home, err)
 		}
 	}
 }

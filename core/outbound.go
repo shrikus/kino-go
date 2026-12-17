@@ -50,11 +50,16 @@ func RefusePrivate(network, address string, _ syscall.RawConn) error {
 	return nil
 }
 
-// refuseExcept: RefusePrivate but for the addresses allowed (an admin's own TorrServer on the home network)
-func refuseExcept(allow map[netip.AddrPort]bool) func(string, string, syscall.RawConn) error {
+// refuseExcept: RefusePrivate but for the addresses allowed (the owner's own TorrServer on the home network) and,
+// with home, the home network's addresses (RFC 1918, ULA) — never loopback, link-local, CGNAT or multicast: those
+// are the server itself and what runs next to it
+func refuseExcept(allow map[netip.AddrPort]bool, home bool) func(string, string, syscall.RawConn) error {
 	return func(network, address string, c syscall.RawConn) error {
-		if ap, err := netip.ParseAddrPort(address); err == nil && allow[netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())] {
-			return nil
+		if ap, err := netip.ParseAddrPort(address); err == nil {
+			a := ap.Addr().Unmap()
+			if allow[netip.AddrPortFrom(a, ap.Port())] || (home && a.IsPrivate()) {
+				return nil
+			}
 		}
 		return RefusePrivate(network, address, c)
 	}
@@ -115,16 +120,18 @@ func Resolve(ctx context.Context, raw string) []netip.AddrPort {
 }
 
 // Outbound: a client for a user's address — private addresses refused unless lan (an admin's), or the address is
-// one of allow; no redirects followed (a redirect answer is returned as it is); no proxy from the environment (the
-// address checked must be the one dialled). timeout 0: none (a stream; the request's context ends it).
-func Outbound(lan bool, allow []netip.AddrPort, timeout time.Duration) *http.Client {
+// one of allow, or home and the address is on a home network (RFC 1918, ULA: the user is at home themselves, so
+// the server reaches nothing there they could not; loopback and the like stay refused); no redirects followed (a
+// redirect answer is returned as it is); no proxy from the environment (the address checked must be the one
+// dialled). timeout 0: none (a stream; the request's context ends it).
+func Outbound(lan, home bool, allow []netip.AddrPort, timeout time.Duration) *http.Client {
 	d := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
 	if !lan {
 		set := map[netip.AddrPort]bool{}
 		for _, a := range allow {
 			set[a] = true
 		}
-		d.Control = refuseExcept(set)
+		d.Control = refuseExcept(set, home)
 	}
 	t := &http.Transport{
 		DialContext:           d.DialContext,
