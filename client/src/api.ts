@@ -475,6 +475,7 @@ export interface TrackersIndex {
 export interface Analytics {
   google: string
   yandex: string
+  webvisor: boolean
   head_html: string
 }
 

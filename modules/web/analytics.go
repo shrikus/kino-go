@@ -6,8 +6,8 @@ package web
 // whole (as the master's settings do). The snippets go before </head> of index.html as it is served; the assets are
 // not touched. The client keeps one URL for all its screens, so the counters see visits, not screens.
 //
-//	GET  /m/web/analytics  (admin) {"google", "yandex", "head_html"}
-//	POST /m/web/analytics  (admin) {"google"?, "yandex"?, "head_html"?} — "" clears a field
+//	GET  /m/web/analytics  (admin) {"google", "yandex", "webvisor", "head_html"}
+//	POST /m/web/analytics  (admin) {"google"?, "yandex"?, "webvisor"?, "head_html"?} — "" clears a field
 
 import (
 	"context"
@@ -28,6 +28,7 @@ import (
 type Analytics struct {
 	Google   string `json:"google"`    // GA4 measurement ID, G-XXXXXXXXXX
 	Yandex   string `json:"yandex"`    // Yandex Metrika counter number
+	Webvisor bool   `json:"webvisor"`  // Metrika's Webvisor: it records the visitors' sessions (off by default)
 	HeadHTML string `json:"head_html"` // any code of the owner's own, put into <head> as is
 }
 
@@ -68,11 +69,15 @@ func (a Analytics) snippet() string {
 			`gtag('js',new Date());gtag('config','` + id + `');</script>`)
 	}
 	if a.Yandex != "" && yandexID.MatchString(a.Yandex) {
+		webvisor := ""
+		if a.Webvisor {
+			webvisor = ",webvisor:true"
+		}
 		b.WriteString(`<script>(function(m,e,t,r,i,k,a){m[i]=m[i]||function(){(m[i].a=m[i].a||[]).push(arguments)};` +
 			`m[i].l=1*new Date();for(var j=0;j<document.scripts.length;j++){if(document.scripts[j].src===r){return;}}` +
 			`k=e.createElement(t),a=e.getElementsByTagName(t)[0],k.async=1,k.src=r,a.parentNode.insertBefore(k,a)})` +
 			`(window,document,"script","https://mc.yandex.ru/metrika/tag.js","ym");` +
-			`ym(` + a.Yandex + `,"init",{clickmap:true,trackLinks:true,accurateTrackBounce:true});</script>`)
+			`ym(` + a.Yandex + `,"init",{clickmap:true,trackLinks:true,accurateTrackBounce:true` + webvisor + `});</script>`)
 	}
 	if a.HeadHTML != "" {
 		b.WriteString(a.HeadHTML)
@@ -142,6 +147,7 @@ func (m *Module) handleSetAnalytics(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Google   *string `json:"google"`
 		Yandex   *string `json:"yandex"`
+		Webvisor *bool   `json:"webvisor"`
 		HeadHTML *string `json:"head_html"`
 	}
 	if json.NewDecoder(io.LimitReader(r.Body, 2*maxHeadHTML)).Decode(&req) != nil {
@@ -154,6 +160,9 @@ func (m *Module) handleSetAnalytics(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Yandex != nil {
 		a.Yandex = *req.Yandex
+	}
+	if req.Webvisor != nil {
+		a.Webvisor = *req.Webvisor
 	}
 	if req.HeadHTML != nil {
 		a.HeadHTML = *req.HeadHTML

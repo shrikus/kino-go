@@ -68,6 +68,15 @@ func TestSnippet(t *testing.T) {
 			t.Errorf("snippet lacks %q", want)
 		}
 	}
+	if strings.Contains(s, "webvisor") {
+		t.Errorf("webvisor is on without being asked: %q", s)
+	}
+	if s := (Analytics{Yandex: "987654", Webvisor: true}).snippet(); !strings.Contains(s, ",webvisor:true}") {
+		t.Errorf("webvisor asked but not in %q", s)
+	}
+	if s := (Analytics{Webvisor: true}).snippet(); s != "" {
+		t.Errorf("webvisor alone, no counter, gives %q", s)
+	}
 }
 
 func TestInject(t *testing.T) {

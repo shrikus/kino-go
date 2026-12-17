@@ -1907,6 +1907,8 @@ function AnalyticsSettings({ flash, ask }: { flash: (s: string) => void; ask: (a
       <Param name="Яндекс Метрика" value={a.yandex || 'нет'} descr="Номер счётчика: только цифры"
         onClick={() => ask({ kind: 'input', title: 'Яндекс Метрика', value: a.yandex, hint: 'Номер счётчика, например 12345678. Пусто — выключить',
           onSave: (v) => save({ yandex: v }) })} />
+      {a.yandex ? <Param name="Вебвизор" value={onOff(a.webvisor)} descr="Запись действий посетителей в Метрике, как видео. Ввод паролей Метрика скрывает сама"
+        onClick={() => save({ webvisor: !a.webvisor })} /> : null}
       <Param name="Свой код" value={a.head_html ? 'есть' : 'нет'} descr="Любой другой счётчик: код вставляется в <head> страницы как есть"
         onClick={() => ask({ kind: 'code', value: a.head_html, onSave: (v) => save({ head_html: v }) })} />
     </div>
