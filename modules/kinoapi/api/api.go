@@ -35,7 +35,19 @@ type way struct {
 
 var current atomic.Pointer[way]
 
-var hc = &http.Client{Timeout: 2 * time.Minute}
+// hc: the master's client — it follows a redirect only on the same scheme and host: X-API-Key is no header Go knows
+// to drop, so a redirect elsewhere (or to plain http) would carry the key along
+var hc = &http.Client{Timeout: 2 * time.Minute, CheckRedirect: sameSite}
+
+func sameSite(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return errors.New("too many redirects")
+	}
+	if first := via[0].URL; req.URL.Scheme != first.Scheme || !strings.EqualFold(req.URL.Host, first.Host) {
+		return fmt.Errorf("the master redirects to %s://%s: not followed", req.URL.Scheme, req.URL.Host)
+	}
+	return nil
+}
 
 // Set: the master in force (base "" — none)
 func Set(base, key string, ns *cache.Namespace) {

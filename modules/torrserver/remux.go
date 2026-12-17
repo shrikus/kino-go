@@ -84,7 +84,7 @@ func (m *Module) handleRemux(w http.ResponseWriter, r *http.Request) {
 	if c.User != "" {
 		header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(c.User+":"+c.Password)))
 	}
-	src, stop, err := core.Relay(target, header, core.Outbound(v.Admin, atHome(r), m.ownerTorrServers(r.Context()), 0))
+	src, stop, err := core.Relay(target, header, core.Outbound(v.Admin, core.HomeClient(r), m.ownerTorrServers(r.Context()), 0))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -165,13 +165,6 @@ func hasDoviFilter(ffmpeg string) bool {
 		doviFilter.ok = err == nil && strings.Contains(string(out), "dovi_rpu")
 	})
 	return doviFilter.ok
-}
-
-// atHome: the request comes from the server's home network itself (not loopback: that is the server, or a proxy
-// in front of it that did not say who the client is)
-func atHome(r *http.Request) bool {
-	ip, err := netip.ParseAddr(core.ClientIP(r))
-	return err == nil && ip.Unmap().IsPrivate()
 }
 
 // remuxFormats: ffmpeg's demuxers a TorrServer's file may be opened with (video containers of releases); never hls,

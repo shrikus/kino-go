@@ -67,6 +67,16 @@ func (a *Auth) rename(ctx context.Context, from, to string) error {
 		a.mu.Unlock()
 		return errTaken(to)
 	}
+	if a.renaming[from] {
+		a.mu.Unlock()
+		return fmt.Errorf("пользователя %s сейчас переименовывают", from)
+	}
+	a.renaming[from] = true
+	defer func() {
+		a.mu.Lock()
+		delete(a.renaming, from)
+		a.mu.Unlock()
+	}()
 	next := *u
 	next.Name = to
 	a.users[to] = &next // the new name held while it is saved

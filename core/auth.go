@@ -48,6 +48,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -187,6 +188,7 @@ type Auth struct {
 	fails    map[string]*failure // per client address
 	pruned   time.Time           // fails last pruned
 	made     map[string]string   // name -> key: users a module's Create made (Accounts.Discard takes back only them)
+	renaming map[string]bool     // names being renamed now: a second rename of the same user waits its turn
 	dev      devices             // the devices users come from (devices.go)
 }
 
@@ -198,7 +200,7 @@ type failure struct {
 
 func newAuth(store *Store, log *slog.Logger) *Auth {
 	a := &Auth{store: store, log: log, sessions: map[string]session{}, fails: map[string]*failure{},
-		made: map[string]string{}}
+		made: map[string]string{}, renaming: map[string]bool{}}
 	a.loadUsers(context.Background())
 	a.loadDevices(context.Background())
 	ownerFn = func() string {
@@ -839,8 +841,20 @@ func sameSite(r *http.Request) http.SameSite {
 // every core
 var hashSlots = make(chan struct{}, max(2, runtime.NumCPU()/2))
 
+// errBusy: no hash slot came free in hashWait — the server answers "busy" (503), and the try is not counted
+var errBusy = errors.New("сервер занят, попробуйте через минуту")
+
+// hashWait: how long a hash waits for a slot: a flood queues behind it no longer than that
+var hashWait = 10 * time.Second
+
 func pbkdf(pw string, salt []byte, rounds, n int) ([]byte, error) {
-	hashSlots <- struct{}{}
+	t := time.NewTimer(hashWait)
+	defer t.Stop()
+	select {
+	case hashSlots <- struct{}{}:
+	case <-t.C:
+		return nil, errBusy
+	}
 	defer func() { <-hashSlots }()
 	return pbkdf2.Key(sha256.New, pw, salt, rounds, n)
 }
@@ -864,21 +878,30 @@ func hashPassword(pw string) (string, error) {
 }
 
 func checkPassword(stored, pw string) bool {
+	ok, err := verifyPassword(stored, pw)
+	return ok && err == nil
+}
+
+// verifyPassword: checkPassword that tells a wrong password (false, nil) from no hash slot (false, errBusy)
+func verifyPassword(stored, pw string) (bool, error) {
 	p := strings.Split(stored, "$")
 	if len(p) != 4 || p[0] != "pbkdf2-sha256" {
-		return false
+		return false, nil
 	}
 	rounds, _ := strconv.Atoi(p[1])
 	salt, err1 := hex.DecodeString(p[2])
 	want, err2 := hex.DecodeString(p[3])
 	if err1 != nil || err2 != nil || rounds <= 0 {
-		return false
+		return false, nil
 	}
 	if rounds > 10*pbkdfRounds {
-		return false // not ours: no stored hash is made so slow
+		return false, nil // not ours: no stored hash is made so slow
 	}
 	k, err := pbkdf(pw, salt, rounds, len(want))
-	return err == nil && subtle.ConstantTimeCompare(k, want) == 1
+	if err != nil {
+		return false, err
+	}
+	return subtle.ConstantTimeCompare(k, want) == 1, nil
 }
 
 // Wrong guesses (passwords, the parents' PIN, pairing codes) are counted per client address — an IPv6 client per
@@ -1123,10 +1146,17 @@ func (a *Auth) routes(mux *http.ServeMux) {
 				u = a.user(all[0].Name) // the only user: the password is enough
 			}
 		}
-		if u == nil {
-			checkPassword(dummyHash(), req.Password) // as long as a real check: the time tells no names
+		stored := dummyHash() // an unknown name is checked as long as a real one: the time tells no names
+		if u != nil {
+			stored = u.Hash
 		}
-		if u == nil || !checkPassword(u.Hash, req.Password) {
+		ok, err := verifyPassword(stored, req.Password)
+		if err != nil {
+			a.undo(ip)
+			WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+			return
+		}
+		if u == nil || !ok {
 			a.failed(ip)
 			WriteJSON(w, 403, map[string]string{"error": "неверное имя или пароль"})
 			return
@@ -1315,12 +1345,17 @@ func (a *Auth) setPassword(ctx context.Context, name, pw string) error {
 	}
 	next := *u
 	next.Hash = h
+	next.Key = newKey() // the /dl links' key too: one read with a stolen session dies with the old password
 	a.mu.Unlock()
 	if err := a.saveUser(ctx, &next); err != nil {
 		return err
 	}
 	a.mu.Lock()
 	a.users[name] = &next
+	if a.keys[u.Key] == name {
+		delete(a.keys, u.Key)
+	}
+	a.keys[next.Key] = name
 	a.mu.Unlock()
 	return nil
 }

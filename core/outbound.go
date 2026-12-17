@@ -53,18 +53,87 @@ func RefusePrivate(network, address string, _ syscall.RawConn) error {
 }
 
 // refuseExcept: RefusePrivate but for the addresses allowed (the owner's own TorrServer on the home network) and,
-// with home, the home network's addresses (RFC 1918, ULA) — never loopback, link-local, CGNAT or multicast: those
-// are the server itself and what runs next to it
-func refuseExcept(allow map[netip.AddrPort]bool, home bool) func(string, string, syscall.RawConn) error {
+// with home valid, the home network's addresses (RFC 1918, ULA) — never loopback, link-local, CGNAT or multicast,
+// never one of this server's own addresses, and never a network of the server's the user is not on (Docker's
+// networks next to it): those are the server itself and what runs beside it. home is the user's own address, or
+// AnyHome (an admin's list: only the server's own addresses refused).
+func refuseExcept(allow map[netip.AddrPort]bool, home netip.Addr) func(string, string, syscall.RawConn) error {
 	return func(network, address string, c syscall.RawConn) error {
 		if ap, err := netip.ParseAddrPort(address); err == nil {
 			a := ap.Addr().Unmap()
-			if allow[netip.AddrPortFrom(a, ap.Port())] || (home && a.IsPrivate()) {
+			if allow[netip.AddrPortFrom(a, ap.Port())] || (home.IsValid() && a.IsPrivate() && !serverSide(a, home)) {
 				return nil
 			}
 		}
 		return RefusePrivate(network, address, c)
 	}
+}
+
+// AnyHome: refuseExcept's home for an address an admin gave as a home one (a radio station): the home network may
+// be reached, the server's own addresses may not
+var AnyHome = netip.IPv6Unspecified()
+
+// serverSide: a is this server's own address, or on a network of the server's that client is not on
+func serverSide(a, client netip.Addr) bool {
+	for _, p := range ownNets() {
+		if p.Addr() == a {
+			return true
+		}
+		if client != AnyHome && p.Contains(a) && !p.Contains(client) {
+			return true
+		}
+	}
+	return false
+}
+
+// ownNets: this server's interfaces' addresses with their networks (read once a minute)
+var ownNets = func() func() []netip.Prefix {
+	var mu sync.Mutex
+	var nets []netip.Prefix
+	var at time.Time
+	return func() []netip.Prefix {
+		mu.Lock()
+		defer mu.Unlock()
+		if time.Since(at) < time.Minute && at != (time.Time{}) {
+			return nets
+		}
+		nets, at = nil, time.Now()
+		addrs, _ := net.InterfaceAddrs()
+		for _, x := range addrs {
+			if n, ok := x.(*net.IPNet); ok {
+				ip, ok := netip.AddrFromSlice(n.IP)
+				ones, _ := n.Mask.Size()
+				if ok {
+					nets = append(nets, netip.PrefixFrom(ip.Unmap(), ones))
+				}
+			}
+		}
+		return nets
+	}
+}()
+
+// HomeClient: the request's client when it is at home with the server — a home network's address (RFC 1918, ULA),
+// or a global IPv6 address in one of the server's own /64 networks (one home line's); not loopback (the server
+// itself, or a proxy that did not say who the client is). Invalid: not at home.
+func HomeClient(r *http.Request) netip.Addr {
+	ip, err := netip.ParseAddr(ClientIP(r))
+	if err != nil {
+		return netip.Addr{}
+	}
+	ip = ip.Unmap()
+	if ip.IsPrivate() {
+		return ip
+	}
+	if ip.Is6() && ip.IsGlobalUnicast() {
+		for _, p := range ownNets() {
+			if p.Addr().Is6() && p.Addr().IsGlobalUnicast() && p.Bits() <= 64 {
+				if q, err := p.Addr().Prefix(64); err == nil && q.Contains(ip) {
+					return ip
+				}
+			}
+		}
+	}
+	return netip.Addr{}
 }
 
 // PublicHost: a URL's host resolves to public addresses only (a look before handing it on; the connection itself is
@@ -122,11 +191,11 @@ func Resolve(ctx context.Context, raw string) []netip.AddrPort {
 }
 
 // Outbound: a client for a user's address — private addresses refused unless lan (an admin's), or the address is
-// one of allow, or home and the address is on a home network (RFC 1918, ULA: the user is at home themselves, so
+// one of allow, or home (the user's own address, at home) and the address is on a home network (RFC 1918, ULA: so
 // the server reaches nothing there they could not; loopback and the like stay refused); no redirects followed (a
 // redirect answer is returned as it is); no proxy from the environment (the address checked must be the one
 // dialled). timeout 0: none (a stream; the request's context ends it).
-func Outbound(lan, home bool, allow []netip.AddrPort, timeout time.Duration) *http.Client {
+func Outbound(lan bool, home netip.Addr, allow []netip.AddrPort, timeout time.Duration) *http.Client {
 	c := outbound(lan, home, allow, timeout)
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return c
@@ -135,10 +204,14 @@ func Outbound(lan, home bool, allow []netip.AddrPort, timeout time.Duration) *ht
 // OutboundFollow: Outbound (not an admin's: lan off, nothing extra allowed) that follows redirects — every
 // connection, a redirect's too, is checked as it is dialled. For what ffmpeg never sees: a station's stream, a logo.
 func OutboundFollow(home bool, timeout time.Duration) *http.Client {
-	return outbound(false, home, nil, timeout)
+	h := netip.Addr{}
+	if home {
+		h = AnyHome
+	}
+	return outbound(false, h, nil, timeout)
 }
 
-func outbound(lan, home bool, allow []netip.AddrPort, timeout time.Duration) *http.Client {
+func outbound(lan bool, home netip.Addr, allow []netip.AddrPort, timeout time.Duration) *http.Client {
 	d := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
 	if !lan {
 		set := map[netip.AddrPort]bool{}

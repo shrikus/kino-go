@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -48,6 +49,26 @@ type stream struct {
 }
 
 var hc = &http.Client{Timeout: 30 * time.Second}
+
+// hlsClient: the trailer stream's proxy (/kp/hls) — a redirect is followed only to another Yandex stream address,
+// so the proxy never reaches anything else through Yandex's answer
+var hlsClient = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 || !yandexStream(req.URL.String()) {
+		return errors.New("a redirect off Yandex's streams")
+	}
+	return nil
+}}
+
+// hlsType: what a trailer's piece may be served as (a playlist, a segment, a key); anything else as bytes
+func hlsType(ct string) string {
+	mt, _, _ := mime.ParseMediaType(ct)
+	switch {
+	case mt == "application/vnd.apple.mpegurl", mt == "application/x-mpegurl", mt == "audio/mpegurl",
+		mt == "video/mp2t", mt == "video/mp4", mt == "audio/mp4", mt == "audio/aac", mt == "audio/mpeg":
+		return mt
+	}
+	return "application/octet-stream"
+}
 
 func (m *Module) routeRatings(r *core.Router) {
 	r.HandleRootFunc("GET /m/ratings/{kind}/{id}", m.handleRatings)
@@ -612,7 +633,7 @@ func (m *Module) handleKPHLS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Header.Set("User-Agent", api.UA)
-	resp, err := hc.Do(req)
+	resp, err := hlsClient.Do(req)
 	if err != nil {
 		http.Error(w, "stream: "+err.Error(), http.StatusBadGateway)
 		return
@@ -622,9 +643,8 @@ func (m *Module) handleKPHLS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "stream: HTTP "+strconv.Itoa(resp.StatusCode), http.StatusBadGateway)
 		return
 	}
-	if ct := resp.Header.Get("Content-Type"); ct != "" {
-		w.Header().Set("Content-Type", ct)
-	}
+	core.Untrusted(w) // Yandex's bytes on this origin: opened by themselves they run nothing
+	w.Header().Set("Content-Type", hlsType(resp.Header.Get("Content-Type")))
 	if cl := resp.Header.Get("Content-Length"); cl != "" {
 		w.Header().Set("Content-Length", cl)
 	}

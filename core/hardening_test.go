@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // DNS rebinding: a page of another site whose name was pointed at the server's home address reaches it from a
@@ -224,8 +225,16 @@ func TestPasswordEndsSessions(t *testing.T) {
 			t.Fatal("login")
 		}
 	}
+	oldKey := a.user("ann").Key
 	if c, _ := laptop.do(h, "POST", "/api/auth/password", `{"old":"secret-1","new":"secret-2"}`, out); c != 200 {
 		t.Fatal("password")
+	}
+	// the /dl key is new: the old one (read by a stolen session) no longer is anybody's
+	if _, ok := a.UserByKey(oldKey); ok {
+		t.Fatal("the old key still works")
+	}
+	if v, ok := a.UserByKey(a.user("ann").Key); !ok || v.Name != "ann" {
+		t.Fatal("the new key")
 	}
 	if c, _ := laptop.do(h, "GET", "/m/x/ping", "", out); c != 200 {
 		t.Fatalf("this device after the change: %d", c)
@@ -308,5 +317,57 @@ func TestDeviceSettingsOwn(t *testing.T) {
 	}
 	if codes[429] == 0 || a.settingsDevices("ann") > maxDevicesWithSettings {
 		t.Fatalf("no cap: %v, %d devices", codes, a.settingsDevices("ann"))
+	}
+}
+
+// no hash slot within hashWait: the login answers busy and the try is not counted
+func TestLoginBusy(t *testing.T) {
+	a, h := testAuth(t)
+	a.createUser(context.Background(), "boss", "secret-1", true)
+	was := hashWait
+	hashWait = 50 * time.Millisecond
+	defer func() { hashWait = was }()
+	for i := 0; i < cap(hashSlots); i++ {
+		hashSlots <- struct{}{}
+	}
+	for i := 0; i < maxTries+2; i++ {
+		if w := call(h, "POST", "/api/auth/login", `{"name":"boss","password":"secret-1"}`, "203.0.113.11", "", nil); w.Code != 503 {
+			t.Fatalf("busy: %d", w.Code)
+		}
+	}
+	for i := 0; i < cap(hashSlots); i++ {
+		<-hashSlots
+	}
+	if w := call(h, "POST", "/api/auth/login", `{"name":"boss","password":"secret-1"}`, "203.0.113.11", "", nil); w.Code != 200 {
+		t.Fatalf("after the flood: %d (busy answers counted as tries?)", w.Code)
+	}
+}
+
+// two renames of one user at once: one of them, never two users with one key and password
+func TestRenameRace(t *testing.T) {
+	a, _ := testAuth(t)
+	ctx := context.Background()
+	a.createUser(ctx, "ann", "secret-1", false)
+	for round := 0; round < 20; round++ {
+		from := "ann"
+		if round > 0 {
+			for _, u := range a.usersSorted() {
+				if u.Name != "ann" && !u.Admin {
+					from = u.Name
+				}
+			}
+		}
+		var wg sync.WaitGroup
+		for i := 0; i < 2; i++ {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				a.rename(ctx, from, fmt.Sprintf("r%d_%d", round, i))
+			}(i)
+		}
+		wg.Wait()
+		if n := len(a.usersSorted()); n != 1 {
+			t.Fatalf("round %d: %d users", round, n)
+		}
 	}
 }

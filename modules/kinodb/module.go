@@ -452,13 +452,20 @@ func warmAhead(paths []string) {
 			p := warming.queue[0]
 			warming.queue = warming.queue[1:]
 			warming.Unlock()
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			var res struct{}
-			api.Get(ctx, p, url.Values{"episodes": {"all"}}, api.Short, &res)
-			cancel()
+			warmOne(p)
 			warming.Lock()
 			delete(warming.queued, p)
 			warming.Unlock()
 		}
 	}()
+}
+
+// warmOne: one series' markers asked of the master; a panic in it costs that one, not the queue (the worker would
+// otherwise stop with running left true, and no warm-up would start again)
+var warmOne = func(p string) {
+	defer func() { recover() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var res struct{}
+	api.Get(ctx, p, url.Values{"episodes": {"all"}}, api.Short, &res)
 }

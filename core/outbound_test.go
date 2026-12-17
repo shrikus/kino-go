@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -45,25 +46,25 @@ func TestRelay(t *testing.T) {
 		b, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, string(b)
 	}
-	if c, _ := get(Outbound(false, false, nil, 0), "/f", ""); c != http.StatusBadGateway {
+	if c, _ := get(Outbound(false, netip.Addr{}, nil, 0), "/f", ""); c != http.StatusBadGateway {
 		t.Fatalf("a user's address into loopback: %d", c)
 	}
 	// a user at home: the home network is theirs, the server's loopback still is not
-	if c, _ := get(Outbound(false, true, nil, 0), "/f", ""); c != http.StatusBadGateway {
+	if c, _ := get(Outbound(false, netip.MustParseAddr("192.168.1.50"), nil, 0), "/f", ""); c != http.StatusBadGateway {
 		t.Fatalf("at home, loopback: %d", c)
 	}
 	allow := Resolve(context.Background(), src.URL)
-	if c, b := get(Outbound(false, false, allow, 0), "/f", "bytes=2-4"); c != http.StatusPartialContent || b != "234" {
+	if c, b := get(Outbound(false, netip.Addr{}, allow, 0), "/f", "bytes=2-4"); c != http.StatusPartialContent || b != "234" {
 		t.Fatalf("allowed, a range: %d %q", c, b)
 	}
-	if c, b := get(Outbound(true, false, nil, 0), "/f", ""); c != 200 || b != "0123456789" {
+	if c, b := get(Outbound(true, netip.Addr{}, nil, 0), "/f", ""); c != 200 || b != "0123456789" {
 		t.Fatalf("an admin's: %d %q", c, b)
 	}
-	if c, _ := get(Outbound(true, false, nil, 0), "/moved", ""); c != http.StatusBadGateway {
+	if c, _ := get(Outbound(true, netip.Addr{}, nil, 0), "/moved", ""); c != http.StatusBadGateway {
 		t.Fatalf("a redirect: %d", c)
 	}
 	// a token forgotten after stop
-	local, stop, _ := Relay(src.URL+"/f", nil, Outbound(true, false, nil, 0))
+	local, stop, _ := Relay(src.URL+"/f", nil, Outbound(true, netip.Addr{}, nil, 0))
 	stop()
 	if resp, err := http.Get(local); err != nil || resp.StatusCode != 404 {
 		t.Fatalf("after stop: %v", err)
@@ -84,24 +85,56 @@ func TestBlocked(t *testing.T) {
 }
 
 func TestRefuseExceptHome(t *testing.T) {
+	home := netip.MustParseAddr("192.168.77.50") // the user's own address at home
+	none := netip.Addr{}
 	for _, c := range []struct {
 		addr string
-		home bool
+		home netip.Addr
 		ok   bool
 	}{
-		{"192.168.1.5:8090", false, false},
-		{"192.168.1.5:8090", true, true},
-		{"10.0.0.7:8090", true, true},
-		{"[fd00::5]:8090", true, true},
-		{"127.0.0.1:9118", true, false},
-		{"[::1]:9118", true, false},
-		{"169.254.169.254:80", true, false},
-		{"100.64.0.1:80", true, false},
-		{"8.8.8.8:80", false, true},
+		{"192.168.77.5:8090", none, false},
+		{"192.168.77.5:8090", home, true},
+		{"10.0.0.7:8090", home, true},
+		{"[fd00::5]:8090", home, true},
+		{"10.0.0.7:8090", AnyHome, true},
+		{"127.0.0.1:9118", home, false},
+		{"[::1]:9118", home, false},
+		{"169.254.169.254:80", home, false},
+		{"100.64.0.1:80", home, false},
+		{"8.8.8.8:80", none, true},
 	} {
 		err := refuseExcept(nil, c.home)("tcp", c.addr, nil)
 		if (err == nil) != c.ok {
 			t.Errorf("%s home=%v: err %v", c.addr, c.home, err)
+		}
+	}
+	// the server's own addresses, and its networks the user is not on (Docker's), are never "home"
+	for _, p := range ownNets() {
+		a := p.Addr()
+		if !a.IsPrivate() {
+			continue
+		}
+		if err := refuseExcept(nil, AnyHome)("tcp", netip.AddrPortFrom(a, 80).String(), nil); err == nil {
+			t.Errorf("own address %s reached", a)
+		}
+		if p.Bits() < 31 {
+			other := a.Next()
+			if !p.Contains(home) && refuseExcept(nil, home)("tcp", netip.AddrPortFrom(other, 80).String(), nil) == nil {
+				t.Errorf("%s on the server's network %s reached by a user from elsewhere", other, p)
+			}
+			if refuseExcept(nil, a.Prev())("tcp", netip.AddrPortFrom(other, 80).String(), nil) != nil && other != a {
+				t.Errorf("%s on the user's own network %s refused", other, p)
+			}
+		}
+	}
+}
+
+func TestHomeClient(t *testing.T) {
+	for ip, home := range map[string]bool{"192.168.1.5": true, "fd00::5": true, "203.0.113.7": false, "127.0.0.1": false} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = net.JoinHostPort(ip, "5000")
+		if got := HomeClient(r).IsValid(); got != home {
+			t.Errorf("%s: %v", ip, got)
 		}
 	}
 }
@@ -121,7 +154,7 @@ func TestRelayNoPlaylists(t *testing.T) {
 	}))
 	defer src.Close()
 	get := func(path string) (*http.Response, string) {
-		local, stop, err := Relay(src.URL+path, nil, Outbound(true, false, nil, 0))
+		local, stop, err := Relay(src.URL+path, nil, Outbound(true, netip.Addr{}, nil, 0))
 		if err != nil {
 			t.Fatal(err)
 		}

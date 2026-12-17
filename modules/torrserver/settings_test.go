@@ -2,8 +2,11 @@ package torrserver
 
 import (
 	"context"
+	"encoding/json"
+	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"kino-go/core"
@@ -67,5 +70,47 @@ func TestPlainBase(t *testing.T) {
 		if got := err == nil && plainBase(u); got != want {
 			t.Errorf("plainBase(%q) = %v", raw, got)
 		}
+	}
+}
+
+// a login written into an address (http://u:p@host) moves into its own fields: kept from before, or saved now
+func TestLoginsOutOfAddresses(t *testing.T) {
+	db, err := core.OpenDB(filepath.Join(t.TempDir(), "kino.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	m := &Module{cfg: Config{URL: "http://cu:cp@ts.home:8090"}, store: core.NewStore(db, t.TempDir(), "torrserver"), users: map[string]local{}}
+	bg := context.Background()
+	if c := m.confOf(bg); c.URL != "http://ts.home:8090" || c.User != "cu" || c.Password != "cp" {
+		t.Fatalf("the config's address with a login: %+v", c)
+	}
+	old, _ := json.Marshal(local{URL: "http://u:p%40ss@anna.home:8090", BackupURL: "http://bu:bp@b.home:8090"})
+	m.store.SetKV(bg, keyOf("anna", false), old)
+	anna := core.WithViewer(bg, core.Viewer{Name: "anna"})
+	c := m.confOf(anna)
+	if c.URL != "http://anna.home:8090" || c.User != "u" || c.Password != "p@ss" || c.Backup == nil ||
+		c.Backup.URL != "http://b.home:8090" || c.Backup.User != "bu" || c.Backup.Password != "bp" {
+		t.Fatalf("kept from before: %+v %+v", c, c.Backup)
+	}
+	if b, _, _ := m.store.KV(bg, keyOf("anna", false)); strings.Contains(string(b), "@anna.home") {
+		t.Fatalf("not stored moved: %s", b)
+	}
+	// saved now
+	post := func(v core.Viewer, body string) int {
+		r := httptest.NewRequest("POST", "/m/torrserver/settings", strings.NewReader(body)).WithContext(core.WithViewer(bg, v))
+		w := httptest.NewRecorder()
+		m.handleSetSettings(w, r)
+		return w.Code
+	}
+	if code := post(core.Viewer{Name: "bob"}, `{"url":"http://x:y@bob.home:8090"}`); code != 200 {
+		t.Fatalf("save: %d", code)
+	}
+	if c := m.confOf(core.WithViewer(bg, core.Viewer{Name: "bob"})); c.URL != "http://bob.home:8090" || c.User != "x" || c.Password != "y" {
+		t.Fatalf("saved: %+v", c)
+	}
+	// a children's profile does not change it
+	if code := post(core.Viewer{Name: "kid", Kids: true}, `{"url":"http://evil.home:8090"}`); code != 403 {
+		t.Fatalf("kids: %d", code)
 	}
 }

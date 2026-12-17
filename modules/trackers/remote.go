@@ -47,8 +47,9 @@ type remote struct {
 
 var remotes = struct {
 	sync.Mutex
-	m map[string]*remote
-}{m: map[string]*remote{}}
+	m        map[string]*remote
+	starting map[string]bool // users whose browser is starting: their slot is held meanwhile
+}{m: map[string]*remote{}, starting: map[string]bool{}}
 
 // loginPaths: where a tracker's login form is (else the site's start page, its «Вход» a click away)
 var loginPaths = map[string]string{
@@ -108,25 +109,44 @@ func reapRemotes() {
 	}
 }
 
+// reserveRemote: a slot for user's browser — theirs open closed first (one per person, any tracker's); the slot is
+// held (counted with the open ones) until releaseRemote, by when the browser is in the list or failed: two starts at
+// once never both pass the check
+func reserveRemote(user string) bool {
+	remotes.Lock()
+	defer remotes.Unlock()
+	for k, x := range remotes.m {
+		if x.user == user {
+			delete(remotes.m, k)
+			if x.ch != nil {
+				go x.ch.stop()
+			}
+		}
+	}
+	if remotes.starting[user] || len(remotes.m)+len(remotes.starting) >= remoteMax {
+		return false
+	}
+	remotes.starting[user] = true
+	return true
+}
+
+func releaseRemote(user string) {
+	remotes.Lock()
+	delete(remotes.starting, user)
+	remotes.Unlock()
+}
+
 func (m *Module) handleRemoteStart(w http.ResponseWriter, r *http.Request) {
 	t, a, ok := m.remoteSide(w, r)
 	if !ok {
 		return
 	}
 	reapRemotes()
-	remotes.Lock()
-	for k, x := range remotes.m { // one per person and tracker: a new start replaces it
-		if x.tracker == t.ID() && x.user == a.user {
-			delete(remotes.m, k)
-			go x.ch.stop()
-		}
-	}
-	busy := len(remotes.m) >= remoteMax
-	remotes.Unlock()
-	if busy {
+	if !reserveRemote(a.user) {
 		core.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "браузер сервера сейчас занят — попробуйте через пару минут"})
 		return
 	}
+	defer releaseRemote(a.user)
 	life, cancel := context.WithTimeout(context.Background(), remoteLife)
 	ch, err := startChrome(life, remoteW, remoteH)
 	if err != nil {

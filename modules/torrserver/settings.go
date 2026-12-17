@@ -36,6 +36,42 @@ func plainBase(u *url.URL) bool {
 		!u.ForceQuery && u.Fragment == "" && !strings.ContainsAny(u.Opaque, "?#")
 }
 
+// splitLogin: an address with a login in it (http://user:pass@host:8090, as some put it) as the address without it
+// and the login apart — TorrServer's login has fields of its own, and an address with one is refused elsewhere
+func splitLogin(raw string) (base, user, pass string, had bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.User == nil {
+		return raw, "", "", false
+	}
+	user = u.User.Username()
+	pass, _ = u.User.Password()
+	u.User = nil
+	return u.String(), user, pass, true
+}
+
+// moveLogins: the logins found in l's addresses moved into its fields (a field set already wins); changed: any
+func moveLogins(l *local) (changed bool) {
+	if base, user, pass, had := splitLogin(l.URL); had {
+		l.URL, changed = base, true
+		if !l.Login || l.User == "" {
+			l.Login, l.User, l.Password = true, user, pass
+		}
+	}
+	if base, _, _, had := splitLogin(l.PublicURL); had {
+		l.PublicURL, changed = base, true
+	}
+	if base, user, pass, had := splitLogin(l.BackupURL); had {
+		l.BackupURL, changed = base, true
+		if l.BackupUser == "" {
+			l.BackupUser, l.BackupPassword = user, pass
+		}
+	}
+	if base, _, _, had := splitLogin(l.BackupPublic); had {
+		l.BackupPublic, changed = base, true
+	}
+	return changed
+}
+
 // errNoAddress: the user has no TorrServer yet
 var errNoAddress = errors.New("TorrServer не задан: Настройки → TorrServer")
 
@@ -92,6 +128,11 @@ func (m *Module) localOf(ctx context.Context, name string, owner bool) local {
 	l = local{}
 	if b, ok, err := m.store.KV(ctx, key); err == nil && ok {
 		json.Unmarshal(b, &l)
+		if moveLogins(&l) { // kept from before logins in addresses were refused: moved once, for good
+			if b, err := json.Marshal(l); err == nil {
+				m.store.SetKV(ctx, key, b)
+			}
+		}
 	}
 	m.mu.Lock()
 	m.users[key] = l
@@ -113,11 +154,17 @@ func (m *Module) confOf(ctx context.Context) conf {
 	if owner {
 		if c.URL == "" {
 			c.URL = m.cfg.URL
+			if base, user, pass, had := splitLogin(c.URL); had { // the config file's address with a login in it
+				c.URL = base
+				if !l.Login && m.cfg.User == "" {
+					c.User, c.Password = user, pass
+				}
+			}
 		}
 		if c.Public == "" {
 			c.Public = m.cfg.PublicURL
 		}
-		if !l.Login {
+		if !l.Login && m.cfg.User != "" {
 			c.User, c.Password = m.cfg.User, m.cfg.Password
 		}
 	}
@@ -167,6 +214,11 @@ func (m *Module) handleSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Module) handleSetSettings(w http.ResponseWriter, r *http.Request) {
+	if v, ok := core.ViewerOf(r.Context()); ok && v.Kids {
+		// a children's profile sees its TorrServer, it does not change it (the address, the login): a parent does
+		core.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "в детском профиле TorrServer не меняется"})
+		return
+	}
 	ctx, ok := whom(w, r)
 	if !ok {
 		return
@@ -189,6 +241,23 @@ func (m *Module) handleSetSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	name, owner := whose(ctx)
 	next := m.localOf(ctx, name, owner)
+	// a login written into an address goes to its own fields (unless those come too)
+	for _, f := range []struct {
+		addr       *string
+		user, pass **string
+	}{{req.URL, &req.User, &req.Pass}, {req.BackupURL, &req.BackupUser, &req.BackupPass}, {req.Public, nil, nil}, {req.BackupPublic, nil, nil}} {
+		if f.addr == nil {
+			continue
+		}
+		base, user, pass, had := splitLogin(strings.TrimSpace(*f.addr))
+		if !had {
+			continue
+		}
+		*f.addr = base
+		if f.user != nil && *f.user == nil {
+			*f.user, *f.pass = &user, &pass
+		}
+	}
 	if req.URL != nil {
 		// not checked from here: the client reaches TorrServer, and shows whether it answers
 		next.URL = strings.TrimRight(strings.TrimSpace(*req.URL), "/")
