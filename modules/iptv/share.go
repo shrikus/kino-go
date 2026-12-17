@@ -1,7 +1,7 @@
 package iptv
 
-// Shared playlists: an admin's playlist marked «общий» (Settings → ТВ) goes to the users an admin shares the TV with
-// (Settings → Пользователи, a user's card), on every device of theirs, next to the device's own. Its address stays
+// Shared playlists: an admin's playlist marked «общий» (Settings → Администрирование → Общие плейлисты ТВ) goes to the users an admin shares the TV with
+// (Settings → Администрирование → Пользователи, a user's card), on every device of theirs, next to the device's own. Its address stays
 // hidden from them: they get its key only, and its streams through the server (a ticket in the link: a box's player
 // has no session) — the m3u8 rewritten so every part of it goes through the server too.
 //

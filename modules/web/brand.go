@@ -2,7 +2,7 @@ package web
 
 // The server's own name and logo: the owner calls the server as they like (the tab's title, the header, the login
 // screen, the home-screen icon) — the product stays KinoGo («О программе»). The config's "web.brand" gives the
-// defaults (a name and a logo file); what an admin saves in Settings → Название и логотип is kept in the module's
+// defaults (a name and a logo file); what an admin saves in Settings → Администрирование → Название и логотип is kept in the module's
 // store and lies over the config as a whole. The page gets them from the server as it is served (static.go): the
 // <title>, the icons and window.KG_BRAND are right before any script runs; the manifest likewise.
 //

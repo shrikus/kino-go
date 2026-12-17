@@ -182,7 +182,7 @@ export function reset() {
 // the device's settings came from elsewhere (another device of the user set its TorrServer): ask again
 window.addEventListener('kg-device', () => reset())
 
-// waits the admin sets (Settings → Таймауты): the file list, a reading of tracks — asked once
+// waits the admin sets (Settings → Администрирование → Таймауты и перезапуск): the file list, a reading of tracks — asked once
 let waits: Promise<{ file_list?: number; probe?: number }> | null = null
 const wait = async (k: 'file_list' | 'probe', def: number): Promise<number> => {
   if (!waits) waits = fetch('/api/tunables/client').then((r) => (r.ok ? r.json() : {}), () => ({}))

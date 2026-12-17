@@ -2,7 +2,7 @@ package web
 
 // Site analytics: the server's owner adds their own counters to the web client's page — Google Analytics (GA4),
 // Yandex Metrika, or any code of their own — with no change to the code. The config's "web.analytics" gives the
-// defaults; what an admin saves in Settings → Аналитика is kept in the module's store and lies over the config as a
+// defaults; what an admin saves in Settings → Администрирование → Аналитика is kept in the module's store and lies over the config as a
 // whole (as the master's settings do). The snippets go before </head> of index.html as it is served; the assets are
 // not touched. The client keeps one URL for all its screens and sends each move between them as a page view itself
 // (client/src/title.ts; window.KG_YM tells it the Metrika counter).

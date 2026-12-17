@@ -552,7 +552,7 @@ export function deviceDoc(): Record<string, unknown> {
   return out
 }
 
-// applyDevice: the device's settings as changed elsewhere (Settings → Пользователи → Мои устройства), taken here now
+// applyDevice: the device's settings as changed elsewhere (Settings → Профиль → Мои устройства), taken here now
 export function applyDevice(settings: Record<string, unknown>) {
   for (const key of deviceParts) {
     if (key in settings) localStorage.setItem('kg_' + key, JSON.stringify(settings[key]))

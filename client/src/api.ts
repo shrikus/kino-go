@@ -850,7 +850,7 @@ export function sizeText(bytes: number) {
 // (switching, logging out, a guest, a pairing code, unlinking a device): ask for the PIN, then send it again with it
 export const needsPin = (e: unknown) => e instanceof ApiError && e.status === 403 && /PIN/.test(e.message)
 
-// Tunable: a timeout or a limit an admin sets (Settings → Таймауты); value — what is in force after a restart
+// Tunable: a timeout or a limit an admin sets (Settings → Администрирование → Таймауты и перезапуск); value — what is in force after a restart
 export type Tunable = {
   key: string; group: string; name: string; hint?: string; kind: 'duration' | 'int'
   default: string; config?: string; value: string; set: boolean

@@ -155,13 +155,13 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
               <span class="ucard__lend-title">Делиться плейлистами ТВ: {tvTo[u.name] ? 'да' : 'нет'}</span>
               <span class="ucard__lend-note">
                 {tvTo[u.name]
-                  ? 'Общие плейлисты (Настройки → ТВ) есть на всех его устройствах. Ссылка на подписку ему не видна: каналы идут через сервер'
+                  ? 'Общие плейлисты (Администрирование → Общие плейлисты ТВ) есть на всех его устройствах. Ссылка на подписку ему не видна: каналы идут через сервер'
                   : 'Включите — общие плейлисты появятся на всех его устройствах, а ссылка на подписку останется скрытой'}
               </span>
             </button>
             <button class={'ucard__lend' + (radioTo[u.name] !== false ? ' ucard__lend--on' : '')} data-f tabIndex={-1} onClick={() => toggleRadio(u.name)}>
               <span class="ucard__lend-title">Радио: {radioTo[u.name] !== false ? 'да' : 'нет'}</span>
-              <span class="ucard__lend-note">Станции сервера (Настройки → Радио)</span>
+              <span class="ucard__lend-note">Станции сервера (Администрирование → Радио сервера)</span>
             </button>
           </>
         ) : null}

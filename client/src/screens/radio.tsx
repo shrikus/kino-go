@@ -31,8 +31,8 @@ export function Radio({ active }: { active: boolean }) {
     <div class="page radio">
       <h1 class="page__title">Радио</h1>
       {!list.stations.length ? (
-        <div class="muted">{list.off ? 'Радио для вас выключено: его включает администратор (Настройки → Пользователи).'
-          : 'Станций пока нет: администратор загружает их список в «Настройки → Радио» (файл JSON).'}</div>
+        <div class="muted">{list.off ? 'Радио для вас выключено: его включает администратор (Настройки → Администрирование → Пользователи).'
+          : 'Станций пока нет: администратор загружает их список в «Настройки → Администрирование → Радио сервера» (файл JSON).'}</div>
       ) : null}
       {list.genres.length ? (
         <div class="tabsrow radio__genres" data-line>

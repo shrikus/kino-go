@@ -1,6 +1,6 @@
 package core
 
-// Timeouts and limits an admin sets in Settings → Таймауты: each is a field of a module's config, and the admin's
+// Timeouts and limits an admin sets in Settings → Администрирование → Таймауты и перезапуск: each is a field of a module's config, and the admin's
 // value lies over the config file's, which lies over the module's own default. They are kept in the core's store
 // ("tune/<module>.<path>") and laid over the module's config section when it starts (Host.Config) — applied by a
 // restart of the server (the button next to them; systemd starts it again). "client" ones go to the web client.

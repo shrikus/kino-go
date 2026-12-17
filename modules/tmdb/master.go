@@ -34,5 +34,5 @@ func SetMaster(f func(ctx context.Context, upstream string) ([]byte, error)) {
 
 func theMaster() *way { return master.Load() }
 
-// errNoMaster: no master set (Settings → Мастер-база)
-var errNoMaster = errors.New("каталог: мастер-база не настроена — Настройки → Мастер-база")
+// errNoMaster: no master set (Settings → Администрирование → Мастер-база)
+var errNoMaster = errors.New("каталог: мастер-база не настроена — Настройки → Администрирование → Мастер-база")

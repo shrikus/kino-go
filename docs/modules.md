@@ -95,7 +95,7 @@ answers are cached (the cache's `kinoapi` namespace, `api.Card` and `api.Short` 
 search finds go into the local index, the tracks read go into the `torrserver_*` tables.
 
 - **A key, no anonymous reads.** The server goes with its own API key (`kino_live_…`, made by a kinoapi admin in
-  «Управление ключами»; `X-API-Key`). Settings → Мастер-база, or the config's `kinoapi` section.
+  «Управление ключами»; `X-API-Key`). Settings → Администрирование → Мастер-база, or the config's `kinoapi` section.
 - **The catalog** (`kinodb`): `/titles/by/{tmdb|kinopoisk}/…` with its credits, seasons and episodes, skip markers,
   `/titles/search`, `/people`, `/releases/calendar`, `/tv/{id}/schedule` — laid into the client's shapes
   (`kinodb.Card`, `TitlePage`). A title is the client's by TMDB id, or "kp-<id>" when Kinopoisk alone knows it.

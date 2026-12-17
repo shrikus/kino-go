@@ -189,11 +189,11 @@ function Clock() {
 }
 
 // Who: the user this device is now (the Gate's state: a new picture shows at once) — their picture and name; a click
-// opens Settings → Пользователи
+// opens Settings → Профиль
 function Who({ me }: { me?: { name: string; guest: boolean; avatar?: string } }) {
   if (!me) return null
   return (
-    <button class="topbar__who" data-f tabIndex={-1} onClick={() => openSettings('access')} title="Пользователи">
+    <button class="topbar__who" data-f tabIndex={-1} onClick={() => openSettings('access')} title="Профиль">
       <Avatar spec={me.avatar} name={me.name} size={2.2} />
       <span class="topbar__who-name">{me.guest ? 'Гость' : me.name}</span>
     </button>
@@ -390,7 +390,7 @@ function Gate() {
       {pairCode && !state.user?.guest ? <PairConfirm code={pairCode} onClose={(ok) => { setPairCode(''); if (ok) flashPaired() }} /> : null}
       {pairCode && state.user?.guest ? (
         <Modal title="Подключить устройство" onClose={() => setPairCode('')}>
-          <div>Гость не может подтвердить вход другого устройства. Войдите под своим именем (Настройки → Пользователи) и
+          <div>Гость не может подтвердить вход другого устройства. Войдите под своим именем (Настройки → Профиль) и
             отсканируйте код ещё раз.</div>
           <div class="settings__buttons"><Button primary autofocus onClick={() => setPairCode('')}>Понятно</Button></div>
         </Modal>

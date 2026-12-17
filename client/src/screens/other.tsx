@@ -272,7 +272,7 @@ function CatalogTable({ c, master }: { c: Awaited<ReturnType<typeof api.kinodbSt
     ...(master !== undefined ? [{ key: 'master', label: 'Мастер-база',
       state: !master || !master.on ? 'не настроена' : master.status.error || c.error ? 'ошибка' : 'работает',
       cls: !master || !master.on || master.status.error || c.error ? 'bad' : 'ok',
-      note: !master || !master.on ? 'Настройки → Мастер-база: адрес и ключ API' : master.status.error || c.error || master.url.replace(/^https?:[/][/]/, ''),
+      note: !master || !master.on ? 'Администрирование → Мастер-база: адрес и ключ API' : master.status.error || c.error || master.url.replace(/^https?:[/][/]/, ''),
       action: { label: 'Настроить', run: () => go({ name: 'settings', section: 'sync' }) } }] : []),
   ]
   return (

@@ -37,8 +37,10 @@ export interface Launch {
   fileOf?: string // the torrent that file is of: a release updated since (a new .torrent) numbers its files anew
 }
 
-// SettingsSection: a page of the Settings
-export type SettingsSection = 'interface' | 'player' | 'releases' | 'torrserver' | 'trackers' | 'sync' | 'tv' | 'radio' | 'ratings' | 'access' | 'telegram' | 'brand' | 'analytics' | 'other'
+// SettingsSection: a page of the Settings. 'admin' — Администрирование, the admins' own page; the sections after it
+// are its pages (an admin's only: the server refuses the others anyway)
+export type SettingsSection = 'interface' | 'player' | 'releases' | 'torrserver' | 'trackers' | 'tv' | 'radio' | 'ratings' | 'access' | 'telegram' | 'other'
+  | 'admin' | 'users' | 'sync' | 'tgbot' | 'brand' | 'analytics' | 'sites' | 'probewalk' | 'tvshared' | 'stations' | 'tuning'
 
 // Category: a catalog section of the side menu
 export type Category = 'movie' | 'tv' | 'cartoons' | 'anime'

@@ -26,9 +26,9 @@ type Config struct {
 	Dir        string `json:"dir"`
 	TorrServer string `json:"torrserver"`
 	Init       int    `json:"init"`
-	// Analytics: the counters on the client's page (analytics.go); Settings → Аналитика lies over them
+	// Analytics: the counters on the client's page (analytics.go); Settings → Администрирование → Аналитика lies over them
 	Analytics Analytics `json:"analytics"`
-	// Brand: the server's name and logo (brand.go); Settings → Название и логотип lies over them
+	// Brand: the server's name and logo (brand.go); Settings → Администрирование → Название и логотип lies over them
 	Brand BrandConfig `json:"brand"`
 }
 

@@ -1,4 +1,4 @@
-// Package radio: internet radio — a list of stations an admin loads once (Settings → Радио: a JSON file, Radio
+// Package radio: internet radio — a list of stations an admin loads once (Settings → Администрирование → Радио сервера: a JSON file, Radio
 // Record's own list or a plain one), the same for every user of the server. The server keeps the list, hands its
 // stations' logos from its cache, and passes an http stream through itself: a page on https may not play http. A
 // station's stream is passed only for a station on the list (the server is no open proxy).
@@ -165,7 +165,7 @@ func (m *Module) handleList(w http.ResponseWriter, r *http.Request) {
 		Stream  string   `json:"stream"`
 	}
 	list := []out{}
-	if !m.on(r.Context()) { // switched off for this user (Settings → Пользователи)
+	if !m.on(r.Context()) { // switched off for this user (Settings → Администрирование → Пользователи)
 		w.Header().Set("Cache-Control", "no-store")
 		core.WriteJSON(w, 200, map[string]any{"stations": list, "genres": []string{}, "off": true})
 		return

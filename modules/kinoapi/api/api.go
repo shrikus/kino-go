@@ -58,8 +58,8 @@ func Base() string {
 }
 
 var (
-	// ErrOff: no master set (Настройки → Мастер-база)
-	ErrOff = errors.New("мастер-база не настроена — Настройки → Мастер-база")
+	// ErrOff: no master set (Настройки → Администрирование → Мастер-база)
+	ErrOff = errors.New("мастер-база не настроена — Настройки → Администрирование → Мастер-база")
 	// ErrNotFound: the master has no such thing (404)
 	ErrNotFound = errors.New("not found")
 )

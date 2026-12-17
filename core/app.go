@@ -72,7 +72,7 @@ func New(ctx context.Context, cfg *Config, log *slog.Logger) (*App, error) {
 		return nil, fmt.Errorf("database: %w", err)
 	}
 	fileCache := cfg.Cache
-	tuneCache(ctx, &App{cfg: cfg, db: db}) // Settings → Таймауты → Кеш over the config's
+	tuneCache(ctx, &App{cfg: cfg, db: db}) // Settings → Администрирование → Таймауты и перезапуск over the config's
 	// the cache in its own database beside its files (cachedb.go: moved out of kino.db once)
 	c, cacheDB, err := openCache(ctx, db, filepath.Join(cfg.DataDir, "cache"), cfg.Cache, log.With("part", "cache"))
 	if err != nil {

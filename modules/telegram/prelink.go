@@ -1,6 +1,6 @@
 package telegram
 
-// An admin links an existing account to a Telegram they know (Settings → Пользователи → a user → Telegram): by its
+// An admin links an existing account to a Telegram they know (Settings → Администрирование → Пользователи → a user → Telegram): by its
 // numeric id at once, or by its @username in advance — a pre-link. Whoever with that username Starts the bot first is
 // bound to the account by their id (usernames change; the id does not) and logs in without a request; the admins hear
 // of it in the bot.

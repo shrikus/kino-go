@@ -1,15 +1,17 @@
 // The login. The first visit (from the home network) sets the admin's password and whether guests may come in; later
 // a device logs in with a name and a password — once: the server keeps the session for good, and the device
-// remembers every user who logged in on it (switching between them asks for no password: Settings → Пользователи →
+// remembers every user who logged in on it (switching between them asks for no password: Settings → Профиль →
 // «Сменить пользователя»). A guest comes in with a button when an admin allowed it. Beside the form: a QR code to log
 // in from a phone (no password typed with a remote). With the Telegram bot set up (modules/telegram): «Войти через
 // Telegram» — a known Telegram logs in at once, a new one becomes a request an admin lets in.
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, needsPin, type AuthState } from '../api'
 import { Button, PinAsk, SecretInput } from '../ui/parts'
 import { PairShow } from '../ui/pair'
 import { TgWait } from '../ui/telegram'
 import { BrandLogo } from '../brand'
+import { focus, focused } from '../nav'
+import { isTV } from '../platform'
 
 export function Login({ state, onDone }: { state: AuthState; onDone: () => void }) {
   const [pinFor, setPinFor] = useState(false) // a guest from a children's profile: the parents' PIN first
@@ -25,9 +27,18 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
   }
   const [tg, setTg] = useState(false) // the server's bot is on
   const [tgOpen, setTgOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!state.setup) api.tgState().then((x) => setTg(x.on), () => setTg(false))
   }, [])
+  // the bot's answer comes after the screen took its focus (the name): on a TV the Telegram button takes it, unless
+  // the viewer has moved on already (a computer keeps the name, to type in)
+  useEffect(() => {
+    if (!tg || !isTV || !box.current) return
+    const first = box.current.querySelector<HTMLElement>('.login__input')
+    const cur = focused()
+    if (!cur || cur === first) focus(box.current.querySelector<HTMLElement>('[data-autofocus]'))
+  }, [tg])
   const [name, setName] = useState(state.setup ? 'admin' : '')
   const [pw, setPw] = useState('')
   const [pw2, setPw2] = useState('')
@@ -65,7 +76,7 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
   return (
     <main class="screen active">
       <div class="login">
-        <div class="login__box">
+        <div class="login__box" ref={box}>
           <BrandLogo />
           {setup && !state.setup_allowed ? (
             <>
@@ -89,12 +100,13 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
           ) : (
             <>
               <h1 class="login__title">Вход</h1>
-              {field('Имя', name, setName, 'text', true)}
+              {/* first, above the fields: with a remote, Down onto the password opens the on-screen keyboard */}
+              {tg ? <Button primary autofocus onClick={() => setTgOpen(true)}>Войти через Telegram</Button> : null}
+              {field('Имя', name, setName, 'text', !tg)}
               {field('Пароль', pw, setPw, 'password')}
               {error ? <div class="error">{error}</div> : null}
-              <Button primary onClick={submit}>{busy ? '…' : 'Войти'}</Button>
+              <Button primary={!tg} onClick={submit}>{busy ? '…' : 'Войти'}</Button>
               {state.guest ? <Button onClick={guestIn}>Войти гостем</Button> : null}
-              {tg ? <Button onClick={() => setTgOpen(true)}>Войти через Telegram</Button> : null}
               {tgOpen ? (
                 <TgWait title="Вход через Telegram" start={api.tgLoginStart} poll={api.tgLoginPoll}
                   onOk={onDone} onClose={() => setTgOpen(false)} />

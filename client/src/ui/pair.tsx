@@ -68,7 +68,7 @@ export function PairShow({ onDone }: { onDone: () => void }) {
       <QR text={link} size={260} />
       <div class="pair__text">
         <div class="pair__title">Войти с телефона</div>
-        <div class="muted">Наведите камеру телефона, где вы уже вошли в {brand().name}, или введите код там: Настройки → Пользователи → Мои устройства →
+        <div class="muted">Наведите камеру телефона, где вы уже вошли в {brand().name}, или введите код там: Настройки → Профиль → Мои устройства →
           «Подключить по коду».</div>
         <div class="pair__code">{spaced(p.code)}</div>
       </div>

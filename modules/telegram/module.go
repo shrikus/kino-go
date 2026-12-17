@@ -1,11 +1,11 @@
 // Package telegram: signing up and logging in through the server's own Telegram bot. A device's login screen shows a
 // link to the bot (and a QR code of it, for a TV); a person taps Start, and the bot tells the server who they are:
 // one whose Telegram is linked to a user logs the device in as them; anybody else leaves a request that an admin lets
-// in or turns down — in the bot (admins who linked their Telegram get it with buttons) or in Settings → Telegram. A
+// in or turns down — in the bot (admins who linked their Telegram get it with buttons) or in Settings → Администрирование → Пользователи. A
 // user let in is a regular user (an admin can rename them, give a password). Logged-in users link their own Telegram
 // in Settings (admins do, to get the requests). The password login stays as it is.
 //
-// The bot is the owner's: made in @BotFather, its token given in Settings → Telegram (or the config) and kept on the
+// The bot is the owner's: made in @BotFather, its token given in Settings → Администрирование → Telegram-бот (or the config) and kept on the
 // server. It asks Telegram for its updates (long polling: a server at home has no address Telegram could call).
 //
 //	GET  /api/auth/telegram            {"on", "bot"}  the login screen: the bot is on (open)
@@ -43,13 +43,13 @@ import (
 func init() { core.Register("telegram", func() core.Module { return &Module{} }) }
 
 // Config: the module's section. Its "enabled" is the core's (false — no module at all), so the bot has no switch of
-// its own here: a token in the config turns the login on, Settings → Telegram can turn it off.
+// its own here: a token in the config turns the login on, Settings → Администрирование → Telegram-бот can turn it off.
 type Config struct {
 	Token   string `json:"token"`    // the bot's token from @BotFather: a secret
 	APIBase string `json:"api_base"` // the Bot API's address: tests only (a fake one); empty — Telegram's own
 }
 
-// settings: what an admin saved in Settings → Telegram — over the config's token as a whole
+// settings: what an admin saved in Settings → Администрирование → Telegram-бот — over the config's token as a whole
 type settings struct {
 	Enabled bool   `json:"enabled"`
 	Token   string `json:"token"`

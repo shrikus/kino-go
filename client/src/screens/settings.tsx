@@ -341,15 +341,34 @@ const fastToggle = tsToggles[0] // ResponsiveMode: shown first (or its warning i
 
 const imgQualities: Option<string>[] = [{ label: 'Низкое', value: 'low' }, { label: 'Среднее (по экрану)', value: 'mid' }, { label: 'Высокое (по умолчанию)', value: 'high' }]
 
-const sectionOrder: SettingsSection[] = ['interface', 'player', 'releases', 'torrserver', 'trackers', 'sync', 'tv', 'radio', 'ratings', 'access', 'telegram', 'brand', 'analytics', 'other']
+// the Settings' own pages (everybody's), then Администрирование (admins) and its pages
+const sectionOrder: SettingsSection[] = ['interface', 'player', 'releases', 'torrserver', 'trackers', 'tv', 'radio', 'ratings', 'access', 'telegram', 'admin', 'other']
+const adminOrder: SettingsSection[] = ['users', 'sync', 'tgbot', 'brand', 'analytics', 'sites', 'probewalk', 'tvshared', 'stations', 'tuning']
+const isAdminPage = (id?: SettingsSection) => !!id && (id === 'admin' || adminOrder.includes(id))
 const sectionTitles: Record<SettingsSection, string> = {
   interface: 'Интерфейс', player: 'Плеер', releases: 'Раздачи', torrserver: 'TorrServer', trackers: 'Трекеры', tv: 'ТВ', radio: 'Радио',
-  ratings: 'Картинки', sync: 'Мастер-база', access: 'Пользователи', telegram: 'Telegram', brand: 'Название и логотип', analytics: 'Аналитика', other: 'О программе',
+  ratings: 'Картинки', access: 'Профиль', telegram: 'Telegram', other: 'О программе',
+  admin: 'Администрирование', users: 'Пользователи', sync: 'Мастер-база', tgbot: 'Telegram-бот', brand: 'Название и логотип',
+  analytics: 'Аналитика', sites: 'Адреса трекеров', probewalk: 'Обход дорожек', tvshared: 'Общие плейлисты ТВ', stations: 'Радио сервера',
+  tuning: 'Таймауты и перезапуск',
 }
 const sectionHints: Record<SettingsSection, string> = {
   interface: 'Вид, тема, размер, анимация', player: 'Плеер приставки, буфер перед стартом, дорожки, субтитры',
   releases: 'Качество, сиды, оригинальная озвучка, 3D', torrserver: 'Мой и этого устройства; кеш, предзагрузка, лимиты',
-  trackers: 'Какие включены, аккаунты; индекс в поиске, ожидание трекеров', tv: 'Плейлисты IPTV этого устройства: каналы и программа передач', radio: 'Станции интернет-радио сервера: список в файле JSON', sync: 'Откуда сервер берёт каталог, раздачи и дорожки: адрес мастер-базы, e-mail и пароль', access: 'Кто смотрит, пароль, мои устройства; у администратора — все пользователи и их трекеры', ratings: 'Качество постеров и кадров', telegram: 'Вход через Telegram-бота сервера: свой Telegram; у администратора — бот и заявки новых людей', brand: 'Как называется этот сервер: название во вкладке, в меню и на экране входа, свой логотип', analytics: 'Счётчики посещений на странице сервера: Google Analytics, Яндекс Метрика, свой код', other: 'Версия, сброс настроек; кеш и перезапуск сервера',
+  trackers: 'Какие включены, аккаунты; индекс в поиске', tv: 'Плейлисты IPTV этого устройства: каналы и программа передач',
+  radio: 'Станции интернет-радио сервера', access: 'Кто смотрит, картинка, пароль, мои устройства',
+  ratings: 'Качество постеров и кадров', telegram: 'Свой Telegram: вход через бота сервера', other: 'Версия, сброс настроек',
+  admin: 'Всё, что настраивает администратор: пользователи и заявки, мастер-база, бот, название, аналитика, трекеры, таймауты',
+  users: 'Все пользователи, их трекеры и устройства; заявки через Telegram',
+  sync: 'Откуда сервер берёт каталог, раздачи и дорожки: адрес мастер-базы и ключ API',
+  tgbot: 'Свой бот сервера для входа через Telegram: токен, кто привязан',
+  brand: 'Как называется этот сервер: название во вкладке, в меню и на экране входа, свой логотип',
+  analytics: 'Счётчики посещений на странице сервера: Google Analytics, Яндекс Метрика, свой код',
+  sites: 'С какого адреса (зеркала) сервер ходит на каждый трекер',
+  probewalk: 'Сервер сам читает дорожки раздач через мой TorrServer: когда, сколько, трафик',
+  tvshared: 'Мои плейлисты ТВ, общие для пользователей, с которыми вы делитесь ТВ',
+  stations: 'Список станций сервера: загрузить файл JSON, очистить',
+  tuning: 'Ожидание трекеров и мастер-базы, кеш сервера, перезапуск сервера',
 }
 
 export function Settings({ section, active = true }: { section?: SettingsSection; active?: boolean }) {
@@ -392,6 +411,19 @@ export function Settings({ section, active = true }: { section?: SettingsSection
   useEffect(() => {
     api.auth().then((a) => { setAuth(a); setAuthDone(true) }, () => setAuthDone(true))
   }, [])
+  const admin = !!(auth && auth.user && auth.user.admin)
+  // what waits for an admin in Администрирование: Telegram's requests, a master not set or failing (its red dot)
+  const [adminAlert, setAdminAlert] = useState({ requests: 0, master: false })
+  useEffect(() => {
+    if (!admin || (section && section !== 'admin')) return
+    api.tgAdmin().then((a) => setAdminAlert((x) => ({ ...x, requests: a.requests.length })), () => {})
+    api.masterSettings().then((m) => setAdminAlert((x) => ({ ...x, master: !m.on || !!m.status.error })), () => {})
+  }, [admin, section])
+  const adminDot = (id: SettingsSection) => (id === 'admin' ? adminAlert.requests > 0 || adminAlert.master
+    : id === 'users' ? adminAlert.requests > 0 : id === 'sync' ? adminAlert.master : false)
+  // toAdmin: a line in a section of one's own that leads to the admins' part of it (admins only)
+  const toAdmin = (id: SettingsSection, descr: string) => (admin
+    ? <Param name={'Администрирование · ' + sectionTitles[id]} descr={descr} onClick={() => go({ name: 'settings', section: id })} /> : null)
   const [dts, setDts] = useState<DeviceTS>(deviceTS.get)
   // the TorrServer this device uses (its own, else the shared one), as this device reaches it: does it answer, and
   // its own settings (cache, preload, connections…)
@@ -545,19 +577,29 @@ export function Settings({ section, active = true }: { section?: SettingsSection
 
   return (
     <div class="page settings">
-      <h1 class="page__title">{section ? 'Настройки · ' + sectionTitles[section] : 'Настройки'}</h1>
+      <h1 class="page__title">{section ? 'Настройки · ' + (section !== 'admin' && isAdminPage(section) ? 'Администрирование · ' : '') + sectionTitles[section] : 'Настройки'}</h1>
       {!section ? <HealthNotes /> : null}
       {!section ? (
         <div class="params">
           {sectionOrder.filter((id) => (!(auth && auth.user && auth.user.kids) || id === 'interface' || id === 'access')
-            && !(id === 'tv' && auth && auth.user && auth.user.guest)
+            && !(id === 'tv' && auth && auth.user && auth.user.guest) // a guest has no TV (the server refuses playlists)
             && !(id === 'telegram' && auth && auth.user && auth.user.guest)
-            && ((id !== 'sync' && id !== 'analytics' && id !== 'brand') || !!(auth && auth.user && auth.user.admin))).map((id) => ( // a guest has no TV (the server refuses playlists)
-            <Param key={id} name={sectionTitles[id]} descr={sectionHints[id]} alert={sectionAlert(id, health)}
+            && (id !== 'admin' || admin)).map((id) => (
+            <Param key={id} name={sectionTitles[id]} descr={sectionHints[id]} alert={sectionAlert(id, health) || adminDot(id)}
               onClick={() => go({ name: 'settings', section: id })} />
           ))}
         </div>
       ) : null}
+      {/* Администрирование: its pages (admins; another user who got here sees only that it is not theirs) */}
+      {section === 'admin' && admin ? (
+        <div class="params">
+          {adminOrder.map((id) => (
+            <Param key={id} name={sectionTitles[id]} descr={sectionHints[id]} alert={adminDot(id)}
+              onClick={() => go({ name: 'settings', section: id })} />
+          ))}
+        </div>
+      ) : null}
+      {isAdminPage(section) && authDone && !admin ? <div class="params"><div class="uadmin__hint muted">Только для администратора</div></div> : null}
       {note ? <Layered><div class="settings__note">{note}</div></Layered> : null}
 
       {section === 'interface' ? (
@@ -837,7 +879,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
             ) : null}
             </>
           ) : null}
-          {auth && auth.user && auth.user.admin && !ts.error ? <ProbeWalkParams pick={pick} /> : null}
+          {toAdmin('probewalk', 'Сервер сам читает дорожки раздач через мой TorrServer')}
           <div class="params__title">На этом устройстве — вместо моего</div>
           <Param name="Свой TorrServer" value={dts.url || 'Нет — мой'}
             descr={dts.url ? (!own || (!own.version && !own.error) ? 'Проверяю…' : own.error ? 'Не отвечает отсюда: ' + own.error : 'Работает, ' + own.version)
@@ -934,37 +976,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
               }, (e) => flash(String(e.message || e)))} />
             </div>
           ))}
-          {auth && auth.user && auth.user.admin ? (
-            <>
-              <div class="params__title">Адреса сайтов</div>
-              {accounts.map((a) => (
-                <Param key={a.id} name={a.name} value={host(a.site)} warn={a.enabled && !a.healthy}
-                  descr={a.enabled && !a.healthy ? 'Не отвечает — выберите другой адрес (сам переключается на работающее зеркало)' : 'Если сайт ляжет, KinoGo сам переключится на работающее зеркало; здесь — вручную'}
-                  onClick={async () => {
-                    // every known address asked from the server first (where searches go from): which answer now
-                    flash('Проверяю адреса ' + a.name + '…')
-                    const states = await api.trackerSites(a.id).catch(() => [])
-                    const mark = (m: string) => {
-                      const st = states.find((x) => x.site === m)
-                      return !st ? '' : st.state === 'ok' ? ' — ✓ ' + st.ms + ' мс' : st.state === 'cloudflare' ? ' — Cloudflare (проверка «я не робот»)' : ' — ✗ не отвечает'
-                    }
-                    const options: Option<string>[] = (a.mirrors || []).map((m) => ({ label: host(m) + mark(m), value: m }))
-                    if (!options.some((o) => o.value === a.site)) options.unshift({ label: host(a.site) + mark(a.site), value: a.site })
-                    options.push({ label: 'Свой адрес…', value: '?' }, { label: 'По умолчанию', value: '' })
-                    pick(a.name + ': адрес сайта', options, a.site, (v) => {
-                      const apply = (site: string) => api.setTrackerSite(a.id, site).then((r) => {
-                        setAccounts((list) => list && list.map((x) => (x.id === r.id ? r : x)))
-                        window.dispatchEvent(new Event('kg-health'))
-                        flash(a.name + ': ' + host(r.site))
-                      }, (e) => flash(String(e.message || e)))
-                      if (v !== '?') return apply(v)
-                      setAsk({ kind: 'input', title: a.name + ': свой адрес', value: a.site, hint: 'Например, https://kinozal.guru/',
-                        onSave: async (x) => { await apply(x); return '' } })
-                    })
-                  }} />
-              ))}
-            </>
-          ) : null}
+          {toAdmin('sites', 'С какого адреса (зеркала) сервер ходит на каждый трекер')}
           {accounts.some((a) => a.private && a.enabled) ? (
             <>
               <div class="params__title">Проверка дорожек</div>
@@ -984,6 +996,42 @@ export function Settings({ section, active = true }: { section?: SettingsSection
 
         </>
       ) : null}
+
+
+      {section === 'sites' && admin ? (
+        !accounts ? <div class="params"><Spinner /></div> : (
+          <div class="params">
+            <div class="uadmin__hint muted">Если сайт ляжет, KinoGo сам переключится на работающее зеркало; здесь адрес выбирается вручную.</div>
+            {accounts.map((a) => (
+              <Param key={a.id} name={a.name} value={host(a.site)} warn={a.enabled && !a.healthy}
+                descr={a.enabled && !a.healthy ? 'Не отвечает — выберите другой адрес' : 'Нажмите, чтобы проверить адреса и выбрать другой'}
+                onClick={async () => {
+                  // every known address asked from the server first (where searches go from): which answer now
+                  flash('Проверяю адреса ' + a.name + '…')
+                  const states = await api.trackerSites(a.id).catch(() => [])
+                  const mark = (m: string) => {
+                    const st = states.find((x) => x.site === m)
+                    return !st ? '' : st.state === 'ok' ? ' — ✓ ' + st.ms + ' мс' : st.state === 'cloudflare' ? ' — Cloudflare (проверка «я не робот»)' : ' — ✗ не отвечает'
+                  }
+                  const options: Option<string>[] = (a.mirrors || []).map((m) => ({ label: host(m) + mark(m), value: m }))
+                  if (!options.some((o) => o.value === a.site)) options.unshift({ label: host(a.site) + mark(a.site), value: a.site })
+                  options.push({ label: 'Свой адрес…', value: '?' }, { label: 'По умолчанию', value: '' })
+                  pick(a.name + ': адрес сайта', options, a.site, (v) => {
+                    const apply = (site: string) => api.setTrackerSite(a.id, site).then((r) => {
+                      setAccounts((list) => list && list.map((x) => (x.id === r.id ? r : x)))
+                      window.dispatchEvent(new Event('kg-health'))
+                      flash(a.name + ': ' + host(r.site))
+                    }, (e) => flash(String(e.message || e)))
+                    if (v !== '?') return apply(v)
+                    setAsk({ kind: 'input', title: a.name + ': свой адрес', value: a.site, hint: 'Например, https://kinozal.guru/',
+                      onSave: async (x) => { await apply(x); return '' } })
+                  })
+                }} />
+            ))}
+          </div>
+        )
+      ) : null}
+      {section === 'probewalk' && admin ? <div class="params"><ProbeWalkParams pick={pick} /></div> : null}
 
       {section === 'access' ? (
         <>
@@ -1005,6 +1053,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
             <Param name="Выйти на этом устройстве" descr={auth.accounts.length > 1 ? 'Останутся другие, кто входил здесь' : ''}
               onClick={() => api.authLogout().then(() => location.reload())} />
           ) : null}
+          {toAdmin('users', 'Все пользователи, их трекеры и устройства; заявки через Telegram')}
 
         </div>
       ) : <Spinner />}
@@ -1028,21 +1077,37 @@ export function Settings({ section, active = true }: { section?: SettingsSection
           avatars={auth.avatars || {}} current={auth.user.name} other={!home}
           onPick={(n) => { setWho(false); if (n !== auth.user!.name) leave('Выйти из детского профиля: смотреть как ' + n, (pin) => switchTo(n, pin)) }} onOther={() => { setWho(false); setAsk({ kind: 'login' }) }} onClose={() => setWho(false)} />
       ) : null}
-      {section === 'access' && auth && auth.user && auth.user.admin ? (
+      {section === 'users' && auth && admin ? (
         <>
-          <div class="params__title">Все пользователи</div>
+          <TelegramSettings flash={flash} ask={setAsk} admin part="requests" />
           <UsersAdmin auth={auth} onAuth={() => api.auth().then(setAuth, () => {})} flash={flash} />
         </>
       ) : null}
 
-      {section === 'tv' ? <TvSettings flash={flash} admin={!!(auth && auth.user && auth.user.admin)} /> : null}
-      {section === 'radio' ? <RadioSettings flash={flash} admin={!!(auth && auth.user && auth.user.admin)} /> : null}
-      {section === 'sync' && auth && auth.user && auth.user.admin ? <MasterSettings flash={flash} ask={setAsk} /> : null}
-      {section === 'telegram' && auth && auth.user && !auth.user.guest && !kidsLocked ? (
-        <TelegramSettings flash={flash} ask={setAsk} admin={!!auth.user.admin} />
+      {section === 'tv' ? (
+        <>
+          <TvSettings flash={flash} admin={admin} />
+          {admin ? <div class="params">{toAdmin('tvshared', 'Какие из моих плейлистов общие для пользователей')}</div> : null}
+        </>
       ) : null}
-      {section === 'brand' && auth && auth.user && auth.user.admin ? <BrandSettings flash={flash} ask={setAsk} /> : null}
-      {section === 'analytics' && auth && auth.user && auth.user.admin ? <AnalyticsSettings flash={flash} ask={setAsk} /> : null}
+      {section === 'tvshared' && admin ? <TvShared flash={flash} /> : null}
+      {section === 'radio' ? (
+        <>
+          <RadioSettings admin={admin} />
+          {admin ? <div class="params">{toAdmin('stations', 'Загрузить список станций (файл JSON), очистить')}</div> : null}
+        </>
+      ) : null}
+      {section === 'stations' && admin ? <RadioStations flash={flash} /> : null}
+      {section === 'sync' && admin ? <MasterSettings flash={flash} ask={setAsk} /> : null}
+      {section === 'telegram' && auth && auth.user && !auth.user.guest && !kidsLocked ? (
+        <>
+          <TelegramSettings flash={flash} ask={setAsk} admin={admin} part="me" />
+          {admin ? <div class="params">{toAdmin('tgbot', 'Токен бота, кто привязан; заявки — в «Пользователи»')}</div> : null}
+        </>
+      ) : null}
+      {section === 'tgbot' && admin ? <TelegramSettings flash={flash} ask={setAsk} admin part="bot" /> : null}
+      {section === 'brand' && admin ? <BrandSettings flash={flash} ask={setAsk} /> : null}
+      {section === 'analytics' && admin ? <AnalyticsSettings flash={flash} ask={setAsk} /> : null}
 
       {section === 'ratings' ? (
         <>
@@ -1087,8 +1152,8 @@ export function Settings({ section, active = true }: { section?: SettingsSection
       ) : null}
 
       {menuOpen ? <MenuEditor onClose={() => setMenuOpen(false)} onChange={(p) => set(p)} /> : null}
-      {/* the server's timeouts and limits, each in the section of what it is about (admins; Tuning) */}
-      {auth && auth.user && auth.user.admin && section ? <Tuning section={section} flash={flash} ask={setAsk} /> : null}
+      {/* the server's timeouts and limits, and its restart (admins) */}
+      {section === 'tuning' && admin ? <Tuning flash={flash} ask={setAsk} /> : null}
       {ratingsOpen ? (
         <Modal settings title="Показывать рейтинги" onClose={() => setRatingsOpen(false)}>
           {ratingSites.map((x) => {
@@ -1379,8 +1444,21 @@ function radioCompact(text: string): string {
   }
 }
 
-// RadioSettings: the server's stations — how many, the file that brings them (an admin's), clearing them
-function RadioSettings({ flash, admin }: { flash: (t: string) => void; admin: boolean }) {
+// RadioSettings: the server's stations as a viewer sees them — how many, and the way to Радио
+function RadioSettings({ admin }: { admin: boolean }) {
+  const [count, setCount] = useState<number | null>(null)
+  useEffect(() => { api.radioStations().then((r) => setCount(r.stations.length), () => setCount(0)) }, [])
+  return (
+    <div class="params">
+      <Param name="Станции" value={count === null ? '…' : String(count)} descr="Список станций сервера, один на всех пользователей · открыть Радио"
+        onClick={() => go({ name: 'radio' })} />
+      {!admin ? <div class="muted">Список станций загружает администратор.</div> : null}
+    </div>
+  )
+}
+
+// RadioStations: the server's stations (Администрирование → Радио сервера): the file that brings them, clearing them
+function RadioStations({ flash }: { flash: (t: string) => void }) {
   const [count, setCount] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const input = useRef<HTMLInputElement>(null)
@@ -1401,23 +1479,19 @@ function RadioSettings({ flash, admin }: { flash: (t: string) => void; admin: bo
     <div class="params">
       <Param name="Станции" value={count === null ? '…' : String(count)} descr="Список станций сервера, один на всех пользователей · открыть Радио"
         onClick={() => go({ name: 'radio' })} />
-      {admin ? (
-        <>
-          <Param name="Загрузить список" value={busy ? 'загружаю…' : undefined}
-            descr="Файл JSON: список Radio Record (stations.json) или свой — [{title, stream, logo, genre}]. Заменяет прежний. Логотипы кешируются на сервере, http-потоки идут через него по https"
-            onClick={() => input.current?.click()} />
-          {count ? <Param name="Очистить" descr="Убрать все станции" onClick={() => api.radioClear().then(() => { setCount(0); flash('Станции убраны') }, () => {})} /> : null}
-          <input type="file" accept=".json,application/json" ref={input} hidden
-            onChange={(e) => { const t = e.target as HTMLInputElement; const f = t.files && t.files[0]; if (f) load(f); t.value = '' }} />
-        </>
-      ) : <div class="muted">Список станций загружает администратор.</div>}
+      <Param name="Загрузить список" value={busy ? 'загружаю…' : undefined}
+        descr="Файл JSON: список Radio Record (stations.json) или свой — [{title, stream, logo, genre}]. Заменяет прежний. Логотипы кешируются на сервере, http-потоки идут через него по https"
+        onClick={() => input.current?.click()} />
+      {count ? <Param name="Очистить" descr="Убрать все станции" onClick={() => api.radioClear().then(() => { setCount(0); flash('Станции убраны') }, () => {})} /> : null}
+      <input type="file" accept=".json,application/json" ref={input} hidden
+        onChange={(e) => { const t = e.target as HTMLInputElement; const f = t.files && t.files[0]; if (f) load(f); t.value = '' }} />
     </div>
   )
 }
 
 export function TvSettings({ flash, list: given, onList, admin }: {
   flash: (t: string) => void
-  admin?: boolean // this device's user is an admin: their playlists can be shared with the users
+  admin?: boolean // this device's user is an admin: which of their playlists are shared is in Администрирование → Общие плейлисты ТВ
   list?: TvPlaylist[] // another device's (Settings → Пользователи → its card): changed through onList
   onList?: (list: TvPlaylist[]) => void
 }) {
@@ -1426,15 +1500,10 @@ export function TvSettings({ flash, list: given, onList, admin }: {
   const [edit, setEdit] = useState<TvPlaylist | 'new' | null>(null)
   const [previews, setPreviews] = useState(settings.get().tvPreviews)
   const remote = !!onList
-  // the shared playlists (an admin's, marked «общий»): an admin manages them, a user sees which they have
+  // the shared playlists (an admin's, marked «общий»): a user sees which they have (an admin shares them in
+  // Администрирование → Общие плейлисты ТВ)
   const [shared, setShared] = useState<{ key: string; name: string; url?: string; epg?: string }[]>([])
-  const loadShared = () => { if (!remote) api.tvShared().then(setShared, () => {}) }
-  useEffect(loadShared, [])
-  const setShare = (p: { url: string; epg?: string; name: string }, on: boolean) =>
-    api.setTvShared(p.url, p.epg || '', p.name, on).then(() => {
-      loadShared()
-      flash(on ? 'Плейлист общий: его увидят пользователи, с которыми вы делитесь ТВ' : 'Плейлист больше не общий')
-    }, (e) => flash(String((e as Error).message || e)))
+  useEffect(() => { if (!remote && !admin) api.tvShared().then(setShared, () => {}) }, [])
   const setList = (next: TvPlaylist[]) => {
     setListState(next)
     if (onList) onList(next)
@@ -1469,16 +1538,6 @@ export function TvSettings({ flash, list: given, onList, admin }: {
         <Param name="Добавить плейлист" descr={'Ссылка M3U от IPTV-провайдера. Плейлист — ' + (remote ? 'этого' : 'этого устройства') + ': на других свои'}
           onClick={() => setEdit('new')} />
       </div>
-      {!remote && admin && shared.length ? (
-        <div class="params">
-          <div class="params__title">Общие для пользователей</div>
-          {shared.map((p) => (
-            <Param key={p.key} name={p.name} value="общий"
-              descr="Его каналы — у пользователей, с которыми вы делитесь ТВ (Настройки → Пользователи); ссылка им не видна. Нажмите, чтобы перестать делиться"
-              onClick={() => p.url && setShare({ url: p.url, epg: p.epg, name: p.name }, false)} />
-          ))}
-        </div>
-      ) : null}
       {!remote && !admin && shared.length ? (
         <div class="params">
           <div class="params__title">От администратора</div>
@@ -1494,8 +1553,7 @@ export function TvSettings({ flash, list: given, onList, admin }: {
       ) : null}
       {edit ? (
         <PlaylistAsk playlist={edit === 'new' ? null : edit}
-          shared={!remote && admin && edit !== 'new' ? shared.some((x) => x.key === edit.id) : undefined}
-          onShare={(p, on) => setShare(p, on)} onClose={(next) => {
+          onClose={(next) => {
           setEdit(null)
           if (next === undefined) return
           const cur = edit === 'new' ? null : edit
@@ -1509,6 +1567,45 @@ export function TvSettings({ flash, list: given, onList, admin }: {
         }} />
       ) : null}
     </>
+  )
+}
+
+// TvShared: which of this admin's playlists (this device's) are shared with the users they share TV with
+// (Администрирование → Общие плейлисты ТВ): the users get their channels through the server, never the link
+function TvShared({ flash }: { flash: (t: string) => void }) {
+  const [shared, setShared] = useState<{ key: string; name: string; url?: string; epg?: string }[] | null>(null)
+  const load = () => api.tvShared().then(setShared, (e) => { setShared([]); flash(String(e.message || e)) })
+  useEffect(() => { load() }, [])
+  const mine = tvPlaylists.list()
+  const setShare = (p: { url: string; epg?: string; name: string }, on: boolean) =>
+    api.setTvShared(p.url, p.epg || '', p.name, on).then(() => {
+      load()
+      flash(on ? 'Плейлист общий: его увидят пользователи, с которыми вы делитесь ТВ' : 'Плейлист больше не общий')
+    }, (e) => flash(String((e as Error).message || e)))
+  if (!shared) return <div class="params"><Spinner /></div>
+  const others = shared.filter((x) => !mine.some((p) => p.id === x.key))
+  return (
+    <div class="params">
+      <div class="uadmin__hint muted">Общий плейлист — у пользователей, с которыми вы делитесь ТВ (Администрирование → Пользователи →
+        «Делиться плейлистами ТВ»); ссылка на подписку им не видна, каналы идут через сервер.</div>
+      {mine.length ? <div class="params__title">Плейлисты этого устройства</div> : null}
+      {mine.map((p) => {
+        const on = shared.some((x) => x.key === p.id)
+        return (
+          <div key={p.id} class="param-row">
+            <Param name={p.name} value={on ? 'общий' : 'только мой'} descr={on ? 'Нажмите, чтобы перестать делиться' : 'Нажмите, чтобы сделать общим'}
+              onClick={() => setShare(p, !on)} />
+            <Switch on={on} title={on ? 'Перестать делиться' : 'Сделать общим'} onClick={() => setShare(p, !on)} />
+          </div>
+        )
+      })}
+      {!mine.length ? <div class="uadmin__hint muted">На этом устройстве нет плейлистов: добавьте свой в «Настройки → ТВ».</div> : null}
+      {others.length ? <div class="params__title">Общие с других ваших устройств</div> : null}
+      {others.map((p) => (
+        <Param key={p.key} name={p.name} value="общий" descr="Нажмите, чтобы перестать делиться"
+          onClick={() => p.url && setShare({ url: p.url, epg: p.epg, name: p.name }, false)} />
+      ))}
+    </div>
   )
 }
 
@@ -1758,29 +1855,22 @@ function spoken(d: string): string {
 
 const tuneShow = (t: Tunable, v: string) => (t.kind === 'int' ? v : spoken(v))
 
-// Tuning: the server's timeouts and limits (admin): each with its default and the config's value; set ones lie over
-// both and take effect after a restart of the server (the client's own waits — at the next page load)
-// tunableSection: the Settings section a timeout or a limit shows in, by its group (the server's Tunable.group)
-const tunableSections: Record<string, SettingsSection> = {
-  'Трекеры': 'trackers', 'Смотреть': 'releases', 'Каталог': 'ratings', 'ТВ': 'tv', 'Кеш': 'other',
-}
-const tunableSection = (group: string): SettingsSection => tunableSections[group] || 'other'
-// their titles there (the section's own name would repeat it)
+// tunableTitles: the titles of the timeouts' groups (the server's Tunable.group)
 const tunableTitles: Record<string, string> = {
   'Трекеры': 'Ожидание трекеров и кеш поиска', 'Смотреть': 'Ожидание «Смотреть»', 'Каталог': 'Каталог: ожидание мастер-базы и кеш',
   'ТВ': 'Обновление плейлистов', 'Кеш': 'Кеш сервера',
 }
 
-// Tuning: the server's timeouts and limits of one Settings section (admins), and the restart that applies them —
-// in «О программе» always, elsewhere once one is changed
-function Tuning({ section, flash, ask }: { section: SettingsSection; flash: (s: string) => void; ask: (a: Ask) => void }) {
-  const [all, setList] = useState<Tunable[] | null>(null)
-  const list = all && all.filter((t) => tunableSection(t.group) === section)
+// Tuning: the server's timeouts and limits (Администрирование → Таймауты и перезапуск): each with its default and
+// the config's value; set ones lie over both and take effect after a restart of the server (the client's own waits —
+// at the next page load); and the restart itself
+function Tuning({ flash, ask }: { flash: (s: string) => void; ask: (a: Ask) => void }) {
+  const [list, setList] = useState<Tunable[] | null>(null)
   const [changed, setChanged] = useState(false)
   const [restarting, setRestarting] = useState(false)
   const load = () => api.tunables().then(setList, (e) => flash(String(e.message || e)))
   useEffect(() => { load() }, [])
-  if (!list || (!list.length && section !== 'other' && !changed)) return null
+  if (!list) return <div class="params"><Spinner /></div>
   const groups = [...new Set(list.map((t) => t.group))]
   const restart = async () => {
     setRestarting(true)
@@ -1842,15 +1932,15 @@ function Tuning({ section, flash, ask }: { section: SettingsSection; flash: (s: 
           })}
         </Fragment>
       ))}
-      {section === 'other' || changed ? <div class="params__title">Сервер</div> : null}
-      {section === 'other' || changed ? <Param name={restarting ? 'Перезапускается…' : 'Перезапустить сервер'} alert={changed}
+      <div class="params__title">Сервер</div>
+      <Param name={restarting ? 'Перезапускается…' : 'Перезапустить сервер'} alert={changed}
         descr={changed ? 'Есть изменения: применятся после перезапуска' : 'Перечитать конфиг и применить таймауты; идущие поиски прервутся на несколько секунд'}
         onClick={() => !restarting && ask({
           kind: 'pick', title: 'Перезапустить сервер?', current: false,
           note: 'Сервер остановится и сразу запустится снова: идущие поиски прервутся, просмотр через TorrServer продолжится.',
           options: [{ label: 'Перезапустить', value: true }, { label: 'Отмена', value: false }],
           onPick: (yes) => { if (yes) restart() },
-        })} /> : null}
+        })} />
     </div>
   )
 }
@@ -1925,23 +2015,27 @@ function AnalyticsSettings({ flash, ask }: { flash: (s: string) => void; ask: (a
 // TelegramSettings: the server's Telegram bot (modules/telegram). Everybody (not a guest, not a children's profile)
 // links their own Telegram, to log in with it; an admin also sets the bot up (its token from @BotFather) and lets in
 // the people who asked for an account through it
-function TelegramSettings({ flash, ask, admin }: { flash: (s: string) => void; ask: (a: Ask) => void; admin: boolean }) {
+// part: 'me' — the personal link (Настройки → Telegram); 'bot' — the bot and who is linked, 'requests' — the
+// requests (both an admin's: Администрирование → Telegram-бот / Пользователи)
+function TelegramSettings({ flash, ask, admin, part }: { flash: (s: string) => void; ask: (a: Ask) => void; admin: boolean; part: 'me' | 'bot' | 'requests' }) {
   const [me, setMe] = useState<{ on: boolean; bot: string; linked: TgPerson | null } | null>(null)
   const [a, setA] = useState<TgAdmin | null>(null)
   const [linking, setLinking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [off, setOff] = useState('') // the module is off in the config (its routes are not there), or another error
-  const loadMe = () => api.tgMe().then(setMe, (e) => setOff(e.status === 404 ? 'Модуль Telegram выключен в конфиге сервера' : String(e.message || e)))
-  const loadAdmin = () => { if (admin) api.tgAdmin().then(setA, (e) => { if (e.status !== 404) flash(String(e.message || e)) }) }
+  const loadMe = () => part !== 'me' ? Promise.resolve() : api.tgMe().then(setMe, (e) => setOff(e.status === 404 ? 'Модуль Telegram выключен в конфиге сервера' : String(e.message || e)))
+  const loadAdmin = () => {
+    if (admin && part !== 'me') api.tgAdmin().then(setA, (e) => { if (e.status === 404) setOff('Модуль Telegram выключен в конфиге сервера'); else flash(String(e.message || e)) })
+  }
   useEffect(() => { loadMe(); loadAdmin() }, [])
   // requests come while the page is open: a look now and then
   useEffect(() => {
-    if (!admin) return
+    if (!admin || part !== 'requests') return
     const t = window.setInterval(loadAdmin, 15000)
     return () => clearInterval(t)
   }, [admin])
-  if (off) return <div class="params"><div class="uadmin__hint muted">{off}</div></div>
-  if (!me || (admin && !a)) return <div class="params"><Spinner /></div>
+  if (off) return part === 'requests' ? null : <div class="params"><div class="uadmin__hint muted">{off}</div></div>
+  if (part === 'me' ? !me : !a) return part === 'requests' ? null : <div class="params"><Spinner /></div>
   const who = (p: TgPerson) => (p.name || '') + (p.username ? (p.name ? ' · ' : '') + '@' + p.username : '') || 'id ' + p.id
   const saveAdmin = async (body: { enabled?: boolean; token?: string }) => {
     setBusy(true)
@@ -1965,10 +2059,10 @@ function TelegramSettings({ flash, ask, admin }: { flash: (s: string) => void; a
   }
   return (
     <>
-      <div class="params">
+      {part === 'me' && me ? <div class="params">
         <div class="params__title">Мой Telegram</div>
         {!me.on ? (
-          <div class="uadmin__hint muted">{admin ? 'Бот ещё не настроен — ниже, в разделе «Бот».' : 'Бот на этом сервере не настроен.'}</div>
+          <div class="uadmin__hint muted">{admin ? 'Бот ещё не настроен — Администрирование → Telegram-бот.' : 'Бот на этом сервере не настроен.'}</div>
         ) : me.linked ? (
           <>
             <Param name="Привязан" value={who(me.linked)} descr={'Входить через Telegram: «Войти через Telegram» на экране входа, бот @' + me.bot} onClick={() => {}} />
@@ -1979,12 +2073,12 @@ function TelegramSettings({ flash, ask, admin }: { flash: (s: string) => void; a
           <Param name="Привязать Telegram" descr={'Тогда на экране входа хватит «Войти через Telegram»' + (admin ? '; администратору бот присылает заявки новых людей' : '')}
             onClick={() => setLinking(true)} />
         )}
-      </div>
+      </div> : null}
       {linking ? (
         <TgWait title="Привязать Telegram" start={() => api.tgLinkStart()} poll={api.tgLinkPoll}
           onOk={() => { setLinking(false); loadMe(); loadAdmin(); flash('Telegram привязан') }} onClose={() => setLinking(false)} />
       ) : null}
-      {admin && a ? (
+      {part === 'bot' && a ? (
         <div class="params">
           <div class="params__title">Бот</div>
           <div class="uadmin__hint muted">Свой бот этого сервера: создайте его в Telegram у @BotFather командой /newbot и вставьте сюда токен,
@@ -1999,7 +2093,15 @@ function TelegramSettings({ flash, ask, admin }: { flash: (s: string) => void; a
               link: { href: 'https://t.me/BotFather', label: 'Открыть @BotFather' },
               onSave: (v) => saveAdmin({ token: v.trim() }) })} />
           {a.error && a.bot ? <div class="error">{a.error}</div> : null}
-          <div class="params__title">Заявки{a.requests.length ? ' · ' + a.requests.length : ''}</div>
+          <div class="params__title">Привязаны</div>
+          {!a.linked.length ? <div class="uadmin__hint muted">Никто ещё не привязал Telegram</div> : a.linked.map((l) => (
+            <Param key={l.id} name={l.user} value={who(l)} onClick={() => {}} />
+          ))}
+        </div>
+      ) : null}
+      {part === 'requests' && a && (a.enabled || a.requests.length || a.rejected.length) ? (
+        <div class="params">
+          <div class="params__title">Заявки через Telegram{a.requests.length ? ' · ' + a.requests.length : ''}</div>
           {!a.requests.length ? <div class="uadmin__hint muted">Нет новых заявок</div> : a.requests.map((q) => (
             <div key={q.id} class="tg-row">
               <div class="tg-row__who">
@@ -2022,10 +2124,6 @@ function TelegramSettings({ flash, ask, admin }: { flash: (s: string) => void; a
               ))}
             </>
           ) : null}
-          <div class="params__title">Привязаны</div>
-          {!a.linked.length ? <div class="uadmin__hint muted">Никто ещё не привязал Telegram</div> : a.linked.map((l) => (
-            <Param key={l.id} name={l.user} value={who(l)} onClick={() => {}} />
-          ))}
         </div>
       ) : null}
     </>

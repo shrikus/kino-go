@@ -1,4 +1,4 @@
-// The server's own name and logo (an admin's, Settings → Название и логотип; the server puts them into the page as
+// The server's own name and logo (an admin's, Settings → Администрирование → Название и логотип; the server puts them into the page as
 // window.KG_BRAND — modules/web/brand.go). Nothing set: KinoGo and its own logo.
 import { useEffect, useState } from 'preact/hooks'
 

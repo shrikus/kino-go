@@ -1,10 +1,16 @@
 // Telegram (modules/telegram): a one-time link to the server's bot, shown as a QR code (a TV: scan it with the phone)
-// and a button (a phone or a computer: Telegram opens), while the device asks the server how it goes. Used by the
+// and a button (a computer or a phone's browser: Telegram opens; not on a TV or in our apps), while the device asks the server how it goes. Used by the
 // login («Войти через Telegram») and by Settings → Telegram (linking one's own Telegram).
 import { useEffect, useState } from 'preact/hooks'
 import { needsPin, type TgCode, type TgState } from '../api'
 import { Button, Modal, PinAsk } from './parts'
 import { QR } from './qr'
+import { isTV } from '../platform'
+import { framed } from '../shell'
+
+// noOpen: no «Открыть Telegram» here — a TV or a box (the Tizen app, the Android app, the TV look): the link would
+// open a browser on the screen, not Telegram; the QR code for the phone is the way there
+const noOpen = isTV || framed || !!(window as any).AndroidJS
 
 const texts: Record<TgState, string> = {
   wait: 'Откройте ссылку в Telegram и нажмите «Запустить» (Start).',
@@ -72,12 +78,12 @@ export function TgWait({ title, start, poll, onOk, onClose }: {
           {!over ? <QR text={code.url} size={220} /> : null}
           <div class="tg__text">
             <div class={over && state !== 'ok' ? 'error' : 'muted'}>{texts[state]}</div>
-            {!over ? <div class="muted">На телевизоре — наведите камеру телефона на код. Ссылка работает 10 минут и один раз.</div> : null}
+            {!over ? <div class="muted">{noOpen ? 'Наведите' : 'На телевизоре — наведите'} камеру телефона на код. Ссылка работает 10 минут и один раз.</div> : null}
           </div>
         </div>
       )}
       <div class="settings__buttons">
-        {code && !over ? <Button primary onClick={() => window.open(code.url, '_blank', 'noopener')}>Открыть Telegram</Button> : null}
+        {code && !over && !noOpen ? <Button primary onClick={() => window.open(code.url, '_blank', 'noopener')}>Открыть Telegram</Button> : null}
         {over || error ? <Button primary onClick={() => setRound((n) => n + 1)}>Ещё раз</Button> : null}
         <Button onClick={onClose}>Закрыть</Button>
       </div>
