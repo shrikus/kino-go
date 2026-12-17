@@ -470,6 +470,14 @@ export interface TrackersIndex {
   mine: boolean
 }
 
+// Analytics: the counters on the client's page (admins): Google Analytics' measurement ID, Yandex Metrika's counter,
+// the owner's own code for <head>
+export interface Analytics {
+  google: string
+  yandex: string
+  head_html: string
+}
+
 // MasterSettings: the master this server reads (admins) — kinoapi's address and this server's API key there (set or not)
 export interface MasterSettings {
   url: string
@@ -553,6 +561,8 @@ export const api = {
   restart: () => post<{ ok: boolean }>('/api/restart', {}),
   trackersIndex: () => get<TrackersIndex>('/m/trackers/index', false),
   masterSettings: () => get<MasterSettings>('/m/kinoapi/settings', false),
+  analytics: () => get<Analytics>('/m/web/analytics', false),
+  setAnalytics: (body: Partial<Analytics>) => post<Analytics>('/m/web/analytics', body),
   setMaster: (body: Partial<{ url: string; key: string }>) => post<MasterSettings>('/m/kinoapi/settings', body),
   setMyTrackersIndex: (on: boolean) => post<TrackersIndex>('/m/trackers/index/mine', { on }),
   // runSync: take from every source now, or from one (id)

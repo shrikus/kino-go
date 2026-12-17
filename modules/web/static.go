@@ -18,12 +18,66 @@ import (
 // static serves our client's build — the one built into the binary, or a folder (web.client_dir, for development):
 // hashed assets (/assets/*-<hash>.js) are immutable, everything else is revalidated by its ETag; files are kept in
 // memory with their gzip (made once); unknown paths without an extension get index.html (client-side routes).
+// index.html is served with the owner's analytics in its <head> (analytics.go): a variant made once per page and
+// snippet, its ETag marked by the snippet so a changed setting is fetched again.
 type static struct {
 	fsys fs.FS
 	log  *slog.Logger
 
-	mu    sync.Mutex
-	files map[string]*file // name -> the file as of its mtime
+	mu      sync.Mutex
+	files   map[string]*file // name -> the file as of its mtime
+	an      Analytics        // the analytics in force
+	snippet string           // its code for <head>
+	tag     string           // its mark ("" — none)
+	page    struct {
+		base *file // the index.html it was made from
+		tag  string
+		out  *file
+	}
+}
+
+func (s *static) analytics() Analytics {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.an
+}
+
+// setAnalytics: the counters from now on (the next request of the page gets them)
+func (s *static) setAnalytics(a Analytics) {
+	sn := a.snippet()
+	s.mu.Lock()
+	s.an, s.snippet, s.tag = a, sn, tagOf(sn)
+	s.mu.Unlock()
+}
+
+// withAnalytics: the page with the snippet in it (f itself when there is none)
+func (s *static) withAnalytics(f *file) *file {
+	s.mu.Lock()
+	sn, tag := s.snippet, s.tag
+	if tag == "" {
+		s.mu.Unlock()
+		return f
+	}
+	if s.page.base == f && s.page.tag == tag {
+		out := s.page.out
+		s.mu.Unlock()
+		return out
+	}
+	s.mu.Unlock()
+	out := &file{mod: f.mod, raw: inject(f.raw, sn), etag: strings.TrimSuffix(f.etag, `"`) + "-" + tag + `"`}
+	out.gz = gzipped(out.raw)
+	s.mu.Lock()
+	s.page.base, s.page.tag, s.page.out = f, tag, out
+	s.mu.Unlock()
+	return out
+}
+
+func gzipped(raw []byte) []byte {
+	var buf bytes.Buffer
+	zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	zw.Write(raw)
+	zw.Close()
+	return buf.Bytes()
 }
 
 type file struct {
@@ -68,6 +122,9 @@ func (s *static) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cannot read "+name, http.StatusInternalServerError)
 		return
 	}
+	if name == "index.html" {
+		f = s.withAnalytics(f)
+	}
 	ext := strings.ToLower(path.Ext(p))
 	if ext == ".webmanifest" {
 		w.Header().Set("Content-Type", "application/manifest+json") // not in every system's mime list
@@ -106,11 +163,7 @@ func (s *static) load(name string, mod time.Time) (*file, error) {
 	sum := sha256.Sum256(raw)
 	f = &file{mod: mod, raw: raw, etag: `"` + hex.EncodeToString(sum[:8]) + `"`}
 	if compressible[strings.ToLower(path.Ext(name))] {
-		var buf bytes.Buffer
-		zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
-		zw.Write(raw)
-		zw.Close()
-		f.gz = buf.Bytes()
+		f.gz = gzipped(raw)
 	}
 	s.mu.Lock()
 	s.files[name] = f

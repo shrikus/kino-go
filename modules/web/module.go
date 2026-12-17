@@ -25,11 +25,14 @@ type Config struct {
 	Dir        string `json:"dir"`
 	TorrServer string `json:"torrserver"`
 	Init       int    `json:"init"`
+	// Analytics: the counters on the client's page (analytics.go); Settings → Аналитика lies over them
+	Analytics Analytics `json:"analytics"`
 }
 
 type Module struct {
-	h   *core.Host
-	cfg Config
+	h      *core.Host
+	cfg    Config
+	static *static
 }
 
 func (m *Module) Manifest() core.Manifest {
@@ -53,7 +56,11 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 		return fmt.Errorf("no web client (%s): build kino with ./build.sh, which builds the client first: %w", from, err)
 	}
 	h.Log().Info("web client", "from", from)
+	m.static = newStatic(fsys, h.Log())
+	m.static.setAnalytics(m.analytics(ctx))
 	r := h.HTTP()
-	r.HandleRoot("GET /", newStatic(fsys, h.Log()))
+	r.HandleFunc("GET /analytics", m.handleAnalytics)
+	r.HandleFunc("POST /analytics", m.handleSetAnalytics)
+	r.HandleRoot("GET /", m.static)
 	return nil
 }

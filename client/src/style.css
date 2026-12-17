@@ -1045,6 +1045,8 @@ html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-s
 a.settings__link:hover { text-decoration: underline; }
 .settings__note { position: fixed; right: 3rem; bottom: 2rem; z-index: 60; padding: 0.8rem 1.2rem; border-radius: var(--radius); background: var(--surface2); }
 .settings__input { min-width: 28rem; }
+/* a few lines of code (Settings → Аналитика): square corners, monospace */
+.settings__code { border-radius: 1rem; min-height: 12rem; font-family: ui-monospace, Menlo, monospace; font-size: 1.1rem; resize: vertical; }
 .settings__buttons { display: flex; gap: 0.6rem; flex-wrap: wrap; }
 
 /* settings: no animation (a weak box), no background pictures */

@@ -1,0 +1,173 @@
+package web
+
+// Site analytics: the server's owner adds their own counters to the web client's page — Google Analytics (GA4),
+// Yandex Metrika, or any code of their own — with no change to the code. The config's "web.analytics" gives the
+// defaults; what an admin saves in Settings → Аналитика is kept in the module's store and lies over the config as a
+// whole (as the master's settings do). The snippets go before </head> of index.html as it is served; the assets are
+// not touched. The client keeps one URL for all its screens, so the counters see visits, not screens.
+//
+//	GET  /m/web/analytics  (admin) {"google", "yandex", "head_html"}
+//	POST /m/web/analytics  (admin) {"google"?, "yandex"?, "head_html"?} — "" clears a field
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"html"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"kino-go/core"
+)
+
+// Analytics: the counters put on the client's page
+type Analytics struct {
+	Google   string `json:"google"`    // GA4 measurement ID, G-XXXXXXXXXX
+	Yandex   string `json:"yandex"`    // Yandex Metrika counter number
+	HeadHTML string `json:"head_html"` // any code of the owner's own, put into <head> as is
+}
+
+const analyticsKV = "analytics"
+
+// maxHeadHTML: the owner's own code, no more than this
+const maxHeadHTML = 16 << 10
+
+var (
+	googleID = regexp.MustCompile(`^G-[A-Z0-9]{4,20}$`)
+	yandexID = regexp.MustCompile(`^[0-9]{1,12}$`)
+)
+
+// normalize trims the fields and checks the IDs
+func (a Analytics) normalize() (Analytics, error) {
+	a.Google = strings.ToUpper(strings.TrimSpace(a.Google))
+	a.Yandex = strings.TrimSpace(a.Yandex)
+	a.HeadHTML = strings.TrimSpace(a.HeadHTML)
+	if a.Google != "" && !googleID.MatchString(a.Google) {
+		return a, errors.New("идентификатор Google Analytics — вида G-XXXXXXXXXX")
+	}
+	if a.Yandex != "" && !yandexID.MatchString(a.Yandex) {
+		return a, errors.New("номер счётчика Яндекс Метрики — только цифры")
+	}
+	if len(a.HeadHTML) > maxHeadHTML {
+		return a, errors.New("свой код — не больше 16 КБ")
+	}
+	return a, nil
+}
+
+// snippet: the code put before </head> ("" — nothing)
+func (a Analytics) snippet() string {
+	var b strings.Builder
+	if a.Google != "" && googleID.MatchString(a.Google) {
+		id := html.EscapeString(a.Google)
+		b.WriteString(`<script async src="https://www.googletagmanager.com/gtag/js?id=` + id + `"></script>`)
+		b.WriteString(`<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}` +
+			`gtag('js',new Date());gtag('config','` + id + `');</script>`)
+	}
+	if a.Yandex != "" && yandexID.MatchString(a.Yandex) {
+		b.WriteString(`<script>(function(m,e,t,r,i,k,a){m[i]=m[i]||function(){(m[i].a=m[i].a||[]).push(arguments)};` +
+			`m[i].l=1*new Date();for(var j=0;j<document.scripts.length;j++){if(document.scripts[j].src===r){return;}}` +
+			`k=e.createElement(t),a=e.getElementsByTagName(t)[0],k.async=1,k.src=r,a.parentNode.insertBefore(k,a)})` +
+			`(window,document,"script","https://mc.yandex.ru/metrika/tag.js","ym");` +
+			`ym(` + a.Yandex + `,"init",{clickmap:true,trackLinks:true,accurateTrackBounce:true});</script>`)
+	}
+	if a.HeadHTML != "" {
+		b.WriteString(a.HeadHTML)
+	}
+	return b.String()
+}
+
+// tag: a short mark of the snippet, for the page's ETag
+func tagOf(snippet string) string {
+	if snippet == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(snippet))
+	return hex.EncodeToString(sum[:4])
+}
+
+// inject puts the snippet before the page's </head> (the last one, any case); a page without it is left as is
+func inject(page []byte, snippet string) []byte {
+	if snippet == "" {
+		return page
+	}
+	i := strings.LastIndex(strings.ToLower(string(page)), "</head>")
+	if i < 0 {
+		return page
+	}
+	out := make([]byte, 0, len(page)+len(snippet))
+	out = append(out, page[:i]...)
+	out = append(out, snippet...)
+	out = append(out, page[i:]...)
+	return out
+}
+
+// analytics: Settings over the config
+func (m *Module) analytics(ctx context.Context) Analytics {
+	a := m.cfg.Analytics
+	if b, ok, _ := m.h.Store().KV(ctx, analyticsKV); ok {
+		var s Analytics
+		if json.Unmarshal(b, &s) == nil {
+			a = s
+		}
+	}
+	if n, err := a.normalize(); err == nil {
+		return n
+	}
+	m.h.Log().Warn("web.analytics: not used — fix it in Settings or the config", "google", a.Google, "yandex", a.Yandex)
+	return Analytics{}
+}
+
+func admin(r *http.Request) bool {
+	v, ok := core.ViewerOf(r.Context())
+	return ok && v.Admin
+}
+
+func (m *Module) handleAnalytics(w http.ResponseWriter, r *http.Request) {
+	if !admin(r) {
+		core.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "только для администратора"})
+		return
+	}
+	core.WriteJSON(w, http.StatusOK, m.static.analytics())
+}
+
+func (m *Module) handleSetAnalytics(w http.ResponseWriter, r *http.Request) {
+	if !admin(r) {
+		core.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "только для администратора"})
+		return
+	}
+	var req struct {
+		Google   *string `json:"google"`
+		Yandex   *string `json:"yandex"`
+		HeadHTML *string `json:"head_html"`
+	}
+	if json.NewDecoder(io.LimitReader(r.Body, 2*maxHeadHTML)).Decode(&req) != nil {
+		core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
+		return
+	}
+	a := m.static.analytics()
+	if req.Google != nil {
+		a.Google = *req.Google
+	}
+	if req.Yandex != nil {
+		a.Yandex = *req.Yandex
+	}
+	if req.HeadHTML != nil {
+		a.HeadHTML = *req.HeadHTML
+	}
+	a, err := a.normalize()
+	if err != nil {
+		core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	b, _ := json.Marshal(a)
+	if err := m.h.Store().SetKV(r.Context(), analyticsKV, b); err != nil {
+		core.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	m.static.setAnalytics(a)
+	core.WriteJSON(w, http.StatusOK, a)
+}

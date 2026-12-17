@@ -2,7 +2,7 @@
 // the server's, the same for every device (the address we use, and TorrServer's own settings through its API).
 import { Fragment, type ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { api, type ProbeWalk, type MasterSettings as MasterConf, type TrackersIndex, type Tunable, type AuthState, type FoundTS, type TrackerAccount, type TsSettings, type TvSource } from '../api'
+import { api, type ProbeWalk, type MasterSettings as MasterConf, type Analytics, type TrackersIndex, type Tunable, type AuthState, type FoundTS, type TrackerAccount, type TsSettings, type TvSource } from '../api'
 import { applyLook, isTV, mode, setMode } from '../platform'
 import { framed } from '../shell'
 import { roleName } from '../role'
@@ -37,6 +37,7 @@ type Ask =
   | { kind: 'tracker'; account: TrackerAccount }
   | { kind: 'login' }
   | { kind: 'master'; m: MasterConf; onSaved: (m: MasterConf) => void }
+  | { kind: 'code'; value: string; onSave: (v: string) => Promise<string | void> }
 
 // IndexPace: the index's pace (admins): catalog pages a minute, the latest releases, the walk's
 // cycle — each a list of steps, «по умолчанию» the config's (tune.go)
@@ -338,15 +339,15 @@ const fastToggle = tsToggles[0] // ResponsiveMode: shown first (or its warning i
 
 const imgQualities: Option<string>[] = [{ label: 'Низкое', value: 'low' }, { label: 'Среднее (по экрану)', value: 'mid' }, { label: 'Высокое (по умолчанию)', value: 'high' }]
 
-const sectionOrder: SettingsSection[] = ['interface', 'player', 'releases', 'torrserver', 'trackers', 'sync', 'tv', 'radio', 'ratings', 'access', 'other']
+const sectionOrder: SettingsSection[] = ['interface', 'player', 'releases', 'torrserver', 'trackers', 'sync', 'tv', 'radio', 'ratings', 'access', 'analytics', 'other']
 const sectionTitles: Record<SettingsSection, string> = {
   interface: 'Интерфейс', player: 'Плеер', releases: 'Раздачи', torrserver: 'TorrServer', trackers: 'Трекеры', tv: 'ТВ', radio: 'Радио',
-  ratings: 'Картинки', sync: 'Мастер-база', access: 'Пользователи', other: 'О программе',
+  ratings: 'Картинки', sync: 'Мастер-база', access: 'Пользователи', analytics: 'Аналитика', other: 'О программе',
 }
 const sectionHints: Record<SettingsSection, string> = {
   interface: 'Вид, тема, размер, анимация', player: 'Плеер приставки, буфер перед стартом, дорожки, субтитры',
   releases: 'Качество, сиды, оригинальная озвучка, 3D', torrserver: 'Мой и этого устройства; кеш, предзагрузка, лимиты',
-  trackers: 'Какие включены, аккаунты; индекс в поиске, ожидание трекеров', tv: 'Плейлисты IPTV этого устройства: каналы и программа передач', radio: 'Станции интернет-радио сервера: список в файле JSON', sync: 'Откуда сервер берёт каталог, раздачи и дорожки: адрес мастер-базы, e-mail и пароль', access: 'Кто смотрит, пароль, мои устройства; у администратора — все пользователи и их трекеры', ratings: 'Качество постеров и кадров', other: 'Версия, сброс настроек; кеш и перезапуск сервера',
+  trackers: 'Какие включены, аккаунты; индекс в поиске, ожидание трекеров', tv: 'Плейлисты IPTV этого устройства: каналы и программа передач', radio: 'Станции интернет-радио сервера: список в файле JSON', sync: 'Откуда сервер берёт каталог, раздачи и дорожки: адрес мастер-базы, e-mail и пароль', access: 'Кто смотрит, пароль, мои устройства; у администратора — все пользователи и их трекеры', ratings: 'Качество постеров и кадров', analytics: 'Счётчики посещений на странице сервера: Google Analytics, Яндекс Метрика, свой код', other: 'Версия, сброс настроек; кеш и перезапуск сервера',
 }
 
 export function Settings({ section, active = true }: { section?: SettingsSection; active?: boolean }) {
@@ -548,7 +549,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
         <div class="params">
           {sectionOrder.filter((id) => (!(auth && auth.user && auth.user.kids) || id === 'interface' || id === 'access')
             && !(id === 'tv' && auth && auth.user && auth.user.guest)
-            && (id !== 'sync' || !!(auth && auth.user && auth.user.admin))).map((id) => ( // a guest has no TV (the server refuses playlists)
+            && ((id !== 'sync' && id !== 'analytics') || !!(auth && auth.user && auth.user.admin))).map((id) => ( // a guest has no TV (the server refuses playlists)
             <Param key={id} name={sectionTitles[id]} descr={sectionHints[id]} alert={sectionAlert(id, health)}
               onClick={() => go({ name: 'settings', section: id })} />
           ))}
@@ -1034,6 +1035,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
       {section === 'tv' ? <TvSettings flash={flash} admin={!!(auth && auth.user && auth.user.admin)} /> : null}
       {section === 'radio' ? <RadioSettings flash={flash} admin={!!(auth && auth.user && auth.user.admin)} /> : null}
       {section === 'sync' && auth && auth.user && auth.user.admin ? <MasterSettings flash={flash} ask={setAsk} /> : null}
+      {section === 'analytics' && auth && auth.user && auth.user.admin ? <AnalyticsSettings flash={flash} ask={setAsk} /> : null}
 
       {section === 'ratings' ? (
         <>
@@ -1109,6 +1111,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
       ) : null}
       {ask && ask.kind === 'input' ? <InputAsk ask={ask} onClose={() => setAsk(null)} /> : null}
       {ask && ask.kind === 'master' ? <MasterAsk ask={ask} onClose={() => setAsk(null)} /> : null}
+      {ask && ask.kind === 'code' ? <CodeAsk ask={ask} onClose={() => setAsk(null)} /> : null}
       {ask && ask.kind === 'pin' ? <PinAsk hint={ask.hint} onPin={(pin) => ask.then(pin)} onClose={() => setAsk(null)} /> : null}
       {ask && ask.kind === 'tracker' ? (
         <TrackerAsk account={ask.account} onClose={(changed) => {
@@ -1877,6 +1880,62 @@ function MasterSettings({ flash, ask }: { flash: (s: string) => void; ask: (a: A
       <Param name="Ключ API" value={m.key ? 'есть' : 'нет'} warn={!m.key}
         descr="kino_live_… — создаётся в kinoapi, «Управление ключами»" onClick={edit} />
     </div>
+  )
+}
+
+// AnalyticsSettings: the counters on this server's page (admins): Google Analytics, Yandex Metrika, code of one's own —
+// put into the page's <head> by the server (modules/web/analytics.go); saved here they lie over the config's
+function AnalyticsSettings({ flash, ask }: { flash: (s: string) => void; ask: (a: Ask) => void }) {
+  const [a, setA] = useState<Analytics | null>(null)
+  useEffect(() => { api.analytics().then(setA, (e) => flash(String(e.message || e))) }, [])
+  if (!a) return <div class="params"><Spinner /></div>
+  const save = async (body: Partial<Analytics>) => {
+    try {
+      setA(await api.setAnalytics(body))
+      flash('Сохранено: счётчики появятся при следующем открытии страницы')
+    } catch (e) {
+      return String((e as Error).message || e)
+    }
+  }
+  return (
+    <div class="params">
+      <div class="uadmin__hint muted">Счётчики посещений на странице этого сервера — в браузере, на приставках и телевизорах,
+        которые открывают его клиент. Все экраны клиента — одна страница: счётчики видят посещения и посетителей, а не экраны.</div>
+      <Param name="Google Analytics" value={a.google || 'нет'} descr="Идентификатор потока данных GA4: G-XXXXXXXXXX"
+        onClick={() => ask({ kind: 'input', title: 'Google Analytics', value: a.google, hint: 'Идентификатор потока GA4 вида G-XXXXXXXXXX. Пусто — выключить',
+          onSave: (v) => save({ google: v }) })} />
+      <Param name="Яндекс Метрика" value={a.yandex || 'нет'} descr="Номер счётчика: только цифры"
+        onClick={() => ask({ kind: 'input', title: 'Яндекс Метрика', value: a.yandex, hint: 'Номер счётчика, например 12345678. Пусто — выключить',
+          onSave: (v) => save({ yandex: v }) })} />
+      <Param name="Свой код" value={a.head_html ? 'есть' : 'нет'} descr="Любой другой счётчик: код вставляется в <head> страницы как есть"
+        onClick={() => ask({ kind: 'code', value: a.head_html, onSave: (v) => save({ head_html: v }) })} />
+    </div>
+  )
+}
+
+// CodeAsk: a few lines of HTML (Settings → Аналитика, the owner's own code for the page's <head>)
+function CodeAsk({ ask, onClose }: { ask: Extract<Ask, { kind: 'code' }>; onClose: () => void }) {
+  const [value, setValue] = useState(ask.value)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const save = async (v: string) => {
+    setBusy(true)
+    const err = await ask.onSave(v)
+    setBusy(false)
+    if (err) setError(err)
+    else onClose()
+  }
+  return (
+    <Modal settings title="Свой код в <head>" onClose={onClose}>
+      <textarea class="search__input settings__input settings__code" data-f data-autofocus spellcheck={false} value={value}
+        placeholder={'<script src="https://…"></script>'} onInput={(e) => { setValue((e.target as HTMLTextAreaElement).value); setError('') }} />
+      <div class="muted">Вставляется в страницу как есть, для всех, кто её открывает. Не больше 16 КБ</div>
+      {error ? <div class="error">{error}</div> : null}
+      <div class="settings__buttons">
+        <Button primary onClick={() => save(value)}>{busy ? 'Сохраняю…' : 'Сохранить'}</Button>
+        <Button onClick={() => save('')}>Убрать</Button>
+      </div>
+    </Modal>
   )
 }
 
