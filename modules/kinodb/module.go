@@ -390,7 +390,15 @@ func (m *Module) handleMarkers(w http.ResponseWriter, r *http.Request) {
 	core.WriteJSON(w, 200, out)
 }
 
-var warming sync.Mutex // one warm at a time: the next ones wait
+// warming: the seasons' markers waiting to be asked, by one worker at a time
+var warming struct {
+	sync.Mutex
+	queue   []string
+	queued  map[string]bool // in the queue or being asked
+	running bool
+}
+
+const warmMax = 200
 
 // handleWarm: series' seasons whose markers the master is asked ahead, in the background (it fetches them softly)
 func (m *Module) handleWarm(w http.ResponseWriter, r *http.Request) {
@@ -412,14 +420,45 @@ func (m *Module) handleWarm(w http.ResponseWriter, r *http.Request) {
 	if len(paths) == 0 {
 		return
 	}
+	warmAhead(paths)
+}
+
+// warmAhead queues paths for the one worker that asks them (a path queued or being asked is not added again; at
+// most warmMax wait): calls in a burst add work, not goroutines
+func warmAhead(paths []string) {
+	warming.Lock()
+	defer warming.Unlock()
+	if warming.queued == nil {
+		warming.queued = map[string]bool{}
+	}
+	for _, p := range paths {
+		if !warming.queued[p] && len(warming.queue) < warmMax {
+			warming.queue = append(warming.queue, p)
+			warming.queued[p] = true
+		}
+	}
+	if warming.running || len(warming.queue) == 0 {
+		return
+	}
+	warming.running = true
 	go func() {
-		warming.Lock()
-		defer warming.Unlock()
-		for _, p := range paths {
+		for {
+			warming.Lock()
+			if len(warming.queue) == 0 {
+				warming.running = false
+				warming.Unlock()
+				return
+			}
+			p := warming.queue[0]
+			warming.queue = warming.queue[1:]
+			warming.Unlock()
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			var res struct{}
 			api.Get(ctx, p, url.Values{"episodes": {"all"}}, api.Short, &res)
 			cancel()
+			warming.Lock()
+			delete(warming.queued, p)
+			warming.Unlock()
 		}
 	}()
 }
