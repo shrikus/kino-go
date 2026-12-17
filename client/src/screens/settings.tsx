@@ -1090,7 +1090,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
           {admin ? <div class="params">{toAdmin('tvshared', 'Какие из моих плейлистов общие для пользователей')}</div> : null}
         </>
       ) : null}
-      {section === 'tvshared' && admin ? <TvShared flash={flash} /> : null}
+      {section === 'tvshared' && admin ? <TvShared flash={flash} ask={setAsk} /> : null}
       {section === 'radio' ? (
         <>
           <RadioSettings admin={admin} />
@@ -1572,7 +1572,7 @@ export function TvSettings({ flash, list: given, onList, admin }: {
 
 // TvShared: which of this admin's playlists (this device's) are shared with the users they share TV with
 // (Администрирование → Общие плейлисты ТВ): the users get their channels through the server, never the link
-function TvShared({ flash }: { flash: (t: string) => void }) {
+function TvShared({ flash, ask }: { flash: (t: string) => void; ask: (a: Ask) => void }) {
   const [shared, setShared] = useState<{ key: string; name: string; url?: string; epg?: string }[] | null>(null)
   const load = () => api.tvShared().then(setShared, (e) => { setShared([]); flash(String(e.message || e)) })
   useEffect(() => { load() }, [])
@@ -1582,6 +1582,12 @@ function TvShared({ flash }: { flash: (t: string) => void }) {
       load()
       flash(on ? 'Плейлист общий: его увидят пользователи, с которыми вы делитесь ТВ' : 'Плейлист больше не общий')
     }, (e) => flash(String((e as Error).message || e)))
+  // making it shared is at once; stopping asks first — the users lose its channels
+  const toggle = (p: { url: string; epg?: string; name: string }, on: boolean) => on ? setShare(p, true) : ask({
+    kind: 'pick', title: 'Перестать делиться «' + p.name + '»?', note: 'Пользователи, с которыми вы делитесь ТВ, потеряют его каналы',
+    options: [{ label: 'Перестать делиться', value: true }, { label: 'Отмена', value: false }], current: false,
+    onPick: (yes: boolean) => { if (yes) setShare(p, false) },
+  })
   if (!shared) return <div class="params"><Spinner /></div>
   const others = shared.filter((x) => !mine.some((p) => p.id === x.key))
   return (
@@ -1594,8 +1600,8 @@ function TvShared({ flash }: { flash: (t: string) => void }) {
         return (
           <div key={p.id} class="param-row">
             <Param name={p.name} value={on ? 'общий' : 'только мой'} descr={on ? 'Нажмите, чтобы перестать делиться' : 'Нажмите, чтобы сделать общим'}
-              onClick={() => setShare(p, !on)} />
-            <Switch on={on} title={on ? 'Перестать делиться' : 'Сделать общим'} onClick={() => setShare(p, !on)} />
+              onClick={() => toggle(p, !on)} />
+            <Switch on={on} title={on ? 'Перестать делиться' : 'Сделать общим'} onClick={() => toggle(p, !on)} />
           </div>
         )
       })}
@@ -1603,7 +1609,7 @@ function TvShared({ flash }: { flash: (t: string) => void }) {
       {others.length ? <div class="params__title">Общие с других ваших устройств</div> : null}
       {others.map((p) => (
         <Param key={p.key} name={p.name} value="общий" descr="Нажмите, чтобы перестать делиться"
-          onClick={() => p.url && setShare({ url: p.url, epg: p.epg, name: p.name }, false)} />
+          onClick={() => p.url && toggle({ url: p.url, epg: p.epg, name: p.name }, false)} />
       ))}
     </div>
   )
