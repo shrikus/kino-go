@@ -28,6 +28,14 @@ import (
 
 const settingsKey = "torrserver/settings" // the owner's; anybody else's: settingsKey + "@" + name
 
+// plainBase: a TorrServer's address as paths are added to it — http(s), a host, maybe a path; no query, fragment
+// or login in it (a "?" would make what this server adds a parameter of another address: the login has fields of
+// its own)
+func plainBase(u *url.URL) bool {
+	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.User == nil && u.RawQuery == "" &&
+		!u.ForceQuery && u.Fragment == "" && !strings.ContainsAny(u.Opaque, "?#")
+}
+
 // errNoAddress: the user has no TorrServer yet
 var errNoAddress = errors.New("TorrServer не задан: Настройки → TorrServer")
 
@@ -184,7 +192,7 @@ func (m *Module) handleSetSettings(w http.ResponseWriter, r *http.Request) {
 	if req.URL != nil {
 		// not checked from here: the client reaches TorrServer, and shows whether it answers
 		next.URL = strings.TrimRight(strings.TrimSpace(*req.URL), "/")
-		if u, err := url.Parse(next.URL); next.URL != "" && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "") {
+		if u, err := url.Parse(next.URL); next.URL != "" && (err != nil || !plainBase(u)) {
 			core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "адрес вида http://192.168.1.10:8090"})
 			return
 		}
@@ -192,7 +200,7 @@ func (m *Module) handleSetSettings(w http.ResponseWriter, r *http.Request) {
 	if req.Public != nil {
 		// not checked from here: the public address is usually what this server cannot reach (outside, hairpin)
 		pub := strings.TrimRight(strings.TrimSpace(*req.Public), "/")
-		if u, err := url.Parse(pub); pub != "" && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "") {
+		if u, err := url.Parse(pub); pub != "" && (err != nil || !plainBase(u)) {
 			core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "адрес вида https://torr.example.com"})
 			return
 		}
@@ -223,7 +231,7 @@ func (m *Module) handleSetSettings(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		v := strings.TrimRight(strings.TrimSpace(*f.in), "/")
-		if u, err := url.Parse(v); v != "" && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "") {
+		if u, err := url.Parse(v); v != "" && (err != nil || !plainBase(u)) {
 			core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": f.hint})
 			return
 		}

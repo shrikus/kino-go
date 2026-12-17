@@ -1,0 +1,238 @@
+package core
+
+// The way out for addresses users give (IPTV playlists, a TorrServer's address): the server must not become a
+// scanner of its own network. A user's address may not reach loopback, private, link-local, CGNAT or multicast
+// addresses (the home network, the server itself, the containers next to it) — the address is checked after DNS on
+// every connection (net.Dialer.Control), redirects included. An admin's addresses may.
+//
+// ffmpeg dials by itself, so it gets a stream only through Relay: a loopback address of this server that fetches the
+// one address given through such a checked client (Range requests pass, for seeking; redirects do not).
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// ErrPrivate: a user's address leads into a private network
+var ErrPrivate = errors.New("address on a private network")
+
+var (
+	cgnat     = netip.MustParsePrefix("100.64.0.0/10")
+	thisNet   = netip.MustParsePrefix("0.0.0.0/8")
+	broadcast = netip.MustParseAddr("255.255.255.255")
+)
+
+// Blocked: an address a user's request may not reach (loopback, private, link-local, CGNAT, multicast, …)
+func Blocked(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return !ip.IsValid() || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsInterfaceLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() || cgnat.Contains(ip) ||
+		thisNet.Contains(ip) || ip == broadcast
+}
+
+// RefusePrivate: net.Dialer.Control — the address being dialled, after DNS, is not Blocked
+func RefusePrivate(network, address string, _ syscall.RawConn) error {
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil || Blocked(ap.Addr()) {
+		return ErrPrivate
+	}
+	return nil
+}
+
+// refuseExcept: RefusePrivate but for the addresses allowed (an admin's own TorrServer on the home network)
+func refuseExcept(allow map[netip.AddrPort]bool) func(string, string, syscall.RawConn) error {
+	return func(network, address string, c syscall.RawConn) error {
+		if ap, err := netip.ParseAddrPort(address); err == nil && allow[netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())] {
+			return nil
+		}
+		return RefusePrivate(network, address, c)
+	}
+}
+
+// PublicHost: a URL's host resolves to public addresses only (a look before handing it on; the connection itself is
+// checked again by the client)
+func PublicHost(ctx context.Context, raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	if ip, err := netip.ParseAddr(u.Hostname()); err == nil {
+		return !Blocked(ip)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", u.Hostname())
+	if err != nil || len(ips) == 0 {
+		return false
+	}
+	for _, ip := range ips {
+		if Blocked(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+// Resolve: the addresses with ports a URL's host has (for Outbound's allow list); none when it does not resolve
+func Resolve(ctx context.Context, raw string) []netip.AddrPort {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return nil
+	}
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	p, err := netip.ParseAddrPort(net.JoinHostPort("0.0.0.0", port))
+	if err != nil {
+		return nil
+	}
+	if ip, err := netip.ParseAddr(u.Hostname()); err == nil {
+		return []netip.AddrPort{netip.AddrPortFrom(ip.Unmap(), p.Port())}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", u.Hostname())
+	if err != nil {
+		return nil
+	}
+	out := make([]netip.AddrPort, 0, len(ips))
+	for _, ip := range ips {
+		out = append(out, netip.AddrPortFrom(ip.Unmap(), p.Port()))
+	}
+	return out
+}
+
+// Outbound: a client for a user's address — private addresses refused unless lan (an admin's), or the address is
+// one of allow; no redirects followed (a redirect answer is returned as it is); no proxy from the environment (the
+// address checked must be the one dialled). timeout 0: none (a stream; the request's context ends it).
+func Outbound(lan bool, allow []netip.AddrPort, timeout time.Duration) *http.Client {
+	d := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
+	if !lan {
+		set := map[netip.AddrPort]bool{}
+		for _, a := range allow {
+			set[a] = true
+		}
+		d.Control = refuseExcept(set)
+	}
+	t := &http.Transport{
+		DialContext:           d.DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          4,
+		IdleConnTimeout:       30 * time.Second,
+		TLSHandshakeTimeout:   15 * time.Second,
+		ResponseHeaderTimeout: time.Minute,
+	}
+	return &http.Client{Timeout: timeout, Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+}
+
+// Untrusted marks an answer whose bytes come from elsewhere (a picture of TMDB's, a station's logo, a tracker's
+// page) so that opened by itself on this server's origin it runs nothing: a script in an SVG or an HTML page would
+// otherwise run with the viewer's session. An <img> draws it as before.
+func Untrusted(w http.ResponseWriter) {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'")
+}
+
+// relay: the loopback server ffmpeg reads users' streams from
+var relay struct {
+	once    sync.Once
+	base    string // http://127.0.0.1:port/r/
+	err     error
+	mu      sync.Mutex
+	targets map[string]*relayTarget
+}
+
+type relayTarget struct {
+	url    string
+	header http.Header
+	client *http.Client
+}
+
+// Relay: a loopback address ffmpeg can read target from — fetched by client (Outbound: the address checked), with
+// header added (a login), Range passed for seeking. Only GET and HEAD of that one address; a redirect is refused.
+// stop forgets the address (call it when ffmpeg is done).
+func Relay(target string, header http.Header, client *http.Client) (local string, stop func(), err error) {
+	relay.once.Do(startRelay)
+	if relay.err != nil {
+		return "", nil, relay.err
+	}
+	b := make([]byte, 24)
+	rand.Read(b)
+	tok := base64.RawURLEncoding.EncodeToString(b)
+	relay.mu.Lock()
+	relay.targets[tok] = &relayTarget{url: target, header: header, client: client}
+	relay.mu.Unlock()
+	return relay.base + tok, func() {
+		relay.mu.Lock()
+		delete(relay.targets, tok)
+		relay.mu.Unlock()
+	}, nil
+}
+
+func startRelay() {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		relay.err = err
+		return
+	}
+	relay.targets = map[string]*relayTarget{}
+	relay.base = "http://" + l.Addr().String() + "/r/"
+	srv := &http.Server{Handler: http.HandlerFunc(serveRelay), ReadHeaderTimeout: 10 * time.Second}
+	go srv.Serve(l)
+}
+
+// relayHeaders: what of the source's answer ffmpeg gets
+var relayHeaders = []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag"}
+
+func serveRelay(w http.ResponseWriter, r *http.Request) {
+	tok := strings.TrimPrefix(r.URL.Path, "/r/")
+	relay.mu.Lock()
+	t := relay.targets[tok]
+	relay.mu.Unlock()
+	if t == nil || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+		http.NotFound(w, r)
+		return
+	}
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, t.url, nil)
+	if err != nil {
+		http.Error(w, "bad source", http.StatusBadGateway)
+		return
+	}
+	for k, v := range t.header {
+		req.Header[k] = v
+	}
+	if rg := r.Header.Get("Range"); rg != "" {
+		req.Header.Set("Range", rg)
+	}
+	resp, err := t.client.Do(req)
+	if err != nil {
+		http.Error(w, "source unreachable", http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		http.Error(w, "the source redirects", http.StatusBadGateway) // ffmpeg would follow it by itself
+		return
+	}
+	for _, k := range relayHeaders {
+		if v := resp.Header.Get(k); v != "" {
+			w.Header().Set(k, v)
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	io.Copy(w, resp.Body)
+}

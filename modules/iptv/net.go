@@ -17,31 +17,17 @@ import (
 	"regexp"
 	"syscall"
 	"time"
+
+	"kino-go/core"
 )
 
-var errPrivate = errors.New("address on a private network")
+var errPrivate = core.ErrPrivate
 
-var (
-	cgnat     = netip.MustParsePrefix("100.64.0.0/10")
-	thisNet   = netip.MustParsePrefix("0.0.0.0/8")
-	broadcast = netip.MustParseAddr("255.255.255.255")
-)
+// blocked, refusePrivate: core's (the same rules for every address a user gives)
+func blocked(ip netip.Addr) bool { return core.Blocked(ip) }
 
-// blocked: an address a non-admin's playlist may not reach (loopback, private, link-local, CGNAT, multicast, …)
-func blocked(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	return !ip.IsValid() || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsInterfaceLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() || cgnat.Contains(ip) ||
-		thisNet.Contains(ip) || ip == broadcast
-}
-
-// refusePrivate: net.Dialer.Control — the address being dialled, after DNS
-func refusePrivate(network, address string, _ syscall.RawConn) error {
-	ap, err := netip.ParseAddrPort(address)
-	if err != nil || blocked(ap.Addr()) {
-		return errPrivate
-	}
-	return nil
+func refusePrivate(network, address string, c syscall.RawConn) error {
+	return core.RefusePrivate(network, address, c)
 }
 
 // newClient: the way to providers; lan — private addresses too (an admin's playlists)
@@ -78,28 +64,8 @@ func (m *Module) client(lan bool) *http.Client {
 	return m.http
 }
 
-// publicHost: whether a stream's host is outside private networks (for ffmpeg, which dials by itself)
-func publicHost(ctx context.Context, raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" {
-		return false
-	}
-	if ip, err := netip.ParseAddr(u.Hostname()); err == nil {
-		return !blocked(ip)
-	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", u.Hostname())
-	if err != nil || len(ips) == 0 {
-		return false
-	}
-	for _, ip := range ips {
-		if blocked(ip) {
-			return false
-		}
-	}
-	return true
-}
+// publicHost: whether a stream's host is outside private networks
+func publicHost(ctx context.Context, raw string) bool { return core.PublicHost(ctx, raw) }
 
 var urlRe = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s"'<>]+`)
 

@@ -1,0 +1,80 @@
+package core
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+)
+
+// the relay ffmpeg reads from: a user's address may not reach the server's own network, an allowed one (the owner's
+// TorrServer) and an admin's may; Range passes; a redirect is refused (ffmpeg would follow it by itself)
+func TestRelay(t *testing.T) {
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/moved" {
+			http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)
+			return
+		}
+		if r.Header.Get("Authorization") != "Basic dTpw" {
+			w.WriteHeader(401)
+			return
+		}
+		http.ServeContent(w, r, "f.bin", time.Time{}, strings.NewReader("0123456789"))
+	}))
+	defer src.Close()
+	get := func(c *http.Client, path, rng string) (int, string) {
+		t.Helper()
+		local, stop, err := Relay(src.URL+path, http.Header{"Authorization": {"Basic dTpw"}}, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stop()
+		req, _ := http.NewRequest("GET", local, nil)
+		if rng != "" {
+			req.Header.Set("Range", rng)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	if c, _ := get(Outbound(false, nil, 0), "/f", ""); c != http.StatusBadGateway {
+		t.Fatalf("a user's address into loopback: %d", c)
+	}
+	allow := Resolve(context.Background(), src.URL)
+	if c, b := get(Outbound(false, allow, 0), "/f", "bytes=2-4"); c != http.StatusPartialContent || b != "234" {
+		t.Fatalf("allowed, a range: %d %q", c, b)
+	}
+	if c, b := get(Outbound(true, nil, 0), "/f", ""); c != 200 || b != "0123456789" {
+		t.Fatalf("an admin's: %d %q", c, b)
+	}
+	if c, _ := get(Outbound(true, nil, 0), "/moved", ""); c != http.StatusBadGateway {
+		t.Fatalf("a redirect: %d", c)
+	}
+	// a token forgotten after stop
+	local, stop, _ := Relay(src.URL+"/f", nil, Outbound(true, nil, 0))
+	stop()
+	if resp, err := http.Get(local); err != nil || resp.StatusCode != 404 {
+		t.Fatalf("after stop: %v", err)
+	}
+}
+
+func TestBlocked(t *testing.T) {
+	for _, s := range []string{"127.0.0.1", "10.1.2.3", "172.19.0.5", "192.168.1.1", "169.254.169.254", "100.64.0.1", "::1", "fd00::1", "fe80::1", "0.0.0.0", "::ffff:127.0.0.1"} {
+		if !Blocked(netip.MustParseAddr(s)) {
+			t.Errorf("%s not blocked", s)
+		}
+	}
+	for _, s := range []string{"8.8.8.8", "2001:4860:4860::8888"} {
+		if Blocked(netip.MustParseAddr(s)) {
+			t.Errorf("%s blocked", s)
+		}
+	}
+}

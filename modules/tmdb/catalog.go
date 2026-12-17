@@ -603,6 +603,11 @@ func (m *Module) handleImage(w http.ResponseWriter, r *http.Request) {
 	if strings.HasSuffix(file, ".svg") {
 		ct = "image/svg+xml" // a logo: sniffed as text/xml, which an <img> does not draw
 	}
+	if !strings.HasPrefix(ct, "image/") {
+		http.Error(w, "not a picture", http.StatusBadGateway)
+		return
+	}
+	core.Untrusted(w)
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	w.Write(data)

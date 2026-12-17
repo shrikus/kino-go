@@ -2,6 +2,7 @@ package torrserver
 
 import (
 	"context"
+	"net/url"
 	"path/filepath"
 	"testing"
 
@@ -52,5 +53,19 @@ func TestBackup(t *testing.T) {
 	v := m.settingsView(bg)
 	if v["backup_url"] != "http://ts2.home:8090" || v["backup_has_password"] != true || v["backup_password"] != nil {
 		t.Fatalf("settings view: %v", v)
+	}
+}
+
+// a TorrServer's address takes paths, not a query, fragment or login: what the server adds stays a path of it
+func TestPlainBase(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"http://192.168.1.10:8090": true, "https://torr.example.com/key123": true,
+		"http://npm:81/api/x?a=": false, "http://ts.example/#x": false, "http://u:p@ts.example": false,
+		"ftp://ts.example": false, "http://": false,
+	} {
+		u, err := url.Parse(raw)
+		if got := err == nil && plainBase(u); got != want {
+			t.Errorf("plainBase(%q) = %v", raw, got)
+		}
 	}
 }

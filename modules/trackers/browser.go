@@ -200,6 +200,10 @@ func startChrome(ctx context.Context, w, h int) (*chrome, error) {
 	if path == "" {
 		return nil, errNoChrome
 	}
+	proxy := egressAddr()
+	if proxy == "" {
+		return nil, errors.New("браузер: нет выхода в сеть")
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	dir, err := os.MkdirTemp("", "kino-browser-")
 	if err != nil {
@@ -223,7 +227,10 @@ func startChrome(ctx context.Context, w, h int) (*chrome, error) {
 	}
 	args := []string{"--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run", "--no-default-browser-check",
 		"--mute-audio", fmt.Sprintf("--window-size=%d,%d", w, h), "--window-position=0,0", "--lang=ru-RU", "--accept-lang=ru-RU,ru",
-		"--disable-blink-features=AutomationControlled", "--user-data-dir=" + dir, "--remote-debugging-pipe"}
+		"--disable-blink-features=AutomationControlled", "--user-data-dir=" + dir, "--remote-debugging-pipe",
+		// out only through egress (public addresses only), loopback included; no UDP of its own (WebRTC, QUIC)
+		"--proxy-server=http://" + proxy, "--proxy-bypass-list=<-loopback>",
+		"--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--disable-quic"}
 	display := startXvfb(ctx, w, h)
 	if display == "" {
 		args = append(args, "--headless=new", "about:blank")

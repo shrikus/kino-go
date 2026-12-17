@@ -246,6 +246,11 @@ func (m *Module) handleLogo(w http.ResponseWriter, r *http.Request) {
 	if strings.Contains(strings.ToLower(s.Logo), ".svg") || strings.HasPrefix(strings.TrimSpace(string(data[:min(len(data), 64)])), "<svg") {
 		ct = "image/svg+xml"
 	}
+	if !strings.HasPrefix(ct, "image/") {
+		http.NotFound(w, r) // a station's "logo" that is a page or a script: not served as anything
+		return
+	}
+	core.Untrusted(w)
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	w.Write(data)

@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // the provider is not a tracker, but nothing leaves with Go's own User-Agent anyway
@@ -168,14 +169,91 @@ func (m *Module) fetchGuide(ctx context.Context, src string, chs []Channel, lan 
 		body = gz
 	}
 	from, to := time.Now().Add(-6*time.Hour).Unix(), time.Now().Add(36*time.Hour).Unix()
-	return parseXMLTV(body, want, from, to)
+	return parseXMLTV(io.LimitReader(body, guideMax), want, from, to)
+}
+
+// A guide comes from a user's playlist: what it may cost is capped — the bytes read (after gzip), the programmes
+// kept per channel and in all, a title's and a description's length, a text or a tag's length as the XML decoder
+// holds it (one text node of a gigabyte would be one token)
+const (
+	guideMax    = 1 << 30 // bytes of XML, unpacked
+	progPerChan = 600     // a programme every 4 minutes for the 42 hours kept
+	progAll     = 60000
+	titleMax    = 300  // bytes
+	descMax     = 1200 // bytes
+	textRunMax  = 64 << 10
+	tagMax      = 64 << 10
+)
+
+var errTagTooLong = errors.New("guide: a tag too long")
+
+// boundedXML cuts every text run between tags to textRunMax bytes (the cut on a character's boundary, never inside
+// an entity: the XML stays well-formed) and refuses a tag longer than tagMax
+type boundedXML struct {
+	r        *bufio.Reader
+	inTag    bool
+	run      int  // bytes of the current text run or tag
+	entity   int  // bytes since an "&" (0: not in an entity)
+	dropping bool // the rest of this text run is skipped
+}
+
+func (b *boundedXML) Read(p []byte) (int, error) {
+	n := 0
+	for n < len(p) {
+		c, err := b.r.ReadByte()
+		if err != nil {
+			return n, err
+		}
+		switch {
+		case c == '<':
+			b.inTag, b.run, b.entity, b.dropping = true, 0, 0, false
+		case b.inTag:
+			if c == '>' {
+				b.inTag, b.run = false, 0
+			} else if b.run++; b.run > tagMax {
+				return n, errTagTooLong
+			}
+		case b.dropping:
+			continue
+		default:
+			b.run++
+			switch {
+			case c == '&':
+				b.entity = 1
+			case b.entity > 0 && (c == ';' || b.entity > 12):
+				b.entity = 0
+			case b.entity > 0:
+				b.entity++
+			}
+			if b.run > textRunMax && b.entity == 0 && c < 0x80 && c != ';' {
+				b.dropping = true
+				continue
+			}
+		}
+		p[n] = c
+		n++
+	}
+	return n, nil
+}
+
+// cut: s at most max bytes, on a character's boundary
+func cut(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	s = s[:max]
+	for len(s) > 0 && !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
 }
 
 func parseXMLTV(r io.Reader, want map[string]bool, from, to int64) (map[string][]Prog, error) {
-	dec := xml.NewDecoder(r)
+	dec := xml.NewDecoder(&boundedXML{r: bufio.NewReaderSize(r, 1<<16)})
 	dec.Strict = false
 	out := map[string][]Prog{}
-	for {
+	all := 0
+	for all < progAll {
 		tok, err := dec.Token()
 		if err == io.EOF {
 			break
@@ -203,29 +281,61 @@ func parseXMLTV(r io.Reader, want map[string]bool, from, to int64) (map[string][
 			continue
 		}
 		p := Prog{Start: xmltvTime(start), Stop: xmltvTime(stop)}
-		if p.Stop < from || p.Start > to {
+		if p.Stop < from || p.Start > to || len(out[ch]) >= progPerChan {
 			dec.Skip()
 			continue
 		}
-		var e struct {
-			Title []string `xml:"title"`
-			Desc  []string `xml:"desc"`
-		}
-		if err := dec.DecodeElement(&e, &se); err != nil {
+		title, desc, err := progText(dec)
+		if err != nil {
 			return out, err
 		}
-		if len(e.Title) > 0 {
-			p.Title = unescape(e.Title[0])
-		}
-		if len(e.Desc) > 0 {
-			p.Desc = unescape(e.Desc[0])
-		}
+		p.Title, p.Desc = cut(unescape(title), titleMax), cut(unescape(desc), descMax)
 		out[ch] = append(out[ch], p)
+		all++
 	}
 	for k := range out {
 		sort.Slice(out[k], func(i, j int) bool { return out[k][i].Start < out[k][j].Start })
 	}
 	return out, nil
+}
+
+// progText: a programme's first title and description, read up to its end (each kept to its cap as it comes)
+func progText(dec *xml.Decoder) (title, desc string, err error) {
+	var t, d strings.Builder
+	field := "" // the element being read: "title", "desc" or another
+	seenT, seenD := false, false
+	for depth := 1; depth > 0; {
+		tok, err := dec.Token()
+		if err != nil {
+			return "", "", err
+		}
+		switch x := tok.(type) {
+		case xml.StartElement:
+			depth++
+			if depth == 2 {
+				field = x.Name.Local
+			}
+		case xml.EndElement:
+			depth--
+			if depth == 1 {
+				switch field {
+				case "title":
+					seenT = true
+				case "desc":
+					seenD = true
+				}
+				field = ""
+			}
+		case xml.CharData:
+			switch {
+			case depth == 2 && field == "title" && !seenT && t.Len() < titleMax*2:
+				t.Write(x)
+			case depth == 2 && field == "desc" && !seenD && d.Len() < descMax*2:
+				d.Write(x)
+			}
+		}
+	}
+	return t.String(), d.String(), nil
 }
 
 // unescape: providers often escape twice ("&amp;quot;" in the XML is "&quot;" after parsing): once more, trimmed

@@ -9,15 +9,20 @@ package torrserver
 
 import (
 	"bytes"
+	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"kino-go/core"
 )
 
 func pathArgs(r *http.Request) (string, int, bool) {
@@ -26,7 +31,7 @@ func pathArgs(r *http.Request) (string, int, bool) {
 	return hash, id, hashRe.MatchString(hash) && err == nil
 }
 
-// withLogin puts TorrServer's login into an address for ffmpeg (basic auth from the URL).
+// withLogin puts TorrServer's login into an address for a player (basic auth from the URL).
 func withLogin(base, user, password string) string {
 	u, err := url.Parse(base)
 	if user == "" || base == "" || err != nil || u.User != nil {
@@ -65,8 +70,26 @@ func (m *Module) handleRemux(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, errNoAddress.Error(), http.StatusServiceUnavailable)
 		return
 	}
-	src := fmt.Sprintf("%s/stream/file?link=%s&index=%d&play", withLogin(c.URL, c.User, c.Password), hash, id) // ffmpeg: basic auth from the URL
-	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin"}
+	// ffmpeg reads the stream through the relay: the address is the user's, so this server dials it only as a
+	// user's address may go (not into the home network, unless it is the owner's own TorrServer there, or the
+	// user is an admin), and ffmpeg itself dials nothing but the loopback relay
+	if u, err := url.Parse(c.URL); err != nil || !plainBase(u) {
+		http.Error(w, "TorrServer: адрес вида http://192.168.1.10:8090", http.StatusBadRequest) // kept from before the check
+		return
+	}
+	target := fmt.Sprintf("%s/stream/file?link=%s&index=%d&play", c.URL, hash, id)
+	v, _ := core.ViewerOf(r.Context())
+	header := http.Header{}
+	if c.User != "" {
+		header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(c.User+":"+c.Password)))
+	}
+	src, stop, err := core.Relay(target, header, core.Outbound(v.Admin, m.ownerTorrServers(r.Context()), 0))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer stop()
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "http,tcp"}
 	if start > 0 {
 		args = append(args, "-ss", strconv.FormatFloat(start, 'f', 3, 64))
 	}
@@ -111,6 +134,20 @@ func (m *Module) handleRemux(w http.ResponseWriter, r *http.Request) {
 		// its own words: a stream that ended empty told nothing to the viewer but the browser's «could not open»
 		m.log.Warn("remux failed", "hash", hash, "file", id, "sent", n, "err", err, "ffmpeg", strings.TrimSpace(stderr.String()))
 	}
+}
+
+// ownerTorrServers: the addresses of the owner's TorrServers (the config's, the owner's own and backup ones) — a
+// family's users share the home one, which a user's address may reach though it is on the home network
+func (m *Module) ownerTorrServers(ctx context.Context) []netip.AddrPort {
+	owner := core.Owner()
+	l := m.localOf(ctx, owner, true)
+	var out []netip.AddrPort
+	for _, u := range []string{m.cfg.URL, l.URL, l.BackupURL} {
+		if u != "" {
+			out = append(out, core.Resolve(ctx, u)...)
+		}
+	}
+	return out
 }
 
 // hasDoviFilter: whether this ffmpeg has the dovi_rpu bitstream filter (asked once)

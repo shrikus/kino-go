@@ -164,12 +164,12 @@ func (m *Module) thumb(ctx context.Context, c Channel, lan bool) (jpg []byte, la
 	return jpg, !tried
 }
 
-// takeFrame: one frame from the stream's newest segment; tried — ffmpeg ran (false: no free turn in time). ffmpeg
-// dials by itself: a stream on the home network is not opened for a user's playlist (the check is the host's address
-// now; the stream's own segments are its provider's), and only network protocols are let in (no file:, no pipes).
+// takeFrame: one frame from the stream's newest segment; tried — ffmpeg ran (false: no free turn in time). The
+// sample is fetched by this server (sample.go: a user's playlist reaches no home address, its redirects and
+// segments included) and ffmpeg reads it from its stdin: it opens nothing by itself.
 func (m *Module) takeFrame(ctx context.Context, url string, lan bool) (jpg []byte, tried bool) {
 	ffmpeg, err := exec.LookPath("ffmpeg")
-	if err != nil || !validURL(url) || (!lan && !publicHost(ctx, url)) {
+	if err != nil || !validURL(url) {
 		return nil, true
 	}
 	if m.hushed() {
@@ -199,10 +199,21 @@ func (m *Module) takeFrame(ctx context.Context, url string, lan bool) (jpg []byt
 		delete(t.running, id)
 		t.mu.Unlock()
 	}()
+	fetchCtx, done := context.WithTimeout(ctx, frameTime*2/3) // the rest of the time is ffmpeg's
+	in, err := m.sample(fetchCtx, url, lan)
+	done()
+	if err != nil || len(in) == 0 {
+		if m.hushed() {
+			return nil, false
+		}
+		m.logger().Debug("thumb", "err", redact(fmt.Sprint(err)))
+		return nil, true
+	}
 	var out bytes.Buffer
-	cmd := exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-loglevel", "error", "-user_agent", userAgent,
-		"-protocol_whitelist", "http,https,tcp,tls,crypto", "-live_start_index", "-1", "-rw_timeout", "3000000", "-analyzeduration", "1500000", "-probesize", "2000000", "-i", url,
+	cmd := exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-loglevel", "error",
+		"-protocol_whitelist", "pipe", "-analyzeduration", "1500000", "-probesize", "2000000", "-i", "pipe:0",
 		"-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "6", "-f", "image2", "-c:v", "mjpeg", "pipe:1")
+	cmd.Stdin = bytes.NewReader(in)
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil || out.Len() < 1000 {
 		if m.hushed() {

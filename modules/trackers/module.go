@@ -337,6 +337,7 @@ func (m *Module) handlePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t.s.saveCookies(r.Context())
+	core.Untrusted(w) // the tracker's page as text to read: its scripts never run on this origin
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Write(body)
 }
