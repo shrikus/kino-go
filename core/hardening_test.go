@@ -318,6 +318,12 @@ func TestDeviceSettingsOwn(t *testing.T) {
 	if codes[429] == 0 || a.settingsDevices("ann") > maxDevicesWithSettings {
 		t.Fatalf("no cap: %v, %d devices", codes, a.settingsDevices("ann"))
 	}
+	// the same box as a guest afterwards: ann's settings are not handed to it
+	j.do(h, "POST", "/api/auth/logout", ``, out)
+	j.do(h, "POST", "/api/auth/guest", ``, out)
+	if c, b := j.do(h, "GET", "/api/device", "", out); c != 200 || !strings.Contains(b, `"settings":null`) {
+		t.Fatalf("a guest on ann's box: %d %s", c, b)
+	}
 }
 
 // no hash slot within hashWait: the login answers busy and the try is not counted

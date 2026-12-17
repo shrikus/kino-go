@@ -125,6 +125,9 @@ func (m *Module) handleAccounts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Module) handleSetAccount(w http.ResponseWriter, r *http.Request) {
+	if kidsRefused(w, r) {
+		return
+	}
 	var req struct {
 		ID       string  `json:"id"`
 		Username *string `json:"username"`
@@ -222,6 +225,9 @@ func (m *Module) handleSetFLOnly(w http.ResponseWriter, r *http.Request) {
 
 // handleSetEnabled switches a tracker on or off for the asking user (kept over the config)
 func (m *Module) handleSetEnabled(w http.ResponseWriter, r *http.Request) {
+	if kidsRefused(w, r) {
+		return
+	}
 	var req struct {
 		ID string `json:"id"`
 		On bool   `json:"on"`
@@ -245,4 +251,14 @@ func (m *Module) handleSetEnabled(w http.ResponseWriter, r *http.Request) {
 	}
 	t.log.Info("switched from the device", "user", t.side(r.Context()).user, "on", req.On)
 	core.WriteJSON(w, 200, t.accountView(r.Context()))
+}
+
+// kidsRefused: a children's profile changes no tracker's settings (on or off, an account): a parent does — answered
+// 403 here
+func kidsRefused(w http.ResponseWriter, r *http.Request) bool {
+	if v, ok := core.ViewerOf(r.Context()); ok && v.Kids {
+		core.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "в детском профиле трекеры не меняются"})
+		return true
+	}
+	return false
 }

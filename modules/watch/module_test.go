@@ -2,6 +2,8 @@ package watch
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -52,5 +54,17 @@ func TestRankItemsLinks(t *testing.T) {
 	out = m.rankItems(guest, rank.Card{Titles: []string{"Film"}}, rank.Prefs{}, "https://kino", "")
 	if out[0].Link != "https://kino/dl/d/4?apikey=pub-x" || strings.Count(out[0].Link, "apikey") != 1 {
 		t.Fatalf("a guest's signed link: %s", out[0].Link)
+	}
+}
+
+// a children's profile searches for a card it was shown, never a title typed by hand
+func TestKidsSearchNeedsCard(t *testing.T) {
+	m := &Module{}
+	r := httptest.NewRequest("GET", "/m/watch/search?title=Пила&year=2004", nil)
+	r = r.WithContext(core.WithViewer(r.Context(), core.Viewer{Name: "kid", Kids: true, Age: 12}))
+	w := httptest.NewRecorder()
+	m.handleSearch(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("a title by hand: %d", w.Code)
 	}
 }

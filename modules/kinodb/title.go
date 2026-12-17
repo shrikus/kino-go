@@ -776,6 +776,20 @@ func Lookup(ctx context.Context, kind string, tmdb, kp int, imdb string) (Names,
 		Orig: strings.TrimSpace(t.Title["original"]), Year: t.Release.Year}, true
 }
 
+// KidsOK: a children's profile with that age limit may have this title (by TMDB's id of kind, else Kinopoisk's) —
+// its genres are children's and its Russian rating is within the limit; unknown to the master: no
+func KidsOK(ctx context.Context, kind string, tmdb, kp, limit int) bool {
+	var t *apiTitle
+	ok := false
+	if tmdb > 0 {
+		t, ok = title(ctx, ref{kind: kind, tmdb: tmdb})
+	}
+	if !ok && kp > 0 {
+		t, ok = title(ctx, ref{kp: kp})
+	}
+	return ok && t != nil && kidsTitle(t, limit)
+}
+
 // Pictures: the card's pictures of titles by TMDB's id, from the cards this server holds (the master is not asked: a
 // list is not held up) — a list shows the picture the card will. tmdbCard: only cards with TMDB's part.
 func Pictures(ctx context.Context, kind string, ids []int, tmdbCard bool) map[int]Picture {

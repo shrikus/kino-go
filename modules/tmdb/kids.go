@@ -2,9 +2,11 @@ package tmdb
 
 // A children's profile (core.Viewer.Kids) sees children's things only: animation and family films and series, not
 // horror, thrillers, crime or war; nothing adult; films rated above the profile's age (Russian ratings 0+…18+, an
-// admin sets 0, 6, 12 or 16) neither. The home screen is the cartoons' one whatever is asked; lists and search are
-// filtered; a card of anything else is refused; people's pages are not offered. (TMDB rates films only: series are
-// held by their genres.)
+// admin sets 0, 6, 12 or 16) neither. The home screen is the cartoons' one whatever is asked; lists are filtered
+// here, search in KinoDB (modules/kinodb: titles by the same rules, no people); a card of anything else is refused;
+// people's pages are not offered; releases are searched for a children's card only (modules/watch); TorrServer's
+// and the trackers' settings are not changed from the profile. (TMDB rates films only: series are held by their
+// genres.)
 
 import (
 	"context"

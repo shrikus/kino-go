@@ -89,8 +89,15 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	kids, kidsAge := false, 0
+	if v, ok := core.ViewerOf(r.Context()); ok && v.Kids {
+		kids, kidsAge = true, v.Age
+	}
 	for i := range res.Data {
 		t := &res.Data[i]
+		if kids && !kidsTitle(t, kidsAge) {
+			continue // a children's profile finds children's things only (its cards are refused anyway)
+		}
 		ids := map[string]any{}
 		if t.ID.TMDB > 0 {
 			ids["tmdb"] = t.ID.TMDB
@@ -112,6 +119,10 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 func (m *Module) handlePeople(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	out := []map[string]any{}
+	if v, ok := core.ViewerOf(r.Context()); ok && v.Kids {
+		core.WriteJSON(w, 200, out) // a children's profile gets no people (their pages are not offered to it)
+		return
+	}
 	if len(strings.Fields(q)) < 2 {
 		core.WriteJSON(w, 200, out)
 		return
@@ -468,4 +479,14 @@ var warmOne = func(p string) {
 	defer cancel()
 	var res struct{}
 	api.Get(ctx, p, url.Values{"episodes": {"all"}}, api.Short, &res)
+}
+
+// kidsTitle: a found title a children's profile of that age limit may see — children's genres (kidsFit: none known
+// is none), and no Russian rating above the limit
+func kidsTitle(t *apiTitle, limit int) bool {
+	if !kidsFit(genreIDsOf(t.Genres), adultOf(t.Genres)) {
+		return false
+	}
+	a := age(t.Release.AgeRating)
+	return a < 0 || a <= limit
 }

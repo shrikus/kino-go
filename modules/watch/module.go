@@ -88,6 +88,20 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 		core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "title or original_title is required"})
 		return
 	}
+	if v, ok := core.ViewerOf(r.Context()); ok && v.Kids {
+		// a children's profile searches for a children's card only (one it was shown), never a title typed by hand
+		q := r.URL.Query()
+		tmdb, _ := strconv.Atoi(q.Get("tmdb"))
+		kp, _ := strconv.Atoi(q.Get("kp"))
+		kind := "movie"
+		if card.Serial {
+			kind = "tv"
+		}
+		if (tmdb <= 0 && kp <= 0) || !kinodb.KidsOK(r.Context(), kind, tmdb, kp, v.Age) {
+			core.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "в детском профиле это недоступно"})
+			return
+		}
+	}
 	start := time.Now()
 	cats := []int{2000}
 	if card.Serial {

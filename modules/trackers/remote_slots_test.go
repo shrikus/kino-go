@@ -1,9 +1,14 @@
 package trackers
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"kino-go/core"
 )
 
 // the server's browsers: no more than remoteMax at once however many start together, one per person
@@ -30,4 +35,18 @@ func TestRemoteSlots(t *testing.T) {
 		t.Fatal("one per person")
 	}
 	releaseRemote("ann")
+}
+
+// a children's profile changes no tracker's settings
+func TestKidsTrackersRefused(t *testing.T) {
+	m := &Module{}
+	for _, h := range []http.HandlerFunc{m.handleSetEnabled, m.handleSetAccount} {
+		r := httptest.NewRequest("POST", "/", strings.NewReader(`{"id":"rutor","on":false}`))
+		r = r.WithContext(core.WithViewer(r.Context(), core.Viewer{Name: "kid", Kids: true}))
+		w := httptest.NewRecorder()
+		h(w, r)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("kids: %d", w.Code)
+		}
+	}
 }

@@ -358,6 +358,11 @@ func (a *Auth) deviceRoutes(mux *http.ServeMux) {
 		if d := a.device(id); d != nil {
 			v := viewDevice(*d, id, true)
 			out["name"], out["auto"], out["settings"] = v.Name, v.Auto, d.Settings
+			// a guest keeps settings on the device itself (they cannot be saved here): what a user left on the box
+			// is not handed back to overwrite them
+			if who, _ := ViewerOf(r.Context()); who.Name == "" || who.Guest {
+				out["settings"] = nil
+			}
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		WriteJSON(w, 200, out)
