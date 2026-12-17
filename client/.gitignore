@@ -2,3 +2,5 @@ node_modules/
 # the build; .keep stays: go:embed (embed.go) needs the folder in a checkout without a build
 dist/*
 !dist/.keep
+# the FFmpeg source and build of wasm/build.sh
+wasm/work/
