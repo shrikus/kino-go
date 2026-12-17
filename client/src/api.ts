@@ -427,10 +427,10 @@ function get<T>(url: string, cache = true): Promise<T> {
 const q = encodeURIComponent
 
 // Telegram: a one-time link to the bot, how it goes, a person on Telegram, the admin's view
-export interface TgCode { token: string; url: string; expires: number }
+export interface TgCode { token: string; url: string; check?: string /* 4 digits the bot's question repeats */; expires: number }
 // wait — not opened in Telegram yet; pending — a request waits for an admin; ok — done; rejected; taken — that Telegram
 // is another user's; gone — the link is stale
-export type TgState = 'wait' | 'pending' | 'ok' | 'rejected' | 'taken' | 'gone'
+export type TgState = 'wait' | 'pending' | 'confirm' | 'ok' | 'rejected' | 'denied' | 'taken' | 'gone'
 export interface TgPerson { id: number; username: string; name: string }
 export interface TgAdmin {
   enabled: boolean
@@ -440,7 +440,7 @@ export interface TgAdmin {
   requests: (TgPerson & { at: number })[]
   rejected: (TgPerson & { at: number; by?: string })[]
   linked: (TgPerson & { user: string })[]
-  pre: { user: string; username: string; by: string; at: number }[] // usernames an admin gave, waiting for their first Start
+  pre: { user: string; username: string; by: string; at: number; expires: number; expired: boolean }[] // usernames an admin gave, waiting for their first Start (a week)
 }
 
 // AuthState: what the server says about this device's access

@@ -70,7 +70,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
     const l = tg.linked.find((x) => x.user === name)
     if (l) return { text: l.username ? '@' + l.username : l.name || 'id ' + l.id, value: String(l.id) }
     const p = tg.pre.find((x) => x.user === name)
-    if (p) return { text: '@' + p.username + ' — ожидает первого входа', value: '@' + p.username }
+    if (p) return { text: '@' + p.username + (p.expired ? ' — привязка истекла: сохраните снова, чтобы продлить' : ' — ожидает первого входа до ' + new Date(p.expires * 1000).toLocaleDateString('ru-RU')), value: '@' + p.username }
     return { text: '', value: '' }
   }
   // as shown: the TV off unless given, the radio on unless taken (a list still loading too)
@@ -483,9 +483,10 @@ function TgUserEdit({ user, value: given, onClose }: { user: UserEntry; value: s
         placeholder="123456789 или @username" value={value}
         onInput={(e) => { setValue((e.target as HTMLInputElement).value); setError('') }}
         onKeyDown={(e) => { if (e.key === 'Enter') save(value) }} />
-      <div class="muted">Числовой id привязывается сразу: его называет сам бот сервера в ответ на /start. @username ждёт: кто с таким
-        именем первым нажмёт «Запустить» у бота сервера, тот и привяжется к {user.name} — по id, без заявки, а вам придёт
-        сообщение. Пусто — отвязать.</div>
+      <div class="muted">Числовой id привязывается сразу: его называет сам бот сервера в ответ на /start. @username ждёт неделю: кто с
+        таким именем первым нажмёт «Запустить» у бота сервера, тот и привяжется к {user.name} — по id, без заявки, а вам придёт
+        сообщение; вход на устройство он всё равно подтверждает в боте. Сохранить тот же @username снова — продлить ещё на неделю.
+        {user.admin ? ' Администратору — только числовой id.' : ''} Пусто — отвязать.</div>
       {error ? <div class="error">{error}</div> : null}
       <div class="settings__buttons">
         <Button primary onClick={() => save(value)}>{busy ? 'Сохраняю…' : 'Сохранить'}</Button>

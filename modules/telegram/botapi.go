@@ -93,27 +93,43 @@ func (b *botAPI) call(ctx context.Context, method string, in, out any) error {
 		Description string          `json:"description"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&r); err != nil {
-		return fmt.Errorf("telegram %s: HTTP %d", method, resp.StatusCode)
+		return b.clean(fmt.Errorf("telegram %s: HTTP %d", method, resp.StatusCode))
 	}
 	if !r.OK {
 		return b.clean(fmt.Errorf("telegram %s: %s", method, r.Description))
 	}
 	if out != nil {
-		return json.Unmarshal(r.Result, out)
+		return b.clean(json.Unmarshal(r.Result, out))
 	}
 	return nil
 }
 
-// clean: err without the token (a URL error holds the whole address)
+// clean: err without the token (a URL error holds the whole address) — every error, a cancelled call's too; what it
+// was is still told by errors.Is (context.Canceled, context.DeadlineExceeded), its text no longer holds the token
 func (b *botAPI) clean(err error) error {
-	if err == nil || b.token == "" {
-		return err
+	if err == nil {
+		return nil
 	}
-	if errors.Is(err, context.Canceled) {
-		return err
+	x := &cleaned{text: err.Error()}
+	if b.token != "" {
+		x.text = strings.ReplaceAll(x.text, b.token, "<token>")
 	}
-	return errors.New(strings.ReplaceAll(err.Error(), b.token, "<token>"))
+	for _, c := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, c) {
+			x.cause = c
+		}
+	}
+	return x
 }
+
+// cleaned: an error with the token taken out; it unwraps to the context's error only, never to what held the token
+type cleaned struct {
+	text  string
+	cause error
+}
+
+func (e *cleaned) Error() string { return e.text }
+func (e *cleaned) Unwrap() error { return e.cause }
 
 func (b *botAPI) getMe(ctx context.Context) (tgUser, error) {
 	var u tgUser

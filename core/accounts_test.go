@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -15,6 +16,8 @@ func TestNameFrom(t *testing.T) {
 		"🙂":                                    "user",
 		"guest":                                "user",
 		"a_very_long_name_that_goes_on_and_on": "a_very_long_name_that_goes_on_an",
+		// a Cyrillic letter is two bytes: cut to 32 bytes at most
+		"Александр Константинович": "Александр_Конста",
 	} {
 		if got := nameFrom(in); got != want {
 			t.Errorf("nameFrom(%q) = %q, want %q", in, got, want)
@@ -36,6 +39,16 @@ func TestAccountsCreateLogin(t *testing.T) {
 	n2, _ := x.Create(ctx, "ann")
 	if n2 != "ann-2" {
 		t.Fatalf("second: %q", n2)
+	}
+	// a long Cyrillic name with no username (a Telegram first and last name): cut to fit, a number fits too
+	long := "Константин Александрович Иван" // 27 letters and 2 spaces: 29
+	l1, err := x.Create(ctx, long)
+	if err != nil || !validName(l1) {
+		t.Fatalf("long: %q %v", l1, err)
+	}
+	l2, err := x.Create(ctx, long)
+	if err != nil || !validName(l2) || l2 == l1 || !strings.HasSuffix(l2, "-2") {
+		t.Fatalf("long, again: %q %v", l2, err)
 	}
 	if u, ok := x.Get("ann"); !ok || u.Admin || u.Kids {
 		t.Fatalf("made %+v", u)

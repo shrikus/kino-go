@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 )
 
 type Accounts struct{ a *Auth }
@@ -53,7 +54,7 @@ func (x *Accounts) Create(ctx context.Context, wanted string) (string, error) {
 		name := base
 		if i > 1 {
 			suffix := fmt.Sprintf("-%d", i)
-			name = cutRunes(base, 32-len(suffix)) + suffix
+			name = cutBytes(base, maxName-len(suffix)) + suffix
 		}
 		if !validName(name) || x.a.user(name) != nil {
 			continue
@@ -69,8 +70,8 @@ func (x *Accounts) Create(ctx context.Context, wanted string) (string, error) {
 	return "", fmt.Errorf("нет свободного имени для %q", wanted)
 }
 
-// nameFrom: wanted as a user name — the letters, digits, «.», «-», «_» it has, spaces as «_», at most 32; "user"
-// when nothing is left
+// nameFrom: wanted as a user name — the letters, digits, «.», «-», «_» it has, spaces as «_», at most maxName bytes
+// (as validName counts: a Cyrillic letter is two); "user" when nothing is left
 func nameFrom(wanted string) string {
 	var b strings.Builder
 	for _, c := range strings.TrimSpace(wanted) {
@@ -81,19 +82,27 @@ func nameFrom(wanted string) string {
 			b.WriteRune(c)
 		}
 	}
-	s := strings.Trim(cutRunes(b.String(), 32), "_.-")
+	s := strings.Trim(cutBytes(b.String(), maxName), "_.-")
 	if s == "" || strings.EqualFold(s, GuestName) {
 		return "user"
 	}
 	return s
 }
 
-func cutRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) > n {
-		r = r[:n]
+// cutBytes: s cut to at most n bytes, on a letter's boundary
+func cutBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
 	}
-	return string(r)
+	i := 0
+	for i < len(s) {
+		_, size := utf8.DecodeRuneInString(s[i:])
+		if i+size > n {
+			break
+		}
+		i += size
+	}
+	return s[:i]
 }
 
 // Login logs the request's device in as user — a session of its own, made the device's current one, as a password
@@ -124,3 +133,27 @@ func (x *Accounts) Device(w http.ResponseWriter, r *http.Request) string { retur
 
 // DeviceOf: the request's device ("" — none yet)
 func (x *Accounts) DeviceOf(r *http.Request) string { return deviceOf(r) }
+
+// DeviceName: what the request's device is, as its User-Agent tells («Chrome · Windows», «Телевизор Samsung»)
+func (x *Accounts) DeviceName(r *http.Request) string { return autoName(r.UserAgent()) }
+
+// Discard takes back a user Create has just made, before anything was done as them (no session, no data of
+// theirs): a module that could not use the name gives it back. An admin is never discarded.
+func (x *Accounts) Discard(ctx context.Context, name string) error {
+	u := x.a.user(name)
+	if u == nil {
+		return nil
+	}
+	if u.Admin {
+		return fmt.Errorf("%s — администратор", name)
+	}
+	if err := x.a.store.DeleteKV(ctx, "user/"+name); err != nil {
+		return err
+	}
+	x.a.mu.Lock()
+	delete(x.a.keys, u.Key)
+	delete(x.a.users, name)
+	x.a.mu.Unlock()
+	x.a.log.Info("auth: user taken back", "user", name, "by", "module")
+	return nil
+}

@@ -1,6 +1,7 @@
 // Package telegram: signing up and logging in through the server's own Telegram bot. A device's login screen shows a
-// link to the bot (and a QR code of it, for a TV); a person taps Start, and the bot tells the server who they are:
-// one whose Telegram is linked to a user logs the device in as them; anybody else leaves a request that an admin lets
+// link to the bot (and a QR code of it, for a TV) and a check code; a person taps Start, and the bot tells the server
+// who they are: one whose Telegram is linked to a user is asked in the bot whether to log that device in (the device,
+// its address, the check code) and their «Да, это я» logs it in as them; anybody else leaves a request that an admin lets
 // in or turns down — in the bot (admins who linked their Telegram get it with buttons) or in Settings → Администрирование → Пользователи. A
 // user let in is a regular user (an admin can rename them, give a password). Logged-in users link their own Telegram
 // in Settings (admins do, to get the requests). The password login stays as it is.
@@ -9,14 +10,16 @@
 // server. It asks Telegram for its updates (long polling: a server at home has no address Telegram could call).
 //
 //	GET  /api/auth/telegram            {"on", "bot"}  the login screen: the bot is on (open)
-//	POST /api/auth/telegram            {"pin"?} -> {"token", "url", "expires"}  a login link for this device (open;
-//	                                   from a children's profile: the parents' PIN); 3 per address, 500 in all
-//	GET  /api/auth/telegram/{token}    {"state": "wait" | "pending" | "rejected" | "ok" | "gone"}  on "ok" the
-//	                                   device is logged in
+//	POST /api/auth/telegram            {"pin"?} -> {"token", "url", "check", "expires"}  a login link for this device
+//	                                   (open; from a children's profile: the parents' PIN); 3 per address, 500 in
+//	                                   all (the oldest goes); check: 4 digits the bot's question repeats
+//	GET  /api/auth/telegram/{token}    {"state": "wait" | "pending" | "confirm" | "rejected" | "denied" | "ok" |
+//	                                   "gone"}  confirm: the bot asked the person; denied: they said «Это не я»; on
+//	                                   "ok" the device is logged in
 //	GET  /m/telegram/me                {"on", "bot", "linked": {"id", "username", "name"} | null}
-//	POST /m/telegram/link              -> {"token", "url", "expires"}  a link to bind one's Telegram (not a guest,
-//	                                   not a children's profile)
-//	GET  /m/telegram/link/{token}      {"state": "wait" | "ok" | "taken" | "gone"}
+//	POST /m/telegram/link              -> {"token", "url", "check", "expires"}  a link to bind one's Telegram (not a
+//	                                   guest, not a children's profile); bound on the person's «Да, это я»
+//	GET  /m/telegram/link/{token}      {"state": "wait" | "confirm" | "ok" | "denied" | "taken" | "gone"}
 //	POST /m/telegram/unlink            one's own Telegram unbound
 //	GET  /m/telegram/admin             (admin) {"enabled", "token", "bot", "error", "requests", "rejected", "linked",
 //	                                   "pre"}
@@ -25,7 +28,8 @@
 //	                                   request forgotten (that person may ask again)
 //	POST /m/telegram/users/{name}      (admin) {"telegram": "123456789" | "@username" | ""}  an existing account's
 //	                                   Telegram: an id is linked at once, a username waits for its first Start
-//	                                   (prelink.go), "" clears both
+//	                                   for a week (prelink.go; given again: renewed; not for an admin), "" clears
+//	                                   both
 package telegram
 
 import (
@@ -34,6 +38,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -60,11 +65,13 @@ type accounts interface {
 	Get(name string) (core.Account, bool)
 	List() []core.Account
 	Create(ctx context.Context, wanted string) (string, error)
+	Discard(ctx context.Context, name string) error
 	Login(w http.ResponseWriter, r *http.Request, user, how string) error
 	KidsLeave(w http.ResponseWriter, r *http.Request) bool
 	Throttled(ip string) bool
 	Device(w http.ResponseWriter, r *http.Request) string
 	DeviceOf(r *http.Request) string
+	DeviceName(r *http.Request) string
 }
 
 // link: a user's Telegram
@@ -85,7 +92,8 @@ type request struct {
 	TG    tgUser `json:"tg"`
 	At    int64  `json:"at"`
 	Notes []note `json:"notes,omitempty"`
-	code  string // the login link it came with: the device logs in once it is let in
+	code  string // the login link it came with: the device is asked about once it is let in
+	busy  bool   // an admin is letting it in this moment (approve): nothing else answers it meanwhile
 }
 
 // rejectedMark: a request turned down — that person's Start does not bother the admins again
@@ -121,6 +129,7 @@ type Module struct {
 	rejected map[int64]*rejectedMark
 	pre      map[string]*prelink // an admin's pre-links: by username, lower case
 	codes    map[string]*code    // by the code in the link
+	offsets  map[string]int64    // by the bot's id: the next update to ask for (those before it are handled)
 	ctx      context.Context     // the module's life
 }
 
@@ -149,7 +158,7 @@ func (m *Module) load(ctx context.Context) {
 	defer m.mu.Unlock()
 	m.links, m.byTG = map[string]*link{}, map[int64]string{}
 	m.requests, m.rejected, m.codes = map[int64]*request{}, map[int64]*rejectedMark{}, map[string]*code{}
-	m.pre = map[string]*prelink{}
+	m.pre, m.offsets = map[string]*prelink{}, map[string]int64{}
 	m.set = settings{Enabled: m.cfg.Token != "", Token: m.cfg.Token}
 	if b, ok, _ := m.store.KV(ctx, "settings"); ok {
 		var s settings
@@ -157,7 +166,13 @@ func (m *Module) load(ctx context.Context) {
 			m.set = s
 		}
 	}
-	all, _ := m.store.KVPrefix(ctx, "link/")
+	all, _ := m.store.KVPrefix(ctx, "offset/")
+	for k, b := range all {
+		if n, err := strconv.ParseInt(string(b), 10, 64); err == nil {
+			m.offsets[strings.TrimPrefix(k, "offset/")] = n
+		}
+	}
+	all, _ = m.store.KVPrefix(ctx, "link/")
 	for _, b := range all {
 		var l link
 		if json.Unmarshal(b, &l) == nil && l.User != "" && l.TG.ID != 0 {
@@ -316,7 +331,12 @@ func (m *Module) poll(ctx context.Context, api *botAPI) {
 		}
 	}
 	wait = 5 * time.Second
-	var offset int64
+	// where the last poller (this bot's, before a restart of the bot or the server) stopped: an update handled is
+	// not handled again
+	bot := botID(api.token)
+	m.mu.Lock()
+	offset := m.offsets[bot]
+	m.mu.Unlock()
 	for {
 		ups, err := api.updates(ctx, offset, 25*time.Second)
 		if ctx.Err() != nil {
@@ -334,11 +354,28 @@ func (m *Module) poll(ctx context.Context, api *botAPI) {
 			m.botErr = ""
 		}
 		m.mu.Unlock()
+		was := offset
 		for _, u := range ups {
-			if u.ID >= offset {
-				offset = u.ID + 1
+			if ctx.Err() != nil {
+				break // stopped: the rest is the next poller's
+			}
+			if u.ID < offset {
+				continue
 			}
 			m.handle(ctx, api, u)
+			offset = u.ID + 1
+			m.mu.Lock()
+			m.offsets[bot] = offset
+			m.mu.Unlock()
+		}
+		if offset != was && bot != "" {
+			m.store.SetKV(m.ctx, "offset/"+bot, []byte(strconv.FormatInt(offset, 10)))
 		}
 	}
+}
+
+// botID: the bot's own id, the token's part before «:» (update ids are a bot's own)
+func botID(token string) string {
+	id, _, _ := strings.Cut(token, ":")
+	return id
 }

@@ -1,12 +1,17 @@
 package telegram
 
-// What the bot does with what people send it: a login link's Start (log in, or ask to come in), a link to bind one's
-// Telegram, an admin's buttons on a request.
+// What the bot does with what people send it: a login link's Start, a link to bind one's Telegram, the person's own
+// «Да, это я» / «Это не я», an admin's buttons on a request.
+//
+// A Start never logs a device in by itself: a link can be sent to somebody else (somebody's own device waits on it),
+// so the bot first shows the person what is about to log in — the device, its address, the time and the check code
+// on its screen — and only their «Да, это я» lets it in. The same goes for binding a Telegram to an account.
 
 import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"strconv"
 	"strings"
@@ -19,11 +24,16 @@ type code struct {
 	token   string // the device polls by it
 	kind    string // "login" | "link"
 	device  string // the device that asked
+	devName string // what it is, from its User-Agent: shown to the person who confirms
 	ip      string
+	check   string // 4 digits on the device's screen, the same in the bot's question
 	created time.Time
 	user    string // link: who binds; login: who the device logs in as (set when known)
-	state   string // wait, pending (a request made), rejected, ok, taken (link: the Telegram is somebody else's)
-	kidsOK  bool   // asked from a children's profile with the parents' PIN: it may replace that session
+	tg      int64  // the Telegram that Started it: only they answer the question
+	// wait; pending (a request made); confirm (the bot asked the person); ok; rejected (by an admin); denied (the
+	// person said «Это не я»); taken (link: the Telegram is somebody else's)
+	state  string
+	kidsOK bool // asked from a children's profile with the parents' PIN: it may replace that session
 }
 
 func random(n int) string {
@@ -31,6 +41,16 @@ func random(n int) string {
 	rand.Read(b)
 	return base64.RawURLEncoding.EncodeToString(b)
 }
+
+// checkCode: 4 random digits
+func checkCode() string {
+	var b [4]byte
+	rand.Read(b[:])
+	return fmt.Sprintf("%04d", binary.BigEndian.Uint32(b[:])%10000)
+}
+
+// live: the code is still waiting for its Start or its answer
+func (x *code) live() bool { return x.state == "wait" || x.state == "pending" || x.state == "confirm" }
 
 // gc drops codes past their life (m.mu held)
 func (m *Module) gc() {
@@ -42,24 +62,35 @@ func (m *Module) gc() {
 }
 
 // newCode makes a code for a device (a device has one live code of a kind: a new one replaces it); "" — too many
-func (m *Module) newCode(kind, device, ip, user string, kidsOK bool) (string, *code) {
+// from that address. With codesMax live the oldest goes: many addresses cannot lock everybody else out.
+func (m *Module) newCode(kind, device, devName, ip, user string, kidsOK bool) (string, *code) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.gc()
 	perIP := 0
 	for c, y := range m.codes {
 		switch {
-		case y.device == device && y.kind == kind && (y.state == "wait" || y.state == "pending"):
+		case y.device == device && y.kind == kind && y.live():
 			delete(m.codes, c)
 		case y.ip == ip:
 			perIP++
 		}
 	}
-	if perIP >= codesPerIP || len(m.codes) >= codesMax {
+	if perIP >= codesPerIP {
 		return "", nil
 	}
+	for len(m.codes) >= codesMax {
+		oldest := ""
+		for c, y := range m.codes {
+			if oldest == "" || y.created.Before(m.codes[oldest].created) {
+				oldest = c
+			}
+		}
+		delete(m.codes, oldest)
+	}
 	c := random(18) // 24 characters of A-Z a-z 0-9 _ - : what Telegram's start parameter allows
-	x := &code{token: random(24), kind: kind, device: device, ip: ip, created: time.Now(), user: user, state: "wait", kidsOK: kidsOK}
+	x := &code{token: random(24), kind: kind, device: device, devName: devName, ip: ip, check: checkCode(),
+		created: time.Now(), user: user, state: "wait", kidsOK: kidsOK}
 	m.codes[c] = x
 	return c, x
 }
@@ -73,6 +104,16 @@ func (m *Module) byToken(token string) (string, *code) {
 		}
 	}
 	return "", nil
+}
+
+// holdOne: a Telegram holds one live code at a time (m.mu held) — taking c, the others it Started go; one person
+// cannot keep many devices waiting
+func (m *Module) holdOne(tg int64, c string) {
+	for k, y := range m.codes {
+		if k != c && y.tg == tg && y.live() {
+			delete(m.codes, k)
+		}
+	}
 }
 
 // handle: one update from Telegram
@@ -90,6 +131,10 @@ func (m *Module) handle(ctx context.Context, api *botAPI, u tgUpdate) {
 		}
 		m.say(ctx, api, msg.Chat.ID, m.hello(msg.From.ID))
 	case u.Callback != nil:
+		if d := u.Callback.Data; strings.HasPrefix(d, "y:") || strings.HasPrefix(d, "n:") {
+			m.answer(ctx, api, u.Callback)
+			return
+		}
 		m.button(ctx, api, u.Callback)
 	}
 }
@@ -114,22 +159,44 @@ func (m *Module) hello(id int64) string {
 		strconv.FormatInt(id, 10) + "."
 }
 
-// start: a Start with a code — a login (log in, or a request) or binding a Telegram
+// question: what the bot asks before a code takes effect (m.mu held): x is set to wait for tg's answer
+func (m *Module) question(c string, x *code, tg int64, user string) (string, []button) {
+	x.user, x.tg, x.state = user, tg, "confirm"
+	m.holdOne(tg, c)
+	dev := x.devName
+	if dev == "" {
+		dev = "неизвестное устройство"
+	}
+	what := "Войти как " + user + " на устройстве?"
+	if x.kind == "link" {
+		what = "Привязать этот Telegram к пользователю " + user + "?"
+	}
+	text := what + "\n\nУстройство: " + dev + "\nАдрес: " + x.ip + "\nЗапрошено: " + x.created.Format("02.01 15:04") +
+		"\nКод на экране: " + x.check +
+		"\n\nСверьте код с экраном. Если вы не нажимали «Войти через Telegram» сами или код другой — нажмите «Это не я»."
+	return text, []button{{Text: "Да, это я", Data: "y:" + c}, {Text: "Это не я", Data: "n:" + c}}
+}
+
+// start: a Start with a code — a login (a question, or a request) or binding a Telegram (a question)
 func (m *Module) start(ctx context.Context, api *botAPI, from tgUser, chat int64, c string) {
 	m.mu.Lock()
 	m.gc()
 	x := m.codes[c]
-	valid := c != "" && x != nil && (x.state == "wait" || x.state == "pending")
-	// an admin pre-linked this username to an account: bound now, and in without a request
+	// a code nobody Started yet, or one this very Telegram Started (a second tap on the link asks again)
+	valid := c != "" && x != nil && (x.state == "wait" || x.live() && x.tg == from.ID)
+	// an admin pre-linked this username to an account: bound now (it is them, by the username), without a request;
+	// a device still logs in only on their «Да»
 	if !valid || x.kind == "login" {
-		if user, l := m.claimPre(ctx, from); l != nil {
+		if user, l := m.claimPre(from); l != nil {
+			var text string
+			var buttons []button
 			if valid {
-				x.user, x.state = user, "ok"
+				text, buttons = m.question(c, x, from.ID, user)
 			}
 			m.mu.Unlock()
-			m.claimed(ctx, api, l, strings.ToLower(from.Username), valid)
+			m.claimed(ctx, api, l, strings.ToLower(from.Username))
 			if valid {
-				m.say(ctx, api, chat, "Вход выполнен: вы — "+user+". Вернитесь к устройству.")
+				m.say(ctx, api, chat, text, buttons...)
 			} else {
 				m.say(ctx, api, chat, "Telegram привязан к пользователю "+user+". Чтобы войти, нажмите «Войти через Telegram» на устройстве.")
 			}
@@ -153,43 +220,26 @@ func (m *Module) start(ctx context.Context, api *botAPI, from tgUser, chat int64
 			m.say(ctx, api, chat, "Этот Telegram уже привязан к другому пользователю.")
 			return
 		}
-		if old := m.links[user]; old != nil {
-			delete(m.byTG, old.TG.ID)
-		}
-		l := &link{User: user, TG: from, At: time.Now().Unix()}
-		m.links[user], m.byTG[from.ID] = l, user
-		x.state = "ok"
-		delete(m.requests, from.ID) // a request of theirs is moot now
-		pre := ""
-		if p := m.preOf(user); p != nil { // the user's own pre-link is moot too
-			delete(m.pre, p.Username)
-			pre = p.Username
-		}
+		text, buttons := m.question(c, x, from.ID, user)
 		m.mu.Unlock()
-		if pre != "" {
-			m.store.DeleteKV(ctx, "prelink/"+pre)
-		}
-		m.saveLink(ctx, l)
-		m.store.DeleteKV(ctx, "request/"+idKey(from.ID))
-		m.log.Info("telegram: linked", "user", user)
-		m.say(ctx, api, chat, "Telegram привязан к пользователю "+user+".")
+		m.say(ctx, api, chat, text, buttons...)
 		return
 	}
 	// a login
 	if user := m.byTG[from.ID]; user != "" {
 		if a, ok := m.acc.Get(user); ok && !a.Kids {
-			x.user, x.state = user, "ok"
 			// linked by an admin with the id only, or their name changed: what Telegram says now
 			var fresh *link
 			if l := m.links[user]; l != nil && l.TG != from {
 				l.TG = from
 				fresh = l
 			}
+			text, buttons := m.question(c, x, from.ID, user)
 			m.mu.Unlock()
 			if fresh != nil {
 				m.saveLink(ctx, fresh)
 			}
-			m.say(ctx, api, chat, "Вход выполнен: вы — "+user+". Вернитесь к устройству.")
+			m.say(ctx, api, chat, text, buttons...)
 			return
 		}
 	}
@@ -200,7 +250,10 @@ func (m *Module) start(ctx context.Context, api *botAPI, from tgUser, chat int64
 		return
 	}
 	if q := m.requests[from.ID]; q != nil {
-		q.code, x.state = c, "pending"
+		// their earlier device stops waiting: one person, one waiting device
+		x.tg, x.state = from.ID, "pending"
+		m.holdOne(from.ID, c)
+		q.code = c
 		m.mu.Unlock()
 		m.say(ctx, api, chat, "Заявка уже отправлена — ждём администратора. Как только он ответит, я напишу сюда.")
 		return
@@ -212,7 +265,8 @@ func (m *Module) start(ctx context.Context, api *botAPI, from tgUser, chat int64
 	}
 	q := &request{TG: from, At: time.Now().Unix(), code: c}
 	m.requests[from.ID] = q
-	x.state = "pending"
+	x.tg, x.state = from.ID, "pending"
+	m.holdOne(from.ID, c)
 	admins := m.adminChats()
 	m.mu.Unlock()
 	m.log.Info("telegram: a request to come in", "tg", from.ID)
@@ -232,6 +286,84 @@ func (m *Module) start(ctx context.Context, api *botAPI, from tgUser, chat int64
 	if still {
 		m.saveRequest(ctx, q)
 	}
+}
+
+// answer: the person's «Да, это я» (y:<code>) or «Это не я» (n:<code>) — only the Telegram that Started the code,
+// while it lives
+func (m *Module) answer(ctx context.Context, api *botAPI, cb *tgCallback) {
+	yes, c := cb.Data[0] == 'y', cb.Data[2:]
+	done := func(notice, text string) {
+		api.answer(ctx, cb.ID, notice)
+		if cb.Message != nil && text != "" {
+			api.edit(ctx, cb.Message.Chat.ID, cb.Message.ID, text)
+		}
+	}
+	m.mu.Lock()
+	m.gc()
+	x := m.codes[c]
+	if x == nil || x.state != "confirm" || x.tg != cb.From.ID {
+		m.mu.Unlock()
+		if x != nil && x.tg != cb.From.ID {
+			done("Это не ваш вход", "")
+			return
+		}
+		done("Ссылка устарела", "Ссылка устарела: нажмите «Войти через Telegram» на устройстве ещё раз.")
+		return
+	}
+	user := x.user
+	if !yes {
+		x.state = "denied"
+		m.mu.Unlock()
+		m.log.Warn("telegram: turned down by its Telegram", "kind", x.kind, "user", user, "ip", x.ip)
+		done("Отклонено", "Отклонено: устройство не вошло. Код больше не действует.")
+		return
+	}
+	if x.kind == "link" {
+		if other := m.byTG[cb.From.ID]; other != "" && other != user {
+			x.state = "taken"
+			m.mu.Unlock()
+			done("", "Этот Telegram уже привязан к другому пользователю.")
+			return
+		}
+		if q := m.requests[cb.From.ID]; q != nil && q.busy {
+			m.mu.Unlock()
+			done("Заявку сейчас решают — попробуйте через минуту", "")
+			return
+		}
+		if old := m.links[user]; old != nil {
+			delete(m.byTG, old.TG.ID)
+		}
+		l := &link{User: user, TG: cb.From, At: time.Now().Unix()}
+		m.links[user], m.byTG[cb.From.ID] = l, user
+		x.state = "ok"
+		delete(m.requests, cb.From.ID) // a request of theirs is moot now
+		pre := ""
+		if p := m.preOf(user); p != nil { // the user's own pre-link is moot too
+			delete(m.pre, p.Username)
+			pre = p.Username
+		}
+		m.mu.Unlock()
+		if pre != "" {
+			m.store.DeleteKV(ctx, "prelink/"+pre)
+		}
+		m.saveLink(ctx, l)
+		m.store.DeleteKV(ctx, "request/"+idKey(cb.From.ID))
+		m.log.Info("telegram: linked", "user", user)
+		done("Привязан", "Telegram привязан к пользователю "+user+".")
+		return
+	}
+	// a login: still theirs, still a user who may log in so
+	a, ok := m.acc.Get(user)
+	if m.byTG[cb.From.ID] != user || !ok || a.Kids {
+		x.state = "denied"
+		m.mu.Unlock()
+		done("", "Этот Telegram больше не привязан к "+user+": вход не выполнен.")
+		return
+	}
+	x.state = "ok"
+	m.mu.Unlock()
+	m.log.Info("telegram: login confirmed", "user", user, "ip", x.ip)
+	done("Вход подтверждён", "Вход подтверждён: вы — "+user+". Вернитесь к устройству.")
 }
 
 // adminChats: the private chats of the admins who linked their Telegram (m.mu held)
@@ -291,53 +423,77 @@ func (m *Module) decided(ctx context.Context, q *request, text string) {
 }
 
 // notify writes to a person, when the bot works
-func (m *Module) notify(ctx context.Context, chat int64, text string) {
+func (m *Module) notify(ctx context.Context, chat int64, text string, buttons ...button) {
 	m.mu.Lock()
 	api := m.api
 	m.mu.Unlock()
 	if api != nil {
-		m.say(ctx, api, chat, text)
+		m.say(ctx, api, chat, text, buttons...)
 	}
 }
 
-// approve lets a request in: a new regular user linked to that Telegram; its device logs in if it still waits
+// letIn: a request answered by a link of that Telegram to user (m.mu held) — the device that waits with it gets
+// the question; its text and buttons ("" — no device waits)
+func (m *Module) letIn(q *request, user string) (string, []button) {
+	m.gc()
+	if x := m.codes[q.code]; q.code != "" && x != nil && x.state == "pending" && x.kind == "login" {
+		return m.question(q.code, x, q.TG.ID, user)
+	}
+	return "", nil
+}
+
+// errBusy: an admin is letting that request in this very moment
+var errBusy = fmt.Errorf("заявку сейчас одобряют — попробуйте через минуту")
+
+// approve lets a request in: a new regular user linked to that Telegram; its device, if it still waits, is asked
+// about in the bot. The request is marked busy while the user is made: a second approve, a reject, an admin's link
+// of that id wait it out, so one request never makes two users.
 func (m *Module) approve(ctx context.Context, id int64, by string) (string, error) {
 	m.mu.Lock()
 	q := m.requests[id]
-	m.mu.Unlock()
 	if q == nil {
+		m.mu.Unlock()
 		return "", fmt.Errorf("заявки уже нет")
 	}
+	if q.busy {
+		m.mu.Unlock()
+		return "", errBusy
+	}
+	q.busy = true
+	m.mu.Unlock()
 	wanted := q.TG.Username
 	if wanted == "" {
 		wanted = strings.TrimSpace(q.TG.First + " " + q.TG.Last)
 	}
 	user, err := m.acc.Create(ctx, wanted)
+	m.mu.Lock()
 	if err != nil {
+		q.busy = false
+		m.mu.Unlock()
 		return "", err
 	}
+	if m.requests[id] != q || m.byTG[id] != "" {
+		// lost to something that did not wait: the user made goes back
+		q.busy = false
+		m.mu.Unlock()
+		m.acc.Discard(ctx, user)
+		return "", fmt.Errorf("заявки уже нет")
+	}
 	l := &link{User: user, TG: q.TG, At: time.Now().Unix()}
-	m.mu.Lock()
 	delete(m.requests, id)
 	m.links[user], m.byTG[id] = l, user
-	m.gc()
-	waiting := false
-	if x := m.codes[q.code]; q.code != "" && x != nil && x.state == "pending" {
-		x.user, x.state = user, "ok"
-		waiting = true
-	}
+	text, buttons := m.letIn(q, user)
 	m.mu.Unlock()
 	m.saveLink(ctx, l)
 	m.store.DeleteKV(ctx, "request/"+idKey(id))
 	m.log.Info("telegram: request let in", "user", user, "by", by)
 	m.decided(ctx, q, "Заявка: "+q.TG.name()+" — пущен как "+user+" ("+by+").")
-	text := "Заявка одобрена: вы — " + user + "."
-	if waiting {
-		text += " Устройство сейчас войдёт само."
+	if text != "" {
+		m.notify(ctx, id, "Заявка одобрена: вы — "+user+".")
+		m.notify(ctx, id, text, buttons...)
 	} else {
-		text += " Нажмите «Войти через Telegram» на устройстве ещё раз."
+		m.notify(ctx, id, "Заявка одобрена: вы — "+user+". Нажмите «Войти через Telegram» на устройстве ещё раз.")
 	}
-	m.notify(ctx, id, text)
 	return "Пущен как " + user, nil
 }
 
@@ -348,6 +504,10 @@ func (m *Module) reject(ctx context.Context, id int64, by string) (string, error
 	if q == nil {
 		m.mu.Unlock()
 		return "", fmt.Errorf("заявки уже нет")
+	}
+	if q.busy {
+		m.mu.Unlock()
+		return "", errBusy
 	}
 	delete(m.requests, id)
 	x := &rejectedMark{TG: q.TG, At: time.Now().Unix(), By: by}

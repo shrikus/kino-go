@@ -72,12 +72,12 @@ func (m *Module) handleLoginLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dev := m.acc.Device(w, r)
-	c, x := m.newCode("login", dev, ip, "", kids)
+	c, x := m.newCode("login", dev, m.acc.DeviceName(r), ip, "", kids)
 	if x == nil {
 		fail(w, 429, "слишком много входов сразу")
 		return
 	}
-	core.WriteJSON(w, 200, map[string]any{"token": x.token, "url": m.startURL(c), "expires": x.created.Add(codeLife).Unix()})
+	core.WriteJSON(w, 200, map[string]any{"token": x.token, "url": m.startURL(c), "check": x.check, "expires": x.created.Add(codeLife).Unix()})
 }
 
 // handleLoginPoll: the device waits; on "ok" it is logged in
@@ -93,7 +93,7 @@ func (m *Module) handleLoginPoll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state, user := x.state, x.user
-	if state == "ok" || state == "rejected" {
+	if !x.live() {
 		delete(m.codes, c)
 	}
 	m.mu.Unlock()
@@ -153,12 +153,12 @@ func (m *Module) handleLink(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "бот Telegram не настроен")
 		return
 	}
-	c, x := m.newCode("link", m.acc.Device(w, r), core.ClientIP(r), v.Name, false)
+	c, x := m.newCode("link", m.acc.Device(w, r), m.acc.DeviceName(r), core.ClientIP(r), v.Name, false)
 	if x == nil {
 		fail(w, 429, "слишком много ссылок сразу")
 		return
 	}
-	core.WriteJSON(w, 200, map[string]any{"token": x.token, "url": m.startURL(c), "expires": x.created.Add(codeLife).Unix()})
+	core.WriteJSON(w, 200, map[string]any{"token": x.token, "url": m.startURL(c), "check": x.check, "expires": x.created.Add(codeLife).Unix()})
 }
 
 func (m *Module) handleLinkPoll(w http.ResponseWriter, r *http.Request) {
@@ -171,7 +171,7 @@ func (m *Module) handleLinkPoll(w http.ResponseWriter, r *http.Request) {
 		core.WriteJSON(w, 200, map[string]string{"state": "gone"})
 		return
 	}
-	if x.state != "wait" {
+	if !x.live() {
 		delete(m.codes, c)
 	}
 	core.WriteJSON(w, 200, map[string]string{"state": x.state})
@@ -213,6 +213,8 @@ type preView struct {
 	Username string `json:"username"`
 	By       string `json:"by"`
 	At       int64  `json:"at"`
+	Expires  int64  `json:"expires"`
+	Expired  bool   `json:"expired"` // the admin gives it again to renew it
 }
 
 func (m *Module) adminView() map[string]any {
@@ -229,7 +231,8 @@ func (m *Module) adminView() map[string]any {
 		linked = append(linked, linkedView{User: l.User, tgView: viewTG(l.TG)})
 	}
 	for _, p := range m.pre {
-		pre = append(pre, preView{User: p.User, Username: p.Username, By: p.By, At: p.At})
+		pre = append(pre, preView{User: p.User, Username: p.Username, By: p.By, At: p.At,
+			Expires: time.Unix(p.At, 0).Add(preLife).Unix(), Expired: p.expired()})
 	}
 	sort.Slice(pre, func(i, j int) bool { return pre[i].User < pre[j].User })
 	sort.Slice(reqs, func(i, j int) bool { return reqs[i].At < reqs[j].At })

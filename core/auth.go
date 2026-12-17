@@ -769,9 +769,12 @@ func readJSON(r *http.Request, v any) error {
 	return json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(v)
 }
 
-// validName: a user name — letters, digits, ".", "-", "_", up to 32
+// maxName: a user name's length at most, in bytes (a Cyrillic letter is two)
+const maxName = 32
+
+// validName: a user name — letters, digits, ".", "-", "_", up to maxName bytes
 func validName(n string) bool {
-	if n == "" || len(n) > 32 || strings.EqualFold(n, GuestName) {
+	if n == "" || len(n) > maxName || strings.EqualFold(n, GuestName) {
 		return false
 	}
 	for _, c := range n {

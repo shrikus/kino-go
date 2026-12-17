@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,8 @@ import (
 // fakeBot: a Bot API that keeps what the bot sent
 type fakeBot struct {
 	mu      sync.Mutex
+	queue   []tgUpdate // what getUpdates gives (those at the offset asked and after)
+	asked   []int64    // the offsets getUpdates was called with
 	sent    []sent
 	edits   []string
 	answers []string
@@ -48,7 +51,15 @@ func (f *fakeBot) serve(t *testing.T) *httptest.Server {
 		case "getMe":
 			res = map[string]any{"id": 1, "is_bot": true, "username": "test_kino_bot"}
 		case "getUpdates":
-			res = []any{}
+			off := int64(in["offset"].(float64))
+			f.asked = append(f.asked, off)
+			out := []tgUpdate{}
+			for _, u := range f.queue {
+				if u.ID >= off {
+					out = append(out, u)
+				}
+			}
+			res = out
 		case "sendMessage":
 			n := 0
 			if rm, ok := in["reply_markup"].(map[string]any); ok {
@@ -81,10 +92,24 @@ func (f *fakeBot) to(chat int64) []sent {
 	return out
 }
 
+// edited: some message was edited to hold s
+func (f *fakeBot) edited(s string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, e := range f.edits {
+		if strings.Contains(e, s) {
+			return true
+		}
+	}
+	return false
+}
+
 const testToken = "123:secret-token"
 
 // fakeAccounts: users in a map; a device is the cookie "dev"; a login is noted
 type fakeAccounts struct {
+	slow   time.Duration // Create takes so long: races show
+	made   int           // users Create made
 	mu     sync.Mutex
 	users  map[string]core.Account
 	logins map[string]string // device -> user
@@ -98,8 +123,10 @@ func (a *fakeAccounts) Get(name string) (core.Account, bool) {
 }
 func (a *fakeAccounts) List() []core.Account { return nil }
 func (a *fakeAccounts) Create(ctx context.Context, wanted string) (string, error) {
+	time.Sleep(a.slow)
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.made++
 	name := wanted
 	if _, taken := a.users[name]; taken || name == "" {
 		name += "-2"
@@ -116,6 +143,13 @@ func (a *fakeAccounts) Login(w http.ResponseWriter, r *http.Request, user, how s
 	a.logins[a.DeviceOf(r)] = user
 	return nil
 }
+func (a *fakeAccounts) Discard(ctx context.Context, name string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.users, name)
+	return nil
+}
+func (a *fakeAccounts) DeviceName(r *http.Request) string                     { return "Chrome · Windows" }
 func (a *fakeAccounts) KidsLeave(w http.ResponseWriter, r *http.Request) bool { return true }
 func (a *fakeAccounts) Throttled(ip string) bool                              { return false }
 func (a *fakeAccounts) Device(w http.ResponseWriter, r *http.Request) string  { return a.DeviceOf(r) }
@@ -242,6 +276,10 @@ func (w *world) linkAs(t *testing.T, user string, tg tgUser) {
 	out := decode(t, w.do("POST", "/m/telegram/link", "{}", "dev-"+user, v))
 	code := strings.TrimPrefix(out["url"].(string), "https://t.me/test_kino_bot?start=")
 	w.startFrom(tg, code)
+	if st := decode(t, w.do("GET", "/m/telegram/link/"+out["token"].(string), "", "dev-"+user, v))["state"]; st != "confirm" {
+		t.Fatalf("link %s before the answer: %v", user, st)
+	}
+	w.press(tg, "y:"+code)
 	if st := decode(t, w.do("GET", "/m/telegram/link/"+out["token"].(string), "", "dev-"+user, v))["state"]; st != "ok" {
 		t.Fatalf("link %s: %v", user, st)
 	}
@@ -285,8 +323,29 @@ func TestCodes(t *testing.T) {
 func TestLinkedLogin(t *testing.T) {
 	w := newWorld(t)
 	w.linkAs(t, "ann", annTG)
-	code, token := w.loginLink(t, "tv")
+	out := decode(t, w.do("POST", "/api/auth/telegram", "", "tv", core.Viewer{}))
+	code := strings.TrimPrefix(out["url"].(string), "https://t.me/test_kino_bot?start=")
+	token, check := out["token"].(string), out["check"].(string)
+	if len(check) != 4 {
+		t.Fatalf("check code %q", check)
+	}
 	w.startFrom(annTG, code)
+	// the Start alone logs nothing in: the bot asks, showing the device and the check code
+	if st := w.poll(t, "tv", token); st != "confirm" || w.acc.logins["tv"] != "" {
+		t.Fatalf("after the Start: %s %v", st, w.acc.logins)
+	}
+	got := w.bot.to(annTG.ID)
+	q := got[len(got)-1]
+	if q.Buttons != 2 || !strings.Contains(q.Text, "Код на экране: "+check) || !strings.Contains(q.Text, "Chrome · Windows") ||
+		!strings.Contains(q.Text, "Войти как ann") {
+		t.Fatalf("the question %+v", q)
+	}
+	// nobody else answers it
+	w.press(bossTG, "y:"+code)
+	if st := w.poll(t, "tv", token); st != "confirm" {
+		t.Fatalf("somebody else's answer: %s", st)
+	}
+	w.press(annTG, "y:"+code)
 	if st := w.poll(t, "tv", token); st != "ok" {
 		t.Fatalf("state %s", st)
 	}
@@ -300,6 +359,34 @@ func TestLinkedLogin(t *testing.T) {
 	w.startFrom(annTG, code)
 	if got := w.bot.to(annTG.ID); !strings.Contains(got[len(got)-1].Text, "устарела") {
 		t.Fatalf("a used code: %v", got)
+	}
+	// a link sent to ann by somebody else: she says «Это не я», the device does not get in, the code is dead
+	code, token = w.loginLink(t, "evil")
+	w.startFrom(annTG, code)
+	w.press(annTG, "n:"+code)
+	if st := w.poll(t, "evil", token); st != "denied" || w.acc.logins["evil"] != "" {
+		t.Fatalf("denied: %s %v", st, w.acc.logins)
+	}
+	w.press(annTG, "y:"+code)
+	if st := w.poll(t, "evil", token); st != "gone" || w.acc.logins["evil"] != "" {
+		t.Fatalf("after denying: %s %v", st, w.acc.logins)
+	}
+	// somebody else's Start of a code already asked about: not theirs
+	code, token = w.loginLink(t, "tv2")
+	w.startFrom(annTG, code)
+	w.startFrom(bossTG, code)
+	if got := w.bot.to(bossTG.ID); !strings.Contains(got[len(got)-1].Text, "устарела") {
+		t.Fatalf("a second Telegram: %v", got)
+	}
+	// past its life the answer is too late
+	w.m.mu.Lock()
+	for _, x := range w.m.codes {
+		x.created = time.Now().Add(-codeLife - time.Second)
+	}
+	w.m.mu.Unlock()
+	w.press(annTG, "y:"+code)
+	if st := w.poll(t, "tv2", token); st != "gone" || w.acc.logins["tv2"] != "" {
+		t.Fatalf("expired: %s", st)
 	}
 }
 
@@ -339,19 +426,25 @@ func TestRequestApprove(t *testing.T) {
 	if _, ok := w.acc.Get("newbie"); !ok {
 		t.Fatalf("no user made: %v", w.acc.users)
 	}
-	if st := w.poll(t, "tv", token); st != "ok" || w.acc.logins["tv"] != "newbie" {
+	// let in: the device is asked about in the bot, not logged in yet
+	if st := w.poll(t, "tv", token); st != "confirm" || w.acc.logins["tv"] != "" {
 		t.Fatalf("after approval: %s %v", st, w.acc.logins)
 	}
-	if len(w.bot.edits) == 0 || !strings.Contains(w.bot.edits[len(w.bot.edits)-1], "пущен как newbie") {
+	w.press(newTG, "y:"+code)
+	if st := w.poll(t, "tv", token); st != "ok" || w.acc.logins["tv"] != "newbie" {
+		t.Fatalf("after the answer: %s %v", st, w.acc.logins)
+	}
+	if !w.bot.edited("пущен как newbie") {
 		t.Fatalf("admin's message %v", w.bot.edits)
 	}
 	got := w.bot.to(newTG.ID)
-	if !strings.Contains(got[len(got)-1].Text, "одобрена") {
+	if !strings.Contains(got[len(got)-2].Text, "одобрена") || got[len(got)-1].Buttons != 2 {
 		t.Fatalf("to the person %v", got)
 	}
-	// now linked: the next login goes straight in
+	// now linked: the next login is a question, no request
 	code, token = w.loginLink(t, "phone")
 	w.startFrom(newTG, code)
+	w.press(newTG, "y:"+code)
 	if st := w.poll(t, "phone", token); st != "ok" || w.acc.logins["phone"] != "newbie" {
 		t.Fatalf("second login %s", st)
 	}
@@ -469,6 +562,33 @@ func TestNoTokenInErrors(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "secret-token") {
 		t.Fatalf("error %v", err)
 	}
+	// a cancelled call (the poller stopping): still no token, still told as cancelled
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = b.getMe(ctx)
+	if err == nil || strings.Contains(err.Error(), "secret-token") || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled: %v", err)
+	}
+	if u := errors.Unwrap(err); u != context.Canceled {
+		t.Fatalf("unwraps to %v", u)
+	}
+	// a slow one past its deadline
+	done := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-done:
+		}
+	}))
+	defer slow.Close()
+	defer close(done)
+	b.base = slow.URL
+	ctx, cancel = context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err = b.getMe(ctx)
+	if err == nil || strings.Contains(err.Error(), "secret-token") || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("deadline: %v", err)
+	}
 }
 
 func TestGroupsIgnored(t *testing.T) {
@@ -519,9 +639,14 @@ func TestPrelinkUsername(t *testing.T) {
 	if len(pre) != 1 || pre[0].(map[string]any)["username"] != "ann_tg" {
 		t.Fatalf("pre %v", pre)
 	}
-	// ann's first Start (her username in another case): in at once, no request, the admin told
+	// ann's first Start (her username in another case): bound at once, no request, the admin told; the device
+	// gets in on her answer
 	code, token := w.loginLink(t, "tv")
 	w.startFrom(tgUser{ID: 200, Username: "ANN_tg", First: "Ann"}, code)
+	if st := w.poll(t, "tv", token); st != "confirm" || w.acc.logins["tv"] != "" {
+		t.Fatalf("pre-linked, before the answer %s %v", st, w.acc.logins)
+	}
+	w.press(tgUser{ID: 200, Username: "ANN_tg", First: "Ann"}, "y:"+code)
 	if st := w.poll(t, "tv", token); st != "ok" || w.acc.logins["tv"] != "ann" {
 		t.Fatalf("pre-linked login %s %v", st, w.acc.logins)
 	}
@@ -529,12 +654,13 @@ func TestPrelinkUsername(t *testing.T) {
 		t.Fatalf("after the claim: %v %v %v", w.m.requests, w.m.pre, w.m.byTG)
 	}
 	toBoss := w.bot.to(bossTG.ID)
-	if !strings.Contains(toBoss[len(toBoss)-1].Text, "ann вошёл через Telegram") {
+	if !strings.Contains(toBoss[len(toBoss)-1].Text, "ann привязал Telegram") {
 		t.Fatalf("admin not told: %v", toBoss)
 	}
 	// bound by the id now: a new username changes nothing
 	code, token = w.loginLink(t, "phone")
 	w.startFrom(tgUser{ID: 200, Username: "ann_new", First: "Ann"}, code)
+	w.press(tgUser{ID: 200}, "y:"+code)
 	if st := w.poll(t, "phone", token); st != "ok" || w.acc.logins["phone"] != "ann" {
 		t.Fatalf("by id: %s", st)
 	}
@@ -586,13 +712,17 @@ func TestPrelinkID(t *testing.T) {
 	if c, e := w.setTG("ann", "300"); c != 200 {
 		t.Fatalf("id: %d %s", c, e)
 	}
+	if st := w.poll(t, "tv", token); st != "confirm" {
+		t.Fatalf("waiting device, before the answer: %s", st)
+	}
+	w.press(newTG, "y:"+code)
 	if st := w.poll(t, "tv", token); st != "ok" || w.acc.logins["tv"] != "ann" {
 		t.Fatalf("waiting device: %s %v", st, w.acc.logins)
 	}
 	if len(w.m.requests) != 0 || w.m.links["ann"].TG.Username != "newbie" {
 		t.Fatalf("request %v link %+v", w.m.requests, w.m.links["ann"])
 	}
-	if !strings.Contains(w.bot.edits[len(w.bot.edits)-1], "привязан к ann") {
+	if !w.bot.edited("привязан к ann") {
 		t.Fatalf("admin's message %v", w.bot.edits)
 	}
 	// the same id for another account: refused; the admin's own too
@@ -608,6 +738,7 @@ func TestPrelinkID(t *testing.T) {
 	}
 	code, token = w.loginLink(t, "pc")
 	w.startFrom(tgUser{ID: 555, Username: "bobby", First: "Bob"}, code)
+	w.press(tgUser{ID: 555}, "y:"+code)
 	if st := w.poll(t, "pc", token); st != "ok" || w.m.links["bob"].TG.Username != "bobby" {
 		t.Fatalf("bare id login %s %+v", st, w.m.links["bob"])
 	}
@@ -619,5 +750,169 @@ func TestPrelinkID(t *testing.T) {
 	w.setTG("bob", "")
 	if len(w.m.pre) != 0 {
 		t.Fatal("clear")
+	}
+}
+
+func TestLinkDenied(t *testing.T) {
+	w := newWorld(t)
+	ann := core.Viewer{Name: "ann"}
+	out := decode(t, w.do("POST", "/m/telegram/link", "{}", "a", ann))
+	code := strings.TrimPrefix(out["url"].(string), "https://t.me/test_kino_bot?start=")
+	w.startFrom(annTG, code)
+	q := w.bot.to(annTG.ID)
+	if last := q[len(q)-1]; last.Buttons != 2 || !strings.Contains(last.Text, "Привязать этот Telegram к пользователю ann") ||
+		!strings.Contains(last.Text, "Код на экране: "+out["check"].(string)) {
+		t.Fatalf("the question %+v", last)
+	}
+	if w.m.byTG[annTG.ID] != "" {
+		t.Fatal("bound before the answer")
+	}
+	w.press(annTG, "n:"+code)
+	if st := decode(t, w.do("GET", "/m/telegram/link/"+out["token"].(string), "", "a", ann))["state"]; st != "denied" {
+		t.Fatalf("state %v", st)
+	}
+	if w.m.byTG[annTG.ID] != "" || w.m.links["ann"] != nil {
+		t.Fatal("bound after «Это не я»")
+	}
+}
+
+func TestPrelinkExpiryAndAdmins(t *testing.T) {
+	w := newWorld(t)
+	w.acc.users["bob"] = core.Account{Name: "bob"}
+	// an admin's account: by the id only
+	if c, e := w.setTG("boss", "@boss_tg"); c != 400 || !strings.Contains(e, "числовому id") {
+		t.Fatalf("admin by username: %d %s", c, e)
+	}
+	if c, _ := w.setTG("ann", "@ann_tg"); c != 200 {
+		t.Fatal("pre-link")
+	}
+	// made an admin after the pre-link: not claimed
+	w.acc.users["ann"] = core.Account{Name: "ann", Admin: true}
+	code, token := w.loginLink(t, "tv")
+	w.startFrom(annTG, code)
+	if w.m.byTG[annTG.ID] != "" || w.poll(t, "tv", token) != "pending" {
+		t.Fatal("an admin's pre-link claimed")
+	}
+	delete(w.m.requests, annTG.ID)
+	w.acc.users["ann"] = core.Account{Name: "ann"}
+	// a week old: expired, shown so, not claimed, somebody else may get the username
+	w.m.mu.Lock()
+	w.m.pre["ann_tg"].At = time.Now().Add(-preLife - time.Hour).Unix()
+	w.m.mu.Unlock()
+	pre := decode(t, w.do("GET", "/m/telegram/admin", "", "dev-boss", core.Viewer{Name: "boss", Admin: true}))["pre"].([]any)
+	if len(pre) != 1 || pre[0].(map[string]any)["expired"] != true {
+		t.Fatalf("pre %v", pre)
+	}
+	code, token = w.loginLink(t, "tv")
+	w.startFrom(annTG, code)
+	if w.m.byTG[annTG.ID] != "" || w.poll(t, "tv", token) != "pending" {
+		t.Fatal("an expired pre-link claimed")
+	}
+	delete(w.m.requests, annTG.ID)
+	// renewed by giving it again
+	if c, _ := w.setTG("ann", "@ann_tg"); c != 200 || w.m.pre["ann_tg"].expired() {
+		t.Fatal("not renewed")
+	}
+	w.m.mu.Lock()
+	w.m.pre["ann_tg"].At = time.Now().Add(-preLife - time.Hour).Unix()
+	w.m.mu.Unlock()
+	if c, e := w.setTG("bob", "@ann_tg"); c != 200 || w.m.pre["ann_tg"].User != "bob" {
+		t.Fatalf("an expired one taken over: %d %s", c, e)
+	}
+	code, token = w.loginLink(t, "tv")
+	w.startFrom(annTG, code)
+	w.press(annTG, "y:"+code)
+	if st := w.poll(t, "tv", token); st != "ok" || w.acc.logins["tv"] != "bob" {
+		t.Fatalf("renewed claim: %s %v", st, w.acc.logins)
+	}
+}
+
+// approves and a reject at once: one user at most, the request answered once
+func TestApproveRace(t *testing.T) {
+	for round := 0; round < 5; round++ {
+		w := newWorld(t)
+		w.acc.slow = 20 * time.Millisecond
+		code, _ := w.loginLink(t, "tv")
+		w.startFrom(newTG, code)
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		oks := 0
+		for i := 0; i < 8; i++ {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				var err error
+				if i == 7 {
+					_, err = w.m.reject(context.Background(), newTG.ID, "boss")
+				} else {
+					_, err = w.m.approve(context.Background(), newTG.ID, "boss")
+				}
+				if err == nil {
+					mu.Lock()
+					oks++
+					mu.Unlock()
+				}
+			}(i)
+		}
+		wg.Wait()
+		w.acc.mu.Lock()
+		made := w.acc.made
+		w.acc.mu.Unlock()
+		if oks != 1 || made > 1 || len(w.m.requests) != 0 {
+			t.Fatalf("round %d: %d decisions, %d users made, %d requests", round, oks, made, len(w.m.requests))
+		}
+	}
+}
+
+// a restarted bot asks Telegram from where the last one stopped: nothing is handled twice
+func TestOffsetKept(t *testing.T) {
+	w := newWorld(t)
+	u := tgUser{ID: 700, First: "Somebody"}
+	w.bot.mu.Lock()
+	w.bot.queue = []tgUpdate{{ID: 41, Message: &tgMessage{From: &u, Chat: tgChat{ID: 700, Type: "private"}, Text: "hi"}}}
+	w.bot.mu.Unlock()
+	wait := func(what string, ok func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for !ok() {
+			if time.Now().After(deadline) {
+				t.Fatal(what)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	wait("not handled", func() bool { return len(w.bot.to(700)) == 1 })
+	w.m.apply() // settings saved: the poller starts again
+	wait("no new poller", func() bool { on, _ := w.m.on(); return on })
+	w.bot.mu.Lock()
+	n := len(w.bot.asked)
+	w.bot.mu.Unlock()
+	wait("the new poller asked nothing", func() bool { w.bot.mu.Lock(); defer w.bot.mu.Unlock(); return len(w.bot.asked) > n+1 })
+	w.m.load(context.Background()) // a server restart reads it back
+	if got := len(w.bot.to(700)); got != 1 || w.m.offsets["123"] != 42 {
+		t.Fatalf("handled %d times, offset %v", got, w.m.offsets)
+	}
+}
+
+// many addresses fill the codes: the oldest goes, a new device still gets one; one Telegram holds one at a time
+func TestCodesCaps(t *testing.T) {
+	w := newWorld(t)
+	first, _ := w.m.newCode("login", "d0", "", "198.51.100.0", "", false)
+	for i := 1; i < codesMax; i++ {
+		if c, _ := w.m.newCode("login", "d"+strconv.Itoa(i), "", "198.51."+strconv.Itoa(i/250)+"."+strconv.Itoa(i%250), "", false); c == "" {
+			t.Fatalf("refused at %d", i)
+		}
+	}
+	if c, _ := w.m.newCode("login", "late", "", "203.0.113.9", "", false); c == "" || len(w.m.codes) != codesMax || w.m.codes[first] != nil {
+		t.Fatalf("full: %q %d", c, len(w.m.codes))
+	}
+	// an unknown Telegram Starts two devices' codes: the first stops waiting
+	w2 := newWorld(t)
+	c1, t1 := w2.loginLink(t, "a")
+	c2, t2 := w2.loginLink(t, "b")
+	w2.startFrom(newTG, c1)
+	w2.startFrom(newTG, c2)
+	if w2.poll(t, "a", t1) != "gone" || w2.poll(t, "b", t2) != "pending" {
+		t.Fatal("one Telegram kept two devices waiting")
 	}
 }
