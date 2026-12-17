@@ -63,10 +63,20 @@ func (a *Auth) rename(ctx context.Context, from, to string) error {
 		a.mu.Unlock()
 		return fmt.Errorf("нет пользователя %s", from)
 	}
+	if a.users[to] != nil {
+		a.mu.Unlock()
+		return errTaken(to)
+	}
 	next := *u
 	next.Name = to
+	a.users[to] = &next // the new name held while it is saved
 	a.mu.Unlock()
 	if err := a.saveUser(ctx, &next); err != nil {
+		a.mu.Lock()
+		if a.users[to] == &next {
+			delete(a.users, to)
+		}
+		a.mu.Unlock()
 		return err
 	}
 	a.store.DeleteKV(ctx, "user/"+from)
@@ -268,6 +278,12 @@ func (a *Auth) userRoutes(mux *http.ServeMux) {
 				WriteJSON(w, 500, map[string]string{"error": err.Error()})
 				return
 			}
+			// a new password ends that user's sessions everywhere (the admin's own, on this device, stays)
+			keep := ""
+			if v, ok := ViewerOf(r.Context()); ok && v.Name == name {
+				keep = deviceOf(r)
+			}
+			a.dropSessions(r.Context(), func(user, dev string) bool { return user == name && (keep == "" || dev != keep) })
 		}
 		if req.Kids != nil {
 			if *req.Kids && !a.pinSet(r.Context()) {

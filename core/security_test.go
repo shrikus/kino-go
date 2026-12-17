@@ -117,7 +117,7 @@ func TestCrossSite(t *testing.T) {
 	if c := add("a4", "Content-Type", "text/plain"); c != 415 {
 		t.Errorf("a text/plain body: %d", c)
 	}
-	if c := add("a5", "Origin", "http://example.com:5173", "Sec-Fetch-Site", "same-origin"); c != 200 {
+	if c := add("a5", "Origin", "http://kino:5173", "Sec-Fetch-Site", "same-origin"); c != 200 {
 		t.Errorf("our own page: %d", c)
 	}
 	if c := add("a6"); c != 200 {

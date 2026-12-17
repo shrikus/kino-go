@@ -397,7 +397,14 @@ export class ApiError extends Error {
   }
 }
 
-const memo = new Map<string, Promise<unknown>>()
+// memo: answers kept for screens that come back (a card, a row, the home page) — a while (memoLife), at most memoMax
+// of them (the oldest used go first), and dropped all when the user changes (clearMemo: what a children's profile
+// is shown is not an adult's)
+const memo = new Map<string, { p: Promise<unknown>; at: number }>()
+const memoLife = 30 * 60_000
+const memoMax = 400
+
+export function clearMemo() { memo.clear() }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   // in our Samsung TV app's frame: said, so the server sets its cookies for a frame (SameSite=None)
@@ -415,11 +422,19 @@ const post = <T,>(url: string, body: unknown) =>
 
 // get caches successful answers for the session (screens come back instantly)
 function get<T>(url: string, cache = true): Promise<T> {
-  if (cache && memo.has(url)) return memo.get(url) as Promise<T>
+  const hit = cache ? memo.get(url) : undefined
+  if (hit && Date.now() - hit.at < memoLife) {
+    memo.delete(url) // to the end: the latest used
+    memo.set(url, hit)
+    return hit.p as Promise<T>
+  }
   const p = request<T>(url)
   if (cache) {
-    memo.set(url, p)
-    p.catch(() => memo.delete(url))
+    const e = { p, at: Date.now() }
+    memo.delete(url)
+    memo.set(url, e)
+    while (memo.size > memoMax) memo.delete(memo.keys().next().value as string)
+    p.catch(() => { if (memo.get(url) === e) memo.delete(url) })
   }
   return p
 }
@@ -450,8 +465,11 @@ export interface AuthState {
   setup_allowed: boolean // and this device may set it (home network)
   authed: boolean // the API is open to this device
   session: boolean // logged in with the password (not only let in as the home network)
-  lan: boolean
+  lan: boolean // at home: a home address, by a name of the server's own
   lan_trusted: boolean
+  lan_foreign_host?: boolean // a home address, but by a name not counted as the server's (no home pass by it)
+  host?: string // the name this device reaches the server by
+  hosts?: string[] // the server's names an admin listed (an admin's session only)
   guest: boolean // the guest login is on
   accounts: string[] // the users logged in on this device: switching needs no password
   user?: { name: string; admin: boolean; key: string /* "" when let in by the home pass (no session of their own) */; guest: boolean; avatar?: string; kids?: boolean; age?: number } // who this device is now
@@ -612,6 +630,7 @@ export const api = {
   authLogout: (pin?: string) => post<{}>('/api/auth/logout', { pin }),
   authPassword: (old: string, next: string) => post<{}>('/api/auth/password', { old, new: next }),
   authLan: (trusted: boolean) => post<{ lan_trusted: boolean }>('/api/auth/lan', { trusted }),
+  authHosts: (hosts: string[]) => post<{ hosts: string[] }>('/api/auth/lan', { hosts }),
   // row: one row of a section whole, a page at a time (its «Ещё» screen)
   row: (cat: string, genre: string, id: string, page: number) =>
     get<{ title: string; items: Item[]; more: boolean; pages?: number }>(`/m/tmdb/row?cat=${cat}&genre=${genre}&id=${encodeURIComponent(id)}&page=${page}`),

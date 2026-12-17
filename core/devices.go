@@ -327,6 +327,22 @@ func viewDevice(d Device, current string, settings bool) deviceView {
 	return v
 }
 
+// maxDevicesWithSettings: the devices one user keeps settings on
+const maxDevicesWithSettings = 50
+
+// settingsDevices: how many of user's devices keep settings
+func (a *Auth) settingsDevices(user string) int {
+	a.dev.mu.Lock()
+	defer a.dev.mu.Unlock()
+	n := 0
+	for _, d := range a.dev.list {
+		if d.Users[user] != 0 && d.Settings != nil {
+			n++
+		}
+	}
+	return n
+}
+
 func validSettings(b json.RawMessage) bool {
 	if len(b) == 0 || len(b) > 256<<10 {
 		return false
@@ -351,6 +367,23 @@ func (a *Auth) deviceRoutes(mux *http.ServeMux) {
 		var req struct{ Settings json.RawMessage }
 		if json.NewDecoder(io.LimitReader(r.Body, 300<<10)).Decode(&req) != nil || !validSettings(req.Settings) {
 			WriteJSON(w, 400, map[string]string{"error": "bad request"})
+			return
+		}
+		// a device of a user's own (a guest's settings stay on the device): the record is theirs since this
+		// request (touch), and a user keeps settings on at most maxDevicesWithSettings devices — a script making
+		// up a new device each time fills nothing
+		v, _ := ViewerOf(r.Context())
+		if v.Name == "" || v.Guest {
+			WriteJSON(w, 403, map[string]string{"error": "настройки устройства хранятся на сервере только для пользователя"})
+			return
+		}
+		a.touch(r, id, v.Name)
+		if d := a.device(id); d == nil || d.Users[v.Name] == 0 {
+			WriteJSON(w, 403, map[string]string{"error": "не ваше устройство"})
+			return
+		}
+		if d := a.device(id); d.Settings == nil && a.settingsDevices(v.Name) >= maxDevicesWithSettings {
+			WriteJSON(w, 429, map[string]string{"error": "слишком много устройств: удалите старые (Профиль → Мои устройства)"})
 			return
 		}
 		a.changeDevice(r.Context(), id, func(d *Device) { d.Settings = req.Settings })

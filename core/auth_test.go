@@ -36,10 +36,15 @@ func testAuth(t *testing.T) (*Auth, http.Handler) {
 func call(h http.Handler, method, path, body, addr, realIP string, cookies []*http.Cookie, headers ...string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	r.RemoteAddr = addr + ":5000"
+	r.Host = "kino:9118" // the server by its home name (a "Host" header below gives another)
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 	}
 	for i := 0; i+1 < len(headers); i += 2 {
+		if headers[i] == "Host" {
+			r.Host = headers[i+1]
+			continue
+		}
 		r.Header.Set(headers[i], headers[i+1])
 	}
 	if realIP != "" {

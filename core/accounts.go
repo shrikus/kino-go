@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -61,9 +62,17 @@ func (x *Accounts) Create(ctx context.Context, wanted string) (string, error) {
 		}
 		b := make([]byte, 18)
 		rand.Read(b)
-		if _, err := x.a.createUser(ctx, name, base64.RawURLEncoding.EncodeToString(b), false); err != nil {
+		u, err := x.a.createUser(ctx, name, base64.RawURLEncoding.EncodeToString(b), false)
+		var taken takenError
+		if errors.As(err, &taken) {
+			continue // taken in between: the next name
+		}
+		if err != nil {
 			return "", err
 		}
+		x.a.mu.Lock()
+		x.a.made[name] = u.Key
+		x.a.mu.Unlock()
 		x.a.log.Info("auth: user added", "user", name, "by", "module")
 		return name, nil
 	}
@@ -139,21 +148,31 @@ func (x *Accounts) DeviceName(r *http.Request) string { return autoName(r.UserAg
 
 // Discard takes back a user Create has just made, before anything was done as them (no session, no data of
 // theirs): a module that could not use the name gives it back. An admin is never discarded.
+//
+// Only the very user Create made under that name goes (its key matched): a user of the same name made otherwise —
+// by an admin, after this one was gone — stays.
 func (x *Accounts) Discard(ctx context.Context, name string) error {
-	u := x.a.user(name)
-	if u == nil {
-		return nil
+	x.a.mu.Lock()
+	u := x.a.users[name]
+	key, made := x.a.made[name]
+	delete(x.a.made, name)
+	if u == nil || !made || u.Key != key {
+		x.a.mu.Unlock()
+		if u == nil {
+			return nil
+		}
+		return fmt.Errorf("%s не был создан только что", name)
 	}
 	if u.Admin {
+		x.a.mu.Unlock()
 		return fmt.Errorf("%s — администратор", name)
 	}
-	if err := x.a.store.DeleteKV(ctx, "user/"+name); err != nil {
-		return err
-	}
-	x.a.mu.Lock()
 	delete(x.a.keys, u.Key)
 	delete(x.a.users, name)
 	x.a.mu.Unlock()
+	if err := x.a.store.DeleteKV(ctx, "user/"+name); err != nil {
+		return err
+	}
 	x.a.log.Info("auth: user taken back", "user", name, "by", "module")
 	return nil
 }

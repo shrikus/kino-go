@@ -56,6 +56,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -184,16 +185,20 @@ type Auth struct {
 	users    map[string]*User    // by name, a cache of the store
 	keys     map[string]string   // key -> name
 	fails    map[string]*failure // per client address
+	pruned   time.Time           // fails last pruned
+	made     map[string]string   // name -> key: users a module's Create made (Accounts.Discard takes back only them)
 	dev      devices             // the devices users come from (devices.go)
 }
 
 type failure struct {
-	n     int
-	until time.Time
+	n     int       // guesses counted since the last right one or the last rest
+	until time.Time // resting till then
+	last  time.Time // the last guess (old entries are dropped)
 }
 
 func newAuth(store *Store, log *slog.Logger) *Auth {
-	a := &Auth{store: store, log: log, sessions: map[string]session{}, fails: map[string]*failure{}}
+	a := &Auth{store: store, log: log, sessions: map[string]session{}, fails: map[string]*failure{},
+		made: map[string]string{}}
 	a.loadUsers(context.Background())
 	a.loadDevices(context.Background())
 	ownerFn = func() string {
@@ -296,10 +301,11 @@ func (a *Auth) pinSet(ctx context.Context) bool { return a.kv(ctx, "kids_pin") !
 // pinOK: the parents' PIN is right (a wrong guess costs like a wrong password)
 func (a *Auth) pinOK(r *http.Request, pin string) bool {
 	ip := ClientIP(r)
-	if a.throttled(ip) {
+	if !a.attempt(ip) {
 		return false
 	}
 	if checkPassword(a.kv(r.Context(), "kids_pin"), pin) {
+		a.undo(ip)
 		return true
 	}
 	a.failed(ip)
@@ -505,7 +511,7 @@ func (a *Auth) who(r *http.Request) (Viewer, bool) {
 // unlinked; a state change only from a device it already knows (one that came back with its cookie), so a page
 // that drops its cookies is not the owner. A new device gets its cookie on its first visit (a GET).
 func (a *Auth) homePass(r *http.Request) bool {
-	if !a.lanTrusted(r.Context()) || !isPrivate(ClientIP(r)) {
+	if !a.lanTrusted(r.Context()) || !a.atHome(r) {
 		return false
 	}
 	var d *Device
@@ -516,6 +522,99 @@ func (a *Auth) homePass(r *http.Request) bool {
 		return false
 	}
 	return d != nil || safeMethod(r.Method)
+}
+
+// atHome: the request comes from the home network to this server by a name of its own (ownHost). A home address
+// alone is not enough: a page of another site whose name was made to point at this server's home address (DNS
+// rebinding) reaches it from a browser at home with that site's name as its Host.
+func (a *Auth) atHome(r *http.Request) bool {
+	return isPrivate(ClientIP(r)) && a.ownHost(r)
+}
+
+// ownHost: the request's Host is a name of this server's — an address (no site's page has one for a name), a
+// name no public DNS resolves (one word, .local, .lan, .home, .internal, .home.arpa, localhost…), the public_url's
+// host, or one an admin listed (Администрирование → Адреса сервера). X-Forwarded-Host is not believed here: a page
+// of the server's own origin (which a rebound one is) may send any header.
+func (a *Auth) ownHost(r *http.Request) bool {
+	h := hostOnly(r.Host)
+	if h == "" {
+		return true // HTTP/1.0 without a Host: no browser's page
+	}
+	if net.ParseIP(h) != nil || localName(h) {
+		return true
+	}
+	if p, err := url.Parse(a.public); err == nil && a.public != "" && strings.EqualFold(p.Hostname(), h) {
+		return true
+	}
+	for _, x := range a.hosts(r.Context()) {
+		if strings.EqualFold(x, h) {
+			return true
+		}
+	}
+	return false
+}
+
+// hostOnly: a Host header's name, without the port and brackets, lower case, no trailing dot
+func hostOnly(h string) string {
+	if host, _, err := net.SplitHostPort(h); err == nil {
+		h = host
+	}
+	return strings.TrimSuffix(strings.ToLower(strings.Trim(h, "[]")), ".")
+}
+
+// localTLDs: the endings no public DNS answers for — a page of the internet cannot be served under them
+var localTLDs = []string{"local", "lan", "home", "internal", "localhost", "localdomain", "home.arpa", "intranet",
+	"corp", "private", "test"}
+
+// localName: a name only a home network resolves (one word: "kino", "nas"; or a local ending)
+func localName(h string) bool {
+	if !strings.Contains(h, ".") {
+		return true
+	}
+	for _, t := range localTLDs {
+		if h == t || strings.HasSuffix(h, "."+t) {
+			return true
+		}
+	}
+	return false
+}
+
+// hosts: the names of this server an admin listed (lower case)
+func (a *Auth) hosts(ctx context.Context) []string {
+	out := []string{}
+	for _, x := range strings.Split(a.kv(ctx, "hosts"), ",") {
+		if x = hostOnly(strings.TrimSpace(x)); x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// cleanHosts: an admin's list as kept — names only (a pasted address loses its scheme, path and port)
+func cleanHosts(list []string) ([]string, error) {
+	out := []string{}
+	for _, x := range list {
+		x = strings.TrimSpace(x)
+		if x == "" {
+			continue
+		}
+		if u, err := url.Parse(x); err == nil && u.Host != "" {
+			x = u.Host
+		} else if i := strings.IndexAny(x, "/?#"); i >= 0 {
+			x = x[:i]
+		}
+		x = hostOnly(x)
+		if x == "" || strings.ContainsAny(x, " ,*@") || len(x) > 253 {
+			return nil, fmt.Errorf("не адрес: %s", x)
+		}
+		if !contains(out, x) {
+			out = append(out, x)
+		}
+	}
+	if len(out) > 20 {
+		return nil, fmt.Errorf("не больше 20 адресов")
+	}
+	return out, nil
 }
 
 func (a *Auth) kv(ctx context.Context, key string) string {
@@ -712,10 +811,28 @@ func sameSite(r *http.Request) http.SameSite {
 	return http.SameSiteLaxMode
 }
 
+// hashSlots: password hashes made at once (each is ~0.1 s of a core): a flood of logins queues instead of taking
+// every core
+var hashSlots = make(chan struct{}, max(2, runtime.NumCPU()/2))
+
+func pbkdf(pw string, salt []byte, rounds, n int) ([]byte, error) {
+	hashSlots <- struct{}{}
+	defer func() { <-hashSlots }()
+	return pbkdf2.Key(sha256.New, pw, salt, rounds, n)
+}
+
+// dummyHash: a hash of nobody's password, checked for an unknown name so it takes the time a real one does
+var dummyHash = sync.OnceValue(func() string {
+	b := make([]byte, 18)
+	rand.Read(b)
+	h, _ := hashPassword(base64.RawURLEncoding.EncodeToString(b))
+	return h
+})
+
 func hashPassword(pw string) (string, error) {
 	salt := make([]byte, 16)
 	rand.Read(salt)
-	k, err := pbkdf2.Key(sha256.New, pw, salt, pbkdfRounds, 32)
+	k, err := pbkdf(pw, salt, pbkdfRounds, 32)
 	if err != nil {
 		return "", err
 	}
@@ -733,32 +850,96 @@ func checkPassword(stored, pw string) bool {
 	if err1 != nil || err2 != nil || rounds <= 0 {
 		return false
 	}
-	k, err := pbkdf2.Key(sha256.New, pw, salt, rounds, len(want))
+	if rounds > 10*pbkdfRounds {
+		return false // not ours: no stored hash is made so slow
+	}
+	k, err := pbkdf(pw, salt, rounds, len(want))
 	return err == nil && subtle.ConstantTimeCompare(k, want) == 1
 }
 
-// throttled: too many wrong passwords from this address lately (5 in a row: 15 minutes of rest)
+// Wrong guesses (passwords, the parents' PIN, pairing codes) are counted per client address — an IPv6 client per
+// its /64, which one home line gets whole. An attempt is counted when it starts, before the slow hash, so a burst
+// of requests sent at once gets no more tries than the same requests one by one: maxTries in a row, then
+// restFor of rest. A right password clears the count; a right code or PIN takes its own try back.
+const (
+	maxTries = 5
+	restFor  = 15 * time.Minute
+)
+
+// AddrGroup: the address a client is counted under — the address itself, an IPv6 one cut to its /64
+func AddrGroup(ip string) string {
+	p := net.ParseIP(ip)
+	if p == nil || p.To4() != nil {
+		return ip
+	}
+	return p.Mask(net.CIDRMask(64, 128)).String() + "/64"
+}
+
+// throttled: this address is resting after too many wrong guesses (a look only: attempt counts)
 func (a *Auth) throttled(ip string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	f := a.fails[ip]
+	f := a.fails[AddrGroup(ip)]
 	return f != nil && time.Now().Before(f.until)
 }
 
-func (a *Auth) failed(ip string) {
+// attempt counts a guess from ip before it is checked; false: the address is resting (the guess is not made)
+func (a *Auth) attempt(ip string) bool {
+	now := time.Now()
 	a.mu.Lock()
-	f := a.fails[ip]
+	defer a.mu.Unlock()
+	a.pruneFails(now)
+	k := AddrGroup(ip)
+	f := a.fails[k]
 	if f == nil {
 		f = &failure{}
-		a.fails[ip] = f
+		a.fails[k] = f
+	}
+	f.last = now
+	if now.Before(f.until) {
+		return false
+	}
+	if f.n >= maxTries {
+		f.n, f.until = 0, now.Add(restFor)
+		a.log.Warn("auth: too many wrong guesses, resting", "ip", k)
+		return false
 	}
 	f.n++
-	if f.n >= 5 {
-		f.n, f.until = 0, time.Now().Add(15*time.Minute)
-		a.log.Warn("auth: too many wrong passwords, resting", "ip", ip)
+	return true
+}
+
+// undo takes a counted guess back: it was right (a code, the PIN)
+func (a *Auth) undo(ip string) {
+	a.mu.Lock()
+	if f := a.fails[AddrGroup(ip)]; f != nil && f.n > 0 {
+		f.n--
 	}
 	a.mu.Unlock()
-	time.Sleep(time.Second) // a guess costs a second
+}
+
+// cleared: a right password — the address starts over
+func (a *Auth) cleared(ip string) {
+	a.mu.Lock()
+	delete(a.fails, AddrGroup(ip))
+	a.mu.Unlock()
+}
+
+// failed: a wrong guess (counted by attempt already) costs a second
+func (a *Auth) failed(ip string) {
+	time.Sleep(time.Second)
+}
+
+// pruneFails drops the addresses not seen for an hour and not resting (every few minutes; under a.mu)
+func (a *Auth) pruneFails(now time.Time) {
+	if now.Sub(a.pruned) < 5*time.Minute {
+		return
+	}
+	a.pruned = now
+	for k, f := range a.fails {
+		if now.After(f.until) && now.Sub(f.last) > time.Hour {
+			delete(a.fails, k)
+		}
+	}
 }
 
 // readJSON reads a small JSON body (application/json only: see jsonBody)
@@ -795,29 +976,53 @@ func (a *Auth) createUser(ctx context.Context, name, password string, admin bool
 		return nil, fmt.Errorf("пароль — хотя бы 6 символов")
 	}
 	if a.user(name) != nil {
-		return nil, fmt.Errorf("пользователь %s уже есть", name)
+		return nil, errTaken(name)
 	}
-	h, err := hashPassword(password)
+	h, err := hashPassword(password) // slow: before the name is held, so the check and the taking are one step
 	if err != nil {
 		return nil, err
 	}
 	u := &User{Name: name, Hash: h, Admin: admin, Key: newKey(), Created: time.Now().Unix(), Kids: len(kids) > 0 && kids[0] && !admin}
-	if err := a.saveUser(ctx, u); err != nil {
-		return nil, err
-	}
 	a.mu.Lock()
-	a.users[u.Name] = u
+	if a.users[name] != nil {
+		a.mu.Unlock()
+		return nil, errTaken(name)
+	}
+	a.users[u.Name] = u // held: a second create of the name sees it at once
 	a.keys[u.Key] = u.Name
 	a.mu.Unlock()
+	if err := a.saveUser(ctx, u); err != nil {
+		a.mu.Lock()
+		if a.users[name] == u {
+			delete(a.users, name)
+			delete(a.keys, u.Key)
+		}
+		a.mu.Unlock()
+		return nil, err
+	}
 	return u, nil
 }
 
+// takenError: the name is someone's already
+type takenError string
+
+func (e takenError) Error() string {
+	return "пользователь " + string(e) + " уже есть"
+}
+
+func errTaken(name string) error { return takenError(name) }
+
 func (a *Auth) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/auth", func(w http.ResponseWriter, r *http.Request) {
-		lan := isPrivate(ClientIP(r))
+		lan := a.atHome(r)
 		has := a.hasUsers()
 		out := map[string]any{"setup": !has, "setup_allowed": !has && lan, "ip": ClientIP(r), "guest": a.guestOn(r.Context()),
-			"session": a.sessionUser(r) != nil, "lan": lan, "lan_trusted": a.lanTrusted(r.Context())}
+			"session": a.sessionUser(r) != nil, "lan": lan, "lan_trusted": a.lanTrusted(r.Context()),
+			// a home address by a name not counted as the server's: the admin may add it (Адреса сервера)
+			"lan_foreign_host": !lan && isPrivate(ClientIP(r)), "host": hostOnly(r.Host)}
+		if u := a.sessionUser(r); u != nil && u.Admin {
+			out["hosts"] = a.hosts(r.Context())
+		}
 		_, accounts := a.deviceSessions(r)
 		if accounts == nil {
 			accounts = []string{}
@@ -861,7 +1066,7 @@ func (a *Auth) routes(mux *http.ServeMux) {
 			WriteJSON(w, 400, map[string]string{"error": "bad request"})
 			return
 		}
-		if a.hasUsers() || !isPrivate(ClientIP(r)) {
+		if a.hasUsers() || !a.atHome(r) {
 			WriteJSON(w, 403, map[string]string{"error": "первый пользователь задаётся один раз и только из домашней сети"})
 			return
 		}
@@ -882,7 +1087,7 @@ func (a *Auth) routes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /api/auth/login", func(w http.ResponseWriter, r *http.Request) {
 		ip := ClientIP(r)
-		if a.throttled(ip) {
+		if !a.attempt(ip) {
 			WriteJSON(w, 429, map[string]string{"error": "слишком много попыток, подождите 15 минут"})
 			return
 		}
@@ -894,14 +1099,15 @@ func (a *Auth) routes(mux *http.ServeMux) {
 				u = a.user(all[0].Name) // the only user: the password is enough
 			}
 		}
+		if u == nil {
+			checkPassword(dummyHash(), req.Password) // as long as a real check: the time tells no names
+		}
 		if u == nil || !checkPassword(u.Hash, req.Password) {
 			a.failed(ip)
 			WriteJSON(w, 403, map[string]string{"error": "неверное имя или пароль"})
 			return
 		}
-		a.mu.Lock()
-		delete(a.fails, ip)
-		a.mu.Unlock()
+		a.cleared(ip)
 		if err := a.login(w, r, u.Name); err != nil {
 			WriteJSON(w, 500, map[string]string{"error": err.Error()})
 			return
@@ -987,7 +1193,7 @@ func (a *Auth) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/auth/password", func(w http.ResponseWriter, r *http.Request) {
 		ip := ClientIP(r)
 		v, ok := ViewerOf(r.Context())
-		if !ok || a.throttled(ip) {
+		if !ok {
 			WriteJSON(w, 401, map[string]string{"error": "login required"})
 			return
 		}
@@ -1001,16 +1207,24 @@ func (a *Auth) routes(mux *http.ServeMux) {
 			WriteJSON(w, 403, map[string]string{"error": "у гостя нет пароля"})
 			return
 		}
+		if !a.attempt(ip) {
+			WriteJSON(w, 429, map[string]string{"error": "слишком много попыток, подождите 15 минут"})
+			return
+		}
 		if u == nil || !checkPassword(u.Hash, req.Old) {
 			a.failed(ip)
 			WriteJSON(w, 403, map[string]string{"error": "неверный текущий пароль"})
 			return
 		}
+		a.undo(ip)
 		if err := a.setPassword(r.Context(), u.Name, req.New); err != nil {
 			WriteJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		a.log.Info("auth: password changed", "user", u.Name, "ip", ip)
+		// the other devices' sessions end: a session stolen before goes with the old password
+		here := deviceOf(r)
+		ended := a.dropSessions(r.Context(), func(user, dev string) bool { return user == u.Name && (here == "" || dev != here) })
+		a.log.Info("auth: password changed", "user", u.Name, "ip", ip, "sessions_ended", ended)
 		WriteJSON(w, 200, map[string]any{})
 	})
 	mux.HandleFunc("POST /api/auth/avatar", func(w http.ResponseWriter, r *http.Request) {
@@ -1033,17 +1247,31 @@ func (a *Auth) routes(mux *http.ServeMux) {
 			WriteJSON(w, 401, map[string]string{"error": "войдите паролем администратора"})
 			return
 		}
-		var req struct{ Trusted bool }
+		var req struct {
+			Trusted *bool
+			Hosts   *[]string // the server's own names (ownHost)
+		}
 		if readJSON(r, &req) != nil {
 			WriteJSON(w, 400, map[string]string{"error": "bad request"})
 			return
 		}
-		v := "1"
-		if !req.Trusted {
-			v = "0"
+		if req.Hosts != nil {
+			list, err := cleanHosts(*req.Hosts)
+			if err != nil {
+				WriteJSON(w, 400, map[string]string{"error": err.Error()})
+				return
+			}
+			a.store.SetKV(r.Context(), "hosts", []byte(strings.Join(list, ",")))
+			a.log.Info("auth: server names", "hosts", list, "by", u.Name)
 		}
-		a.store.SetKV(r.Context(), "lan", []byte(v))
-		WriteJSON(w, 200, map[string]any{"lan_trusted": req.Trusted})
+		if req.Trusted != nil {
+			v := "1"
+			if !*req.Trusted {
+				v = "0"
+			}
+			a.store.SetKV(r.Context(), "lan", []byte(v))
+		}
+		WriteJSON(w, 200, map[string]any{"lan_trusted": a.lanTrusted(r.Context()), "hosts": a.hosts(r.Context())})
 	})
 	a.userRoutes(mux)
 	a.deviceRoutes(mux)

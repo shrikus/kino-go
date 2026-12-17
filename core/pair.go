@@ -153,7 +153,7 @@ func (a *Auth) pairRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/pair/{code}", func(w http.ResponseWriter, r *http.Request) {
 		v, _ := ViewerOf(r.Context())
 		ip := ClientIP(r)
-		if v.Guest || v.Name == "" || a.throttled(ip) {
+		if v.Guest || v.Name == "" || !a.attempt(ip) {
 			WriteJSON(w, 403, map[string]string{"error": "нельзя"})
 			return
 		}
@@ -171,6 +171,7 @@ func (a *Auth) pairRoutes(mux *http.ServeMux) {
 			WriteJSON(w, 404, map[string]string{"error": "нет такого кода (или он устарел)"})
 			return
 		}
+		a.undo(ip)
 		w.Header().Set("Cache-Control", "no-store")
 		WriteJSON(w, 200, out)
 	})
@@ -185,7 +186,7 @@ func (a *Auth) pairRoutes(mux *http.ServeMux) {
 			WriteJSON(w, 403, map[string]string{"error": "из детского профиля нельзя"})
 			return
 		}
-		if a.throttled(ip) {
+		if !a.attempt(ip) {
 			WriteJSON(w, 429, map[string]string{"error": "слишком много попыток, подождите 15 минут"})
 			return
 		}
@@ -218,6 +219,7 @@ func (a *Auth) pairRoutes(mux *http.ServeMux) {
 		}
 		x.user, x.from = as, req.From
 		p.mu.Unlock()
+		a.undo(ip)
 		WriteJSON(w, 200, map[string]any{})
 	})
 }

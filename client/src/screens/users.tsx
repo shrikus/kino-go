@@ -9,7 +9,7 @@ import { Button, Modal, SecretInput, Spinner } from '../ui/parts'
 import { Avatar, AvatarPicker } from '../ui/avatar'
 import { Devices } from './devices'
 
-type Edit = { kind: 'add' | 'pin' } | { kind: 'rename' | 'password' | 'remove' | 'role' | 'kids'; user: UserEntry }
+type Edit = { kind: 'add' | 'pin' | 'hosts' } | { kind: 'rename' | 'password' | 'remove' | 'role' | 'kids'; user: UserEntry }
 
 export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: () => void; flash: (s: string) => void }) {
   const [list, setList] = useState<{ guest: boolean; pin: boolean; users: UserEntry[] } | null>(null)
@@ -204,7 +204,14 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
         <Button onClick={() => setEdit({ kind: 'pin' })}>Родительский PIN: {list.pin ? 'задан' : 'нет'}</Button>
         <Button onClick={() => setDevicesOf({ name: '*' } as UserEntry)}>Все устройства</Button>
         <Button onClick={() => api.authLan(!auth.lan_trusted).then(onAuth, fail)}>Без пароля дома: {auth.lan_trusted ? 'да' : 'нет'}</Button>
+        {auth.lan_trusted ? <Button onClick={() => setEdit({ kind: 'hosts' })}>Адреса сервера{auth.hosts && auth.hosts.length ? ': ' + auth.hosts.length : ''}</Button> : null}
       </div>
+      {auth.lan_trusted && auth.lan_foreign_host ? (
+        <div class="uadmin__hint error">
+          Вы дома, но открыли сервер по имени {auth.host}, которое не считается его адресом: по нему без пароля не
+          пускает. Если это ваше имя сервера — добавьте его в «Адреса сервера».
+        </div>
+      ) : null}
       <div class="uadmin__hint muted">
         Отмеченные трекеры открыты пользователю: публичные — все, пока не снимете отметку. Приватные он включает сам и
         вписывает свой логин; отмеченные — с общим кешем и индексом, неотмеченные — только живой поиск его аккаунтом.
@@ -269,7 +276,10 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
             }, fail)
           }} />
       ) : null}
-      {edit ? <EditUser edit={edit} onClose={(changed) => {
+      {edit && edit.kind === 'hosts' ? <HostsEdit hosts={auth.hosts || []} here={auth.host || ''} onClose={(changed) => {
+        setEdit(null)
+        if (changed) { onAuth(); flash('Сохранено') }
+      }} /> : edit ? <EditUser edit={edit} onClose={(changed) => {
         const me = 'user' in edit && edit.user.me
         setEdit(null)
         if (!changed) return
@@ -278,6 +288,30 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
         flash(edit.kind === 'add' ? 'Пользователь добавлен' : edit.kind === 'remove' ? 'Пользователь удалён' : edit.kind === 'pin' ? 'PIN задан' : 'Сохранено')
       }} /> : null}
     </div>
+  )
+}
+
+// HostsEdit: the server's own names beyond its addresses and local names — the home network's pass works only by
+// them (a page of another site pointed at the server's home address must not get it)
+function HostsEdit({ hosts, here, onClose }: { hosts: string[]; here: string; onClose: (changed: boolean) => void }) {
+  const [text, setText] = useState(hosts.join(', '))
+  const [error, setError] = useState('')
+  const run = () => api.authHosts(text.split(/[\s,]+/).filter(Boolean)).then(() => onClose(true), (e) => setError(String(e.message || e)))
+  return (
+    <Modal settings title="Адреса сервера" onClose={() => onClose(false)}>
+      <input class="search__input settings__input" data-f data-autofocus spellcheck={false} placeholder="kino.example.com, media.home.net"
+        value={text} onInput={(e) => setText((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter') run() }} />
+      <div class="muted">
+        Имена, по которым сервер открывают из дома, кроме IP-адреса, одного слова (kino) и домашних окончаний (.local,
+        .lan, .home): дома без пароля пускает только по ним. Адрес из public_url считается и так. Сейчас вы открыли
+        сервер как «{here}».
+      </div>
+      {error ? <div class="error">{error}</div> : null}
+      <div class="settings__buttons">
+        <Button primary onClick={run}>Сохранить</Button>
+        <Button onClick={() => onClose(false)}>Отмена</Button>
+      </div>
+    </Modal>
   )
 }
 
