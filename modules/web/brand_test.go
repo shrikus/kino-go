@@ -101,6 +101,11 @@ func TestBrandPage(t *testing.T) {
 	if !strings.Contains(got, `href="/favicon.png"`) || !strings.Contains(got, `"logo":""`) || !strings.Contains(got, "<title>KinoM</title>") {
 		t.Errorf("name only: %s", got)
 	}
+	// a «$» is the name's own: no regexp group reference expanded
+	got = string(brandPage([]byte(brandTestPage), Brand{Name: "Кино $1 за $5"}))
+	if !strings.Contains(got, "<title>Кино $1 за $5</title>") || !strings.Contains(got, `content="Кино $1 за $5"`) {
+		t.Errorf("dollars: %s", got)
+	}
 }
 
 // kgBrand: window.KG_BRAND's value as the server writes it

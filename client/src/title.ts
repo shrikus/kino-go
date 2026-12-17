@@ -53,8 +53,30 @@ function update(count: boolean) {
   } catch { /* a counter's own trouble is not ours */ }
 }
 
+// keysHidden: with Metrika on the page, no field's typing goes into its Webvisor recordings — every input, text area
+// and editable element gets Metrika's ym-disable-keys class, those drawn later too (Metrika itself hides only
+// password fields). The admin pages and the settings windows are hidden whole (ym-hide-content: settings.tsx, parts.tsx).
+function keysHidden() {
+  if (!(window as unknown as W).KG_YM) return
+  const mark = (root: ParentNode) => {
+    root.querySelectorAll('input, textarea, select, [contenteditable]').forEach((el) => {
+      if (!el.classList.contains('ym-disable-keys')) el.classList.add('ym-disable-keys')
+    })
+  }
+  mark(document)
+  new MutationObserver((changes) => {
+    for (const c of changes) c.addedNodes.forEach((n) => {
+      if (n instanceof Element) {
+        if (n.matches('input, textarea, select, [contenteditable]')) n.classList.add('ym-disable-keys')
+        mark(n)
+      }
+    })
+  }).observe(document.documentElement, { childList: true, subtree: true })
+}
+
 // installTitle: once at start. The first screen is not counted here: the counters count the page's load themselves.
 export function installTitle() {
+  keysHidden()
   last = screenOf(top()).path
   update(false)
   onRoute(() => update(true))

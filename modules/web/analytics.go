@@ -60,6 +60,12 @@ func (a Analytics) normalize() (Analytics, error) {
 	return a, nil
 }
 
+// scrub: ahead of every counter — a one-time code in the address (?pair=, a QR code scanned on another device's
+// screen) is taken out before any counter reads the address; the client finds it in window.KG_PAIR (main.tsx)
+const scrub = `<script>(function(){try{var q=new URLSearchParams(location.search);if(!q.has('pair'))return;` +
+	`window.KG_PAIR=q.get('pair');q.delete('pair');var s=q.toString();` +
+	`history.replaceState(history.state,'',location.pathname+(s?'?'+s:'')+location.hash)}catch(e){}})();</script>`
+
 // snippet: the code put before </head> ("" — nothing)
 func (a Analytics) snippet() string {
 	var b strings.Builder
@@ -67,7 +73,7 @@ func (a Analytics) snippet() string {
 		id := html.EscapeString(a.Google)
 		b.WriteString(`<script async src="https://www.googletagmanager.com/gtag/js?id=` + id + `"></script>`)
 		b.WriteString(`<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}` +
-			`gtag('js',new Date());gtag('config','` + id + `');</script>`)
+			`gtag('js',new Date());gtag('config','` + id + `',{page_location:location.origin+location.pathname+location.search});</script>`)
 	}
 	if a.Yandex != "" && yandexID.MatchString(a.Yandex) {
 		webvisor := ""
@@ -83,7 +89,10 @@ func (a Analytics) snippet() string {
 	if a.HeadHTML != "" {
 		b.WriteString(a.HeadHTML)
 	}
-	return b.String()
+	if b.Len() == 0 {
+		return ""
+	}
+	return scrub + b.String()
 }
 
 // tag: a short mark of the snippet, for the page's ETag

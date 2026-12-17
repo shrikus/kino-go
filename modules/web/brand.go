@@ -152,8 +152,12 @@ func brandPage(page []byte, b Brand) []byte {
 		return page
 	}
 	name := html.EscapeString(b.shownName())
-	page = titleTag.ReplaceAll(page, []byte("<title>"+name+"</title>"))
-	page = appTitle.ReplaceAll(page, []byte("${1}"+name+"${2}"))
+	// literal: a «$» in the name is the name's, not a reference to a group
+	page = titleTag.ReplaceAllLiteral(page, []byte("<title>"+name+"</title>"))
+	page = appTitle.ReplaceAllFunc(page, func(tag []byte) []byte {
+		m := appTitle.FindSubmatch(tag)
+		return []byte(string(m[1]) + name + string(m[2]))
+	})
 	if u := b.logoURL(); u != "" {
 		page = iconLinks.ReplaceAllFunc(page, func(tag []byte) []byte {
 			m := iconLinks.FindSubmatch(tag)

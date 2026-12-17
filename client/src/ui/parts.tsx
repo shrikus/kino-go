@@ -301,7 +301,7 @@ export function Modal({ title, onClose, children, bare, wide, settings }: { titl
   }, [])
   return (
     <Layered>
-      <div class={'modal' + (bare ? ' modal--bare' : '') + (wide ? ' modal--wide' : '') + (settings ? ' modal--settings' : '')} ref={ref} onClick={(e) => e.target === ref.current && onClose()}>
+      <div class={'modal' + (bare ? ' modal--bare' : '') + (wide ? ' modal--wide' : '') + (settings ? ' modal--settings ym-hide-content' : '')} ref={ref} onClick={(e) => e.target === ref.current && onClose()}>
         <div class="modal__box">
           {title ? <h2 class="modal__title">{title}</h2> : null}
           {children}

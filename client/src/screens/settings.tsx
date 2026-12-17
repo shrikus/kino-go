@@ -576,7 +576,8 @@ export function Settings({ section, active = true }: { section?: SettingsSection
   ]
 
   return (
-    <div class="page settings">
+    // the admin's pages are not recorded by Metrika's Webvisor (users, keys, tokens): ym-hide-content
+    <div class={'page settings' + (isAdminPage(section) ? ' ym-hide-content' : '')}>
       <h1 class="page__title">{section ? 'Настройки · ' + (section !== 'admin' && isAdminPage(section) ? 'Администрирование · ' : '') + sectionTitles[section] : 'Настройки'}</h1>
       {!section ? <HealthNotes /> : null}
       {!section ? (
@@ -2014,9 +2015,11 @@ function AnalyticsSettings({ flash, ask }: { flash: (s: string) => void; ask: (a
       <Param name="Яндекс Метрика" value={a.yandex || 'нет'} descr="Номер счётчика: только цифры"
         onClick={() => ask({ kind: 'input', title: 'Яндекс Метрика', value: a.yandex, hint: 'Номер счётчика, например 12345678. Пусто — выключить',
           onSave: (v) => save({ yandex: v }) })} />
-      {a.yandex ? <Param name="Вебвизор" value={onOff(a.webvisor)} descr="Запись действий посетителей в Метрике, как видео. Ввод паролей Метрика скрывает сама"
+      {a.yandex ? <Param name="Вебвизор" value={onOff(a.webvisor)}
+        descr="Запись действий посетителей в Метрике, как видео. Поля ввода, окна настроек и раздел Администрирование скрыты от записи; остальные экраны записываются как есть"
         onClick={() => save({ webvisor: !a.webvisor })} /> : null}
-      <Param name="Свой код" value={a.head_html ? 'есть' : 'нет'} descr="Любой другой счётчик: код вставляется в <head> страницы как есть"
+      <Param name="Свой код" value={a.head_html ? 'есть' : 'нет'} warn={!!a.head_html}
+        descr="Любой другой счётчик: код вставляется в <head> страницы как есть. Он выполняется у каждого, кто открывает сервер, и у администраторов тоже — с их правами: вставляйте только код, которому доверяете"
         onClick={() => ask({ kind: 'code', value: a.head_html, onSave: (v) => save({ head_html: v }) })} />
     </div>
   )
@@ -2210,7 +2213,8 @@ function CodeAsk({ ask, onClose }: { ask: Extract<Ask, { kind: 'code' }>; onClos
     <Modal settings title="Свой код в <head>" onClose={onClose}>
       <textarea class="search__input settings__input settings__code" data-f data-autofocus spellcheck={false} value={value}
         placeholder={'<script src="https://…"></script>'} onInput={(e) => { setValue((e.target as HTMLTextAreaElement).value); setError('') }} />
-      <div class="muted">Вставляется в страницу как есть, для всех, кто её открывает. Не больше 16 КБ</div>
+      <div class="muted">Вставляется в страницу как есть и выполняется у всех, кто её открывает, — и у администраторов, с их правами
+        (этот код может делать на сервере всё, что может администратор). Только код, которому доверяете. Не больше 16 КБ</div>
       {error ? <div class="error">{error}</div> : null}
       <div class="settings__buttons">
         <Button primary onClick={() => save(value)}>{busy ? 'Сохраняю…' : 'Сохранить'}</Button>

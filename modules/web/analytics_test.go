@@ -62,7 +62,7 @@ func TestSnippet(t *testing.T) {
 		t.Fatalf("empty settings give %q", s)
 	}
 	s := Analytics{Google: "G-TEST1234", Yandex: "987654", HeadHTML: "<meta name=x>"}.snippet()
-	for _, want := range []string{"gtag/js?id=G-TEST1234", "gtag('config','G-TEST1234')", "mc.yandex.ru/metrika/tag.js",
+	for _, want := range []string{"gtag/js?id=G-TEST1234", "gtag('config','G-TEST1234',{page_location:", "mc.yandex.ru/metrika/tag.js",
 		`ym(987654,"init"`, "<meta name=x>"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("snippet lacks %q", want)
@@ -70,6 +70,13 @@ func TestSnippet(t *testing.T) {
 	}
 	if strings.Contains(s, "webvisor") {
 		t.Errorf("webvisor is on without being asked: %q", s)
+	}
+	// the one-time pairing code leaves the address before any counter reads it
+	if !strings.HasPrefix(s, scrub) || strings.Index(s, "KG_PAIR") > strings.Index(s, "gtag/js") {
+		t.Errorf("no scrub ahead of the counters: %q", s)
+	}
+	if s := (Analytics{HeadHTML: "<meta name=x>"}).snippet(); !strings.HasPrefix(s, scrub) {
+		t.Errorf("own code without the scrub ahead: %q", s)
 	}
 	if s := (Analytics{Yandex: "987654", Webvisor: true}).snippet(); !strings.Contains(s, ",webvisor:true}") {
 		t.Errorf("webvisor asked but not in %q", s)
@@ -99,7 +106,7 @@ func TestServeWithAnalytics(t *testing.T) {
 	s.setAnalytics(Analytics{Google: "G-TEST1234"})
 	for _, gz := range []bool{false, true} {
 		body, etag := get(t, s, "/some/screen", gz)
-		if !strings.Contains(body, "gtag('config','G-TEST1234');</script></HEAD>") {
+		if !strings.Contains(body, "gtag('config','G-TEST1234',{page_location:location.origin+location.pathname+location.search});</script></HEAD>") {
 			t.Fatalf("gzip %v: no snippet before </head>: %s", gz, body)
 		}
 		if etag == etag0 || etag == "" {

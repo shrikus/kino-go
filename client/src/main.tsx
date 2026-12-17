@@ -321,6 +321,13 @@ function App({ user }: { user?: AuthState['user'] }) {
 // Gate: the app once the server lets this device in, else the login (again whenever an API call says 401)
 // a QR code scanned on another device's screen: ?pair=123456 — this device (logged in) confirms it
 function takePairCode() {
+  // the page's counters took it out of the address first (modules/web/analytics.go): it waits here
+  const w = window as unknown as { KG_PAIR?: string }
+  if (typeof w.KG_PAIR === 'string') {
+    const code = w.KG_PAIR.replace(/\D/g, '')
+    delete w.KG_PAIR
+    return code
+  }
   const q = new URLSearchParams(location.search)
   const code = (q.get('pair') || '').replace(/\D/g, '')
   if (!q.has('pair')) return ''
