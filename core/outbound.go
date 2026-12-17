@@ -69,6 +69,29 @@ func refuseExcept(allow map[netip.AddrPort]bool, home netip.Addr) func(string, s
 	}
 }
 
+// Reachable: Outbound with these arguments would connect to raw's host (every address it resolves to passes) — a
+// look ahead, for offering what needs it (the remux); the connection itself is checked again
+func Reachable(ctx context.Context, raw string, lan bool, home netip.Addr, allow []netip.AddrPort) bool {
+	if lan {
+		return true
+	}
+	addrs := Resolve(ctx, raw)
+	if len(addrs) == 0 {
+		return false
+	}
+	set := map[netip.AddrPort]bool{}
+	for _, a := range allow {
+		set[a] = true
+	}
+	check := refuseExcept(set, home)
+	for _, a := range addrs {
+		if check("tcp", a.String(), nil) != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // AnyHome: refuseExcept's home for an address an admin gave as a home one (a radio station): the home network may
 // be reached, the server's own addresses may not
 var AnyHome = netip.IPv6Unspecified()

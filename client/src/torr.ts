@@ -20,6 +20,7 @@ interface Target {
   device: boolean // this device's own
   saveDB?: boolean // added releases stay in TorrServer's list (the user's setting)
   backup?: boolean // the user's backup TorrServer: their first one did not answer
+  remux?: boolean // the server reaches it to remux for this client (false: a TorrServer only this home reaches)
 }
 
 export interface TsStatus {
@@ -110,14 +111,14 @@ let current: Target | null = null // what shared came to
 let chosen = 0 // when the backup was taken
 
 // where: one of the user's TorrServers as the server tells this client to reach it
-type Where = { url: string; stream: string; auth?: string; public?: string }
+type Where = { url: string; stream: string; auth?: string; public?: string; remux?: boolean }
 function fromWhere(w: Where, saveDB?: boolean, backup?: boolean): Target {
   // a browser page on https and an http home address: browsers refuse it (Safari always) — the https one from
   // outside, when the user has one; our Android app allows the home address
   if (w.public && mixedBlocked(w.url)) {
-    return { url: w.public.replace(/\/$/, ''), stream: w.public.replace(/\/$/, ''), alt: w.stream.replace(/\/$/, ''), device: false, saveDB, backup }
+    return { url: w.public.replace(/\/$/, ''), stream: w.public.replace(/\/$/, ''), alt: w.stream.replace(/\/$/, ''), device: false, saveDB, backup, remux: w.remux }
   }
-  return { url: w.url.replace(/\/$/, ''), stream: w.stream.replace(/\/$/, ''), auth: w.auth, device: false, saveDB, backup }
+  return { url: w.url.replace(/\/$/, ''), stream: w.stream.replace(/\/$/, ''), auth: w.auth, device: false, saveDB, backup, remux: w.remux }
 }
 
 // answers: the TorrServer is there (its /echo within 3 s; a 401 — there, asking for a login)
@@ -646,7 +647,8 @@ export const torr = {
     if (!probe.includes('"codec_type"')) throw new ApiError('ffprobe: no answer', 502, {})
     const x = await call<TsT>(t, '/torrents', { action: 'get', hash })
     if (keep) api.probeSave({ hash, ref: keep.ref, file: keep.name, probe: JSON.parse(probe), files: x.file_stats || [] }).catch(() => {})
-    return api.tracksFrom({ probe: JSON.parse(probe), files: x.file_stats || [], shared: !t.device })
+    // a remux only from a TorrServer the server reaches (one at this client's home it cannot: no remux offered)
+    return api.tracksFrom({ probe: JSON.parse(probe), files: x.file_stats || [], shared: !t.device && t.remux !== false })
   },
 
   // subtitles: a subtitle file of the torrent read from here and made WebVTT here, handed to <track> as a blob;

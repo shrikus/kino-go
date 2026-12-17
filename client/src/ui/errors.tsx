@@ -44,8 +44,11 @@ export function explain(e: unknown): Explained {
   if (m === NOT_SET) {
     return { title: 'TorrServer не задан', text: 'Раздачи играются через TorrServer — программу, которая скачивает торрент и отдаёт видео потоком.', hint: 'Укажите свой TorrServer в Настройках → TorrServer (или поставьте TorrServe на эту приставку там же).', settings: true }
   }
-  if (status === 401) {
+  if (status === 401 && /torrserver/.test(low)) { // TorrServer's own 401 (torr.ts says so); this server's is a lost session
     return { title: 'TorrServer просит логин и пароль', text: 'На TorrServer включена защита паролем, а здесь он не задан или неверный.', hint: 'Впишите логин и пароль в Настройках → TorrServer.', settings: true }
+  }
+  if (status === 401) {
+    return { title: 'Нужно войти снова', text: 'Вход на этом устройстве закончился (сеанс истёк или устройство отвязали).', hint: 'Войдите снова — экран входа откроется сам.', detail: m }
   }
   if (status === 0 && /https-страницу на http/.test(m)) {
     return { title: 'Браузер не пускает к TorrServer', text: 'Страница открыта по https, а TorrServer — по http: браузер такое запрещает.', hint: 'Задайте TorrServer с адресом https (публичный адрес в Настройках → TorrServer) или смотрите из приложения.', settings: true, detail: m }

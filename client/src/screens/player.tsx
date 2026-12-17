@@ -264,6 +264,7 @@ export function Player({ launch }: { launch: Launch }) {
   // takes away a screen that is not this one
   const gone = useRef(false)
   const startSeq = useRef(0) // the latest start (start)
+  const lastStart = useRef<{ file?: number; hash?: string }>({}) // what the latest start asked for: «Ещё раз» repeats it
   // an external app's wait for the page to hide: dropped when the screen goes or another start begins
   const hideListener = useRef<(() => void) | null>(null)
   const dropHide = () => {
@@ -358,6 +359,7 @@ export function Player({ launch }: { launch: Launch }) {
     // a newer start (the next episode, one picked in «Серии» while this one still waits) makes this one stale: it
     // stops at its next step and sets nothing of the other file's
     const run = ++startSeq.current
+    lastStart.current = { file: fileId, hash: knownHash }
     const stale = () => gone.current || run !== startSeq.current
     dropHide()
     radio.stop() // a film: the radio stops
@@ -990,7 +992,7 @@ export function Player({ launch }: { launch: Launch }) {
       {launching ? (
         <Launcher item={item} release={release} where={where} phase={phase} progress={progress} stat={stat}
           speeds={speeds.current} error={error} choices={choices} remux={remux} audio={curAudio} box={box} ext={ext} readyUrl={readyUrl} disc={disc}
-          hash={hash} season={launch.season} onChoose={(id) => start(id)} onRetry={() => start(launch.file)} onLeave={leave} />
+          hash={hash} season={launch.season} onChoose={(id) => start(id)} onRetry={() => start(lastStart.current.file ?? launch.file, lastStart.current.hash)} onLeave={leave} />
       ) : null}
 
       <div class="player__top">

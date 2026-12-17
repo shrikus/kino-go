@@ -769,8 +769,8 @@ export const api = {
   setRadioShare: (user: string, on: boolean) => post<{ on: boolean }>('/m/radio/share', { user, on }),
   radioLoad: (text: string) => request<{ count: number }>('/m/radio/stations', { method: 'POST', body: text, headers: { 'Content-Type': 'application/json' } }),
   radioClear: () => request<{ count: number }>('/m/radio/stations', { method: 'DELETE' }),
-  tsWhere: () => get<{ url: string; stream: string; auth?: string; save_db?: boolean; public?: string
-    backup?: { url: string; stream: string; auth?: string; public?: string } }>('/m/torrserver/where', false),
+  tsWhere: () => get<{ url: string; stream: string; auth?: string; save_db?: boolean; public?: string; remux?: boolean
+    backup?: { url: string; stream: string; auth?: string; public?: string; remux?: boolean } }>('/m/torrserver/where', false),
   // ask: a play — several big videos and no season or episode named: the viewer chooses (404 with the files)
   pick: (body: { files: unknown[]; season?: number; episode?: number; file?: number; ask?: boolean }) => post<{ files: TorrentFile[]; file: number }>('/m/torrserver/pick', body),
   tracksFrom: (body: { probe: unknown; files: unknown[]; shared: boolean }) => post<Tracks>('/m/torrserver/tracks', body),

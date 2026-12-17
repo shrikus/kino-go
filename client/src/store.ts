@@ -564,8 +564,16 @@ export function applyDevice(settings: Record<string, unknown>) {
 // a PUT's headers: JSON, and in our Samsung TV app's frame said so (the server takes Tizen 5.5's Origin null by it)
 const putHeaders = (): Record<string, string> => (framed ? { 'Content-Type': 'application/json', 'X-KinoGo-Frame': '1' } : { 'Content-Type': 'application/json' })
 
-function putDevice() {
-  return fetch('/api/device', { method: 'PUT', headers: putHeaders(), body: JSON.stringify({ settings: deviceDoc() }) })
+// deviceSaveError: why the server did not keep this device's settings («слишком много устройств»…), '' — it did;
+// Settings shows it (kg-device-error)
+export let deviceSaveError = ''
+
+async function putDevice() {
+  const r = await fetch('/api/device', { method: 'PUT', headers: putHeaders(), body: JSON.stringify({ settings: deviceDoc() }) })
+  const was = deviceSaveError
+  deviceSaveError = r.ok ? '' : r.status >= 400 && r.status < 500 ? ((await r.json().catch(() => null))?.error || 'HTTP ' + r.status) : was
+  if (deviceSaveError !== was) window.dispatchEvent(new Event('kg-device-error'))
+  return r
 }
 
 function deviceDirty() {
@@ -664,7 +672,10 @@ const hasLocal = (kind: Kind) => parts[kind].some((key) => localStorage.getItem(
 // sync makes this device's copy the user's: another user's copy goes away, the server's comes in; what this device
 // had from before users (the first one to log in) goes up to the server.
 export async function sync(user: { name: string; guest?: boolean }) {
-  await syncDevice()
+  // a guest's device settings stay on the device: the server keeps none for a guest (and hands a user's left on the
+  // box to nobody else)
+  if (user.guest) deviceSyncing = false
+  else await syncDevice()
   const prev = localStorage.getItem('kg_user')
   if (prev !== null && prev !== user.name) {
     for (const [kind, keys] of Object.entries(parts) as [Kind, string[]][]) {

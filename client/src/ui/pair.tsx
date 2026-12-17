@@ -2,7 +2,7 @@
 // screen): a QR code and a code, waiting; PairConfirm is the other side (a phone that scanned the QR, or Settings →
 // Пользователи → «Подключить по коду»): it confirms the code and picks whose settings the new device takes.
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { api, needsPin, type AuthState, type DeviceInfo } from '../api'
+import { api, ApiError, needsPin, type AuthState, type DeviceInfo } from '../api'
 import { Button, Modal, PinAsk } from './parts'
 import { QR } from './qr'
 import { brand } from '../brand'
@@ -46,7 +46,12 @@ export function PairShow({ onDone }: { onDone: () => void }) {
     }, (e) => {
       if (gone) return
       if (needsPin(e)) setLocked(true)
-      else setError(String(e.message || e))
+      else {
+        setError(String(e.message || e))
+        // too many tries from this address (someone at home mistyped a password): a TV on the login screen asks
+        // again in a minute by itself, nobody has to reload it
+        if (e instanceof ApiError && e.status === 429) renew = window.setTimeout(() => { if (!gone) { setError(''); setRound((n) => n + 1) } }, 60_000)
+      }
     })
     return () => { gone = true; clearTimeout(timer); clearTimeout(renew) }
   }, [round, pin])

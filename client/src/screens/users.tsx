@@ -1,7 +1,7 @@
 // Settings → Пользователи (admins): every user as a card — the role, a new name or password, removal — and which
 // private trackers are open to them (public ones are open to everybody; admins have all). Below: the guest login
 // and the home network's pass.
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, type AuthState, type TgAdmin, type TrackerAccess, type TsSettings, type UserEntry } from '../api'
 import { roleName } from '../role'
 import type { Watched } from '../store'
@@ -283,7 +283,8 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
         const me = 'user' in edit && edit.user.me
         setEdit(null)
         if (!changed) return
-        if (me && edit.kind === 'rename') return location.reload() // this device's user has a new name
+        // this device's user has a new name, or is no admin any more (this admin's page would only get 403s)
+        if (me && (edit.kind === 'rename' || edit.kind === 'role')) return location.reload()
         load()
         flash(edit.kind === 'add' ? 'Пользователь добавлен' : edit.kind === 'remove' ? 'Пользователь удалён' : edit.kind === 'pin' ? 'PIN задан' : 'Сохранено')
       }} /> : null}
@@ -296,7 +297,12 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
 function HostsEdit({ hosts, here, onClose }: { hosts: string[]; here: string; onClose: (changed: boolean) => void }) {
   const [text, setText] = useState(hosts.join(', '))
   const [error, setError] = useState('')
-  const run = () => api.authHosts(text.split(/[\s,]+/).filter(Boolean)).then(() => onClose(true), (e) => setError(String(e.message || e)))
+  const busy = useRef(false) // Enter twice (a remote's OK held): one save
+  const run = () => {
+    if (busy.current) return
+    busy.current = true
+    api.authHosts(text.split(/[\s,]+/).filter(Boolean)).then(() => onClose(true), (e) => { busy.current = false; setError(String(e.message || e)) })
+  }
   return (
     <Modal settings title="Адреса сервера" onClose={() => onClose(false)}>
       <input class="search__input settings__input" data-f data-autofocus spellcheck={false} placeholder="kino.example.com, media.home.net"

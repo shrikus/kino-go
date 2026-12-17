@@ -59,6 +59,7 @@
     mark('go');
     server = url.replace(/\/+$/, '');
     shellSeen = false;
+    clientOrigin = ''; // the first hello after this tells whose the client is (the address may redirect elsewhere)
     frame.hidden = false;
     frame.src = server + '/';
     start.hidden = true;
@@ -158,7 +159,9 @@
 
   window.addEventListener('message', function (e) {
     if (!server || e.source !== frame.contentWindow) return; // our frame only (whatever it was redirected to)
-    if (e.data && e.data.kg === 'hello') clientOrigin = e.origin;
+    // the client's origin: the server's own, or the first one that said hello after open (the typed address
+    // redirected there) — a site the frame wandered to later says hello in vain: it gets no player and no exit
+    if (e.data && e.data.kg === 'hello' && (!clientOrigin || ours(e.origin))) clientOrigin = e.origin;
     if (e.origin !== clientOrigin) return;
     var d = e.data || {};
     if (d.kg === 'hello') {

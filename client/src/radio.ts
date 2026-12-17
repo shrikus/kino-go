@@ -52,6 +52,9 @@ export const radio = {
       if (Hls.isSupported()) {
         const h = new Hls()
         hls = h
+        // a playlist that cannot be had (the network, the station) may give <audio> no error at all: the state
+        // would stay «loading» for good
+        h.on(Hls.Events.ERROR, (_e, d) => { if (d.fatal && now === s) { state = 'error'; tell() } })
         h.loadSource(s.stream)
         h.attachMedia(a)
       } else a.src = s.stream

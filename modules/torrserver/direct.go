@@ -29,8 +29,15 @@ func (m *Module) handleWhere(w http.ResponseWriter, r *http.Request) {
 	}
 	out := reach(c, r)
 	out["save_db"] = c.SaveDB
+	// remux: whether this server reaches it for this client (remux.go's rules) — a TorrServer at the client's home
+	// that the server cannot reach is not offered a remux that would only fail
+	v, _ := core.ViewerOf(r.Context())
+	home, allow := core.HomeClient(r), m.ownerTorrServers(r.Context())
+	out["remux"] = core.Reachable(r.Context(), c.URL, v.Admin, home, allow)
 	if c.Backup != nil {
-		out["backup"] = reach(*c.Backup, r)
+		b := reach(*c.Backup, r)
+		b["remux"] = core.Reachable(r.Context(), c.Backup.URL, v.Admin, home, allow)
+		out["backup"] = b
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	core.WriteJSON(w, 200, out)

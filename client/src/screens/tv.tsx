@@ -481,9 +481,13 @@ function LiveVideo({ channel, volume, muted, onClick }: { channel: TvChannel; vo
       if (Hls.isSupported()) {
         const hls = new Hls({ backBufferLength: 30 })
         live = { hls, video: v }
+        let recovers = 0 // a decoding error that comes back each time: twice tried, then said (no endless spinner)
         hls.on(Hls.Events.ERROR, (_: unknown, d: any) => {
           if (!d.fatal) return
-          if (d.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError()
+          if (d.type === Hls.ErrorTypes.MEDIA_ERROR && recovers < 2) {
+            recovers++
+            hls.recoverMediaError()
+          } else if (d.type === Hls.ErrorTypes.MEDIA_ERROR) setError('Канал не воспроизводится в этом браузере (ошибка декодирования)')
           else setError(d.response && d.response.code ? 'Канал не отвечает (HTTP ' + d.response.code + ')' : 'Канал не открылся')
         })
         hls.loadSource(p.url)

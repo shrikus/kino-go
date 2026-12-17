@@ -10,7 +10,7 @@ import { UsersAdmin } from './users'
 import { Devices } from './devices'
 import { Avatar, AvatarPicker, WhoWatches } from '../ui/avatar'
 import { homeIP, local, reset as torrReset, target, torr, tsFetch, withScheme, type TsStatus, httpsTwin, loginOf } from '../torr'
-import { defaults, deviceTS, probeOn, settings, trailerDelay, tvPlaylists, type DeviceTS, type Settings as S, type TvPlaylist } from '../store'
+import { defaults, deviceSaveError, deviceTS, probeOn, settings, trailerDelay, tvPlaylists, type DeviceTS, type Settings as S, type TvPlaylist } from '../store'
 import { openAll, renameChannels } from '../tvlist'
 import { canOpenLinks, externals, openLink } from '../external'
 import { arrange, arrangeBy, FIXED, homeRows, menuItems } from '../menu'
@@ -403,6 +403,12 @@ export function Settings({ section, active = true }: { section?: SettingsSection
   const leave = (hint: string, then: (pin?: string) => Promise<string>) => (kidsLocked
     ? setAsk({ kind: 'pin', hint, then })
     : then().then((err) => { if (err) flash(err) }))
+  const [devErr, setDevErr] = useState(deviceSaveError) // the server did not keep this device's settings: why
+  useEffect(() => {
+    const on = () => setDevErr(deviceSaveError)
+    window.addEventListener('kg-device-error', on)
+    return () => window.removeEventListener('kg-device-error', on)
+  }, [])
   const [accounts, setAccounts] = useState<TrackerAccount[] | null>(null)
   useEffect(() => {
     api.accounts().then(setAccounts, () => setAccounts([]))
@@ -575,11 +581,24 @@ export function Settings({ section, active = true }: { section?: SettingsSection
     { label: 'Определять само (сейчас ' + (mode === 'tv' ? 'телевизор' : 'компьютер') + ')', value: 'auto' },
   ]
 
+  // a children's profile has «Интерфейс» and «Доступ» only: another section reached by a link (an error's
+  // «Настройки → TorrServer», the TV screen's «Открыть настройки») says so instead of offering its settings
+  if (kidsLocked && section && section !== 'interface' && section !== 'access') {
+    return (
+      <div class="page settings">
+        <h1 class="page__title">{'Настройки · ' + (sectionTitles[section] || '')}</h1>
+        <div class="muted">Недоступно в детском профиле. Попросите взрослого.</div>
+        <div class="params"><Param name="К настройкам" onClick={() => go({ name: 'settings' })} /></div>
+      </div>
+    )
+  }
+
   return (
     // the admin's pages are not recorded by Metrika's Webvisor (users, keys, tokens): ym-hide-content
     <div class={'page settings' + (isAdminPage(section) ? ' ym-hide-content' : '')}>
       <h1 class="page__title">{section ? 'Настройки · ' + (section !== 'admin' && isAdminPage(section) ? 'Администрирование · ' : '') + sectionTitles[section] : 'Настройки'}</h1>
-      {!section ? <HealthNotes /> : null}
+      {!section && !kidsLocked ? <HealthNotes /> : null}
+      {!section && devErr ? <div class="error">Настройки этого устройства не сохранились на сервере: {devErr}</div> : null}
       {!section ? (
         <div class="params">
           {sectionOrder.filter((id) => (!(auth && auth.user && auth.user.kids) || id === 'interface' || id === 'access')
@@ -1297,6 +1316,8 @@ function PasswordAsk({ mode, onClose }: { mode: 'password' | 'login'; onClose: (
     try {
       if (change) await api.authPassword(a, b)
       else await api.authLogin(a.trim(), b)
+      // a new password brings a new key for download links: the app takes the state again
+      if (change) window.dispatchEvent(new Event('kg-auth'))
       onClose(true)
     } catch (e) {
       setError(String((e as Error).message || e))

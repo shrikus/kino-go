@@ -175,3 +175,20 @@ func TestRelayNoPlaylists(t *testing.T) {
 		t.Fatalf("media: %d %q %q", resp.StatusCode, resp.Header.Get("Content-Type"), b)
 	}
 }
+
+func TestReachable(t *testing.T) {
+	ctx := context.Background()
+	home := netip.MustParseAddr("192.168.77.50")
+	if Reachable(ctx, "http://127.0.0.1:8090", false, home, nil) || !Reachable(ctx, "http://127.0.0.1:8090", true, netip.Addr{}, nil) {
+		t.Fatal("loopback")
+	}
+	if Reachable(ctx, "http://192.168.77.9:8090", false, netip.Addr{}, nil) || !Reachable(ctx, "http://192.168.77.9:8090", false, home, nil) {
+		t.Fatal("a home address")
+	}
+	if !Reachable(ctx, "http://127.0.0.1:8090", false, netip.Addr{}, []netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:8090")}) {
+		t.Fatal("allowed")
+	}
+	if !Reachable(ctx, "http://8.8.8.8:8090", false, netip.Addr{}, nil) {
+		t.Fatal("public")
+	}
+}
