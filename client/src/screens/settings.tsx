@@ -1097,7 +1097,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
           {admin ? <div class="params">{toAdmin('stations', 'Загрузить список станций (файл JSON), очистить')}</div> : null}
         </>
       ) : null}
-      {section === 'stations' && admin ? <RadioStations flash={flash} /> : null}
+      {section === 'stations' && admin ? <RadioStations flash={flash} ask={setAsk} /> : null}
       {section === 'sync' && admin ? <MasterSettings flash={flash} ask={setAsk} /> : null}
       {section === 'telegram' && auth && auth.user && !auth.user.guest && !kidsLocked ? (
         <>
@@ -1458,7 +1458,7 @@ function RadioSettings({ admin }: { admin: boolean }) {
 }
 
 // RadioStations: the server's stations (Администрирование → Радио сервера): the file that brings them, clearing them
-function RadioStations({ flash }: { flash: (t: string) => void }) {
+function RadioStations({ flash, ask }: { flash: (t: string) => void; ask: (a: Ask) => void }) {
   const [count, setCount] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const input = useRef<HTMLInputElement>(null)
@@ -1482,7 +1482,11 @@ function RadioStations({ flash }: { flash: (t: string) => void }) {
       <Param name="Загрузить список" value={busy ? 'загружаю…' : undefined}
         descr="Файл JSON: список Radio Record (stations.json) или свой — [{title, stream, logo, genre}]. Заменяет прежний. Логотипы кешируются на сервере, http-потоки идут через него по https"
         onClick={() => input.current?.click()} />
-      {count ? <Param name="Очистить" descr="Убрать все станции" onClick={() => api.radioClear().then(() => { setCount(0); flash('Станции убраны') }, () => {})} /> : null}
+      {count ? <Param name="Очистить" descr="Убрать все станции" onClick={() => ask({
+        kind: 'pick', title: 'Убрать все станции?', note: 'Список пропадёт у всех пользователей; вернуть — загрузить файл заново',
+        options: [{ label: 'Убрать', value: true }, { label: 'Отмена', value: false }], current: false,
+        onPick: (yes: boolean) => { if (yes) api.radioClear().then(() => { setCount(0); flash('Станции убраны') }, () => {}) },
+      })} /> : null}
       <input type="file" accept=".json,application/json" ref={input} hidden
         onChange={(e) => { const t = e.target as HTMLInputElement; const f = t.files && t.files[0]; if (f) load(f); t.value = '' }} />
     </div>
@@ -2073,7 +2077,11 @@ function TelegramSettings({ flash, ask, admin, part }: { flash: (s: string) => v
           <>
             <Param name="Привязан" value={who(me.linked)} descr={'Входить через Telegram: «Войти через Telegram» на экране входа, бот @' + me.bot} onClick={() => {}} />
             <Param name="Отвязать" descr="Входить через Telegram станет нельзя; пароль остаётся"
-              onClick={() => api.tgUnlink().then(() => { loadMe(); loadAdmin(); flash('Отвязан') }, (e) => flash(String(e.message || e)))} />
+              onClick={() => ask({
+                kind: 'pick', title: 'Отвязать Telegram?', note: 'Входить через Telegram станет нельзя, пока не привяжете снова' + (admin ? '; заявки новых людей перестанут приходить вам в бот' : ''),
+                options: [{ label: 'Отвязать', value: true }, { label: 'Отмена', value: false }], current: false,
+                onPick: (yes: boolean) => { if (yes) api.tgUnlink().then(() => { loadMe(); loadAdmin(); flash('Отвязан') }, (e) => flash(String(e.message || e))) },
+              })} />
           </>
         ) : (
           <Param name="Привязать Telegram" descr={'Тогда на экране входа хватит «Войти через Telegram»' + (admin ? '; администратору бот присылает заявки новых людей' : '')}
