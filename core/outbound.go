@@ -69,27 +69,100 @@ func refuseExcept(allow map[netip.AddrPort]bool, home netip.Addr) func(string, s
 	}
 }
 
-// Reachable: Outbound with these arguments would connect to raw's host (every address it resolves to passes) — a
-// look ahead, for offering what needs it (the remux); the connection itself is checked again
+// Reachable: Outbound with these arguments would connect to raw's host (every address it resolves to passes the
+// rules), and one of them answers a TCP connect now — a look ahead, for offering what needs it (the remux): a
+// TorrServer at a viewer's home that a public server cannot reach is not offered, an admin's included. A host that
+// does not resolve is not reachable. The connect's answer is kept a minute per address; the connection itself is
+// checked again when it is made.
 func Reachable(ctx context.Context, raw string, lan bool, home netip.Addr, allow []netip.AddrPort) bool {
-	if lan {
-		return true
-	}
 	addrs := Resolve(ctx, raw)
 	if len(addrs) == 0 {
 		return false
 	}
-	set := map[netip.AddrPort]bool{}
-	for _, a := range allow {
-		set[a] = true
-	}
-	check := refuseExcept(set, home)
-	for _, a := range addrs {
-		if check("tcp", a.String(), nil) != nil {
-			return false
+	if !lan {
+		set := map[netip.AddrPort]bool{}
+		for _, a := range allow {
+			set[a] = true
+		}
+		check := refuseExcept(set, home)
+		for _, a := range addrs {
+			if check("tcp", a.String(), nil) != nil {
+				return false
+			}
 		}
 	}
+	return answers(ctx, addrs)
+}
+
+// reachTimeout: how long Reachable waits for a connect; reachKeep: how long its answer is kept
+const (
+	reachTimeout = 1500 * time.Millisecond
+	reachKeep    = time.Minute
+)
+
+// reachDial: a TCP connect to a, closed at once (tests replace it)
+var reachDial = func(ctx context.Context, a netip.AddrPort) bool {
+	d := net.Dialer{Timeout: reachTimeout}
+	c, err := d.DialContext(ctx, "tcp", a.String())
+	if err != nil {
+		return false
+	}
+	c.Close()
 	return true
+}
+
+var reachSeen = struct {
+	sync.Mutex
+	m map[netip.AddrPort]reachAnswer
+}{m: map[netip.AddrPort]reachAnswer{}}
+
+type reachAnswer struct {
+	ok bool
+	at time.Time
+}
+
+// answers: one of addrs answers a connect (all tried at once, reachTimeout at most; answers kept reachKeep)
+func answers(ctx context.Context, addrs []netip.AddrPort) bool {
+	now := time.Now()
+	var ask []netip.AddrPort
+	reachSeen.Lock()
+	for a, x := range reachSeen.m {
+		if now.Sub(x.at) > reachKeep {
+			delete(reachSeen.m, a)
+		}
+	}
+	for _, a := range addrs {
+		if x, ok := reachSeen.m[a]; ok {
+			if x.ok {
+				reachSeen.Unlock()
+				return true
+			}
+			continue
+		}
+		ask = append(ask, a)
+	}
+	reachSeen.Unlock()
+	if len(ask) == 0 {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, reachTimeout)
+	defer cancel()
+	got := make(chan bool, len(ask))
+	for _, a := range ask {
+		go func(a netip.AddrPort) {
+			ok := reachDial(ctx, a)
+			reachSeen.Lock()
+			reachSeen.m[a] = reachAnswer{ok: ok, at: time.Now()}
+			reachSeen.Unlock()
+			got <- ok
+		}(a)
+	}
+	for range ask {
+		if <-got {
+			return true
+		}
+	}
+	return false
 }
 
 // AnyHome: refuseExcept's home for an address an admin gave as a home one (a radio station): the home network may

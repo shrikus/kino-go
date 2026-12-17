@@ -178,6 +178,20 @@ func TestRelayNoPlaylists(t *testing.T) {
 
 func TestReachable(t *testing.T) {
 	ctx := context.Background()
+	up := map[netip.AddrPort]bool{}
+	dials := 0
+	orig := reachDial
+	reachDial = func(_ context.Context, a netip.AddrPort) bool { dials++; return up[a] }
+	t.Cleanup(func() { reachDial = orig })
+	reset := func() {
+		reachSeen.Lock()
+		reachSeen.m = map[netip.AddrPort]reachAnswer{}
+		reachSeen.Unlock()
+		dials = 0
+	}
+	for _, a := range []string{"127.0.0.1:8090", "192.168.77.9:8090", "8.8.8.8:8090"} {
+		up[netip.MustParseAddrPort(a)] = true
+	}
 	home := netip.MustParseAddr("192.168.77.50")
 	if Reachable(ctx, "http://127.0.0.1:8090", false, home, nil) || !Reachable(ctx, "http://127.0.0.1:8090", true, netip.Addr{}, nil) {
 		t.Fatal("loopback")
@@ -190,5 +204,50 @@ func TestReachable(t *testing.T) {
 	}
 	if !Reachable(ctx, "http://8.8.8.8:8090", false, netip.Addr{}, nil) {
 		t.Fatal("public")
+	}
+	// an admin's address the server cannot connect to (a TorrServer at the admin's home, the server elsewhere): not
+	// reachable — the rules allow it, the network does not
+	reset()
+	if Reachable(ctx, "http://10.9.8.7:8090", true, netip.Addr{}, nil) || dials != 1 {
+		t.Fatalf("an admin's unanswering address: dials %d", dials)
+	}
+	// the answer is kept: no second connect within the minute
+	if Reachable(ctx, "http://10.9.8.7:8090", true, netip.Addr{}, nil) || dials != 1 {
+		t.Fatalf("kept: dials %d", dials)
+	}
+	// a host that does not resolve: not reachable, an admin's either, no connect tried
+	reset()
+	if Reachable(ctx, "http://no-such-host.invalid:8090", true, netip.Addr{}, nil) || dials != 0 {
+		t.Fatalf("unresolvable: dials %d", dials)
+	}
+}
+
+// TestReachDial: the real connect — a listener answers, a closed port does not
+func TestReachDial(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := netip.MustParseAddrPort(l.Addr().String())
+	l.Close()
+	if reachDial(context.Background(), a) {
+		t.Fatal("a closed port answered")
+	}
+	l2, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l2.Close()
+	go func() {
+		for {
+			c, err := l2.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	if !reachDial(context.Background(), netip.MustParseAddrPort(l2.Addr().String())) {
+		t.Fatal("a listener did not answer")
 	}
 }
