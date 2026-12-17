@@ -18,22 +18,27 @@ import (
 // static serves our client's build — the one built into the binary, or a folder (web.client_dir, for development):
 // hashed assets (/assets/*-<hash>.js) are immutable, everything else is revalidated by its ETag; files are kept in
 // memory with their gzip (made once); unknown paths without an extension get index.html (client-side routes).
-// index.html is served with the owner's analytics in its <head> (analytics.go): a variant made once per page and
-// snippet, its ETag marked by the snippet so a changed setting is fetched again.
+// index.html is served with the owner's analytics in its <head> (analytics.go) and the server's name and logo
+// (brand.go), the manifest with the name and logo: a variant made once per file and setting, its ETag marked by the
+// setting so a change is fetched again.
 type static struct {
 	fsys fs.FS
 	log  *slog.Logger
 
-	mu      sync.Mutex
-	files   map[string]*file // name -> the file as of its mtime
-	an      Analytics        // the analytics in force
-	snippet string           // its code for <head>
-	tag     string           // its mark ("" — none)
-	page    struct {
-		base *file // the index.html it was made from
-		tag  string
-		out  *file
-	}
+	mu       sync.Mutex
+	files    map[string]*file // name -> the file as of its mtime
+	an       Analytics        // the analytics in force
+	snippet  string           // its code for <head>
+	tag      string           // its mark ("" — none)
+	br       Brand            // the server's name and logo
+	variants map[string]variant
+}
+
+// variant: a file as the settings have it, made from base
+type variant struct {
+	base *file
+	tag  string
+	out  *file
 }
 
 func (s *static) analytics() Analytics {
@@ -50,24 +55,46 @@ func (s *static) setAnalytics(a Analytics) {
 	s.mu.Unlock()
 }
 
-// withAnalytics: the page with the snippet in it (f itself when there is none)
-func (s *static) withAnalytics(f *file) *file {
+func (s *static) brand() Brand {
 	s.mu.Lock()
-	sn, tag := s.snippet, s.tag
+	defer s.mu.Unlock()
+	return s.br
+}
+
+// setBrand: the name and logo from now on (the next request of the page gets them)
+func (s *static) setBrand(b Brand) {
+	s.mu.Lock()
+	s.br = b
+	s.mu.Unlock()
+}
+
+// variant: index.html or the manifest as the settings have it (f itself when nothing is set)
+func (s *static) variant(name string, f *file) *file {
+	s.mu.Lock()
+	sn, br := s.snippet, s.br
+	tag := br.tag()
+	if name == "index.html" && s.tag != "" {
+		tag = s.tag + "." + tag
+	}
 	if tag == "" {
 		s.mu.Unlock()
 		return f
 	}
-	if s.page.base == f && s.page.tag == tag {
-		out := s.page.out
+	if v, ok := s.variants[name]; ok && v.base == f && v.tag == tag {
 		s.mu.Unlock()
-		return out
+		return v.out
 	}
 	s.mu.Unlock()
-	out := &file{mod: f.mod, raw: inject(f.raw, sn), etag: strings.TrimSuffix(f.etag, `"`) + "-" + tag + `"`}
+	raw := f.raw
+	if name == "index.html" {
+		raw = brandPage(inject(raw, sn), br)
+	} else {
+		raw = brandManifest(raw, br)
+	}
+	out := &file{mod: f.mod, raw: raw, etag: strings.TrimSuffix(f.etag, `"`) + "-" + tag + `"`}
 	out.gz = gzipped(out.raw)
 	s.mu.Lock()
-	s.page.base, s.page.tag, s.page.out = f, tag, out
+	s.variants[name] = variant{base: f, tag: tag, out: out}
 	s.mu.Unlock()
 	return out
 }
@@ -88,7 +115,7 @@ type file struct {
 }
 
 func newStatic(fsys fs.FS, log *slog.Logger) *static {
-	return &static{fsys: fsys, log: log, files: map[string]*file{}}
+	return &static{fsys: fsys, log: log, files: map[string]*file{}, variants: map[string]variant{}}
 }
 
 var compressible = map[string]bool{".js": true, ".css": true, ".html": true, ".svg": true, ".json": true, ".txt": true,
@@ -122,8 +149,8 @@ func (s *static) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cannot read "+name, http.StatusInternalServerError)
 		return
 	}
-	if name == "index.html" {
-		f = s.withAnalytics(f)
+	if name == "index.html" || name == "manifest.webmanifest" {
+		f = s.variant(name, f)
 	}
 	ext := strings.ToLower(path.Ext(p))
 	if ext == ".webmanifest" {

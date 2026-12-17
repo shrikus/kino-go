@@ -26,6 +26,7 @@ import { BrowserLogin } from '../ui/browserlogin'
 import { Layered } from '../ui/layer'
 import { useAmbient } from '../ui/ambient'
 import { tvShell } from '../shell'
+import { brandMark, productName, setBrand, useBrand } from '../brand'
 
 type Option<T> = { label: string; value: T }
 
@@ -339,15 +340,15 @@ const fastToggle = tsToggles[0] // ResponsiveMode: shown first (or its warning i
 
 const imgQualities: Option<string>[] = [{ label: 'Низкое', value: 'low' }, { label: 'Среднее (по экрану)', value: 'mid' }, { label: 'Высокое (по умолчанию)', value: 'high' }]
 
-const sectionOrder: SettingsSection[] = ['interface', 'player', 'releases', 'torrserver', 'trackers', 'sync', 'tv', 'radio', 'ratings', 'access', 'analytics', 'other']
+const sectionOrder: SettingsSection[] = ['interface', 'player', 'releases', 'torrserver', 'trackers', 'sync', 'tv', 'radio', 'ratings', 'access', 'brand', 'analytics', 'other']
 const sectionTitles: Record<SettingsSection, string> = {
   interface: 'Интерфейс', player: 'Плеер', releases: 'Раздачи', torrserver: 'TorrServer', trackers: 'Трекеры', tv: 'ТВ', radio: 'Радио',
-  ratings: 'Картинки', sync: 'Мастер-база', access: 'Пользователи', analytics: 'Аналитика', other: 'О программе',
+  ratings: 'Картинки', sync: 'Мастер-база', access: 'Пользователи', brand: 'Название и логотип', analytics: 'Аналитика', other: 'О программе',
 }
 const sectionHints: Record<SettingsSection, string> = {
   interface: 'Вид, тема, размер, анимация', player: 'Плеер приставки, буфер перед стартом, дорожки, субтитры',
   releases: 'Качество, сиды, оригинальная озвучка, 3D', torrserver: 'Мой и этого устройства; кеш, предзагрузка, лимиты',
-  trackers: 'Какие включены, аккаунты; индекс в поиске, ожидание трекеров', tv: 'Плейлисты IPTV этого устройства: каналы и программа передач', radio: 'Станции интернет-радио сервера: список в файле JSON', sync: 'Откуда сервер берёт каталог, раздачи и дорожки: адрес мастер-базы, e-mail и пароль', access: 'Кто смотрит, пароль, мои устройства; у администратора — все пользователи и их трекеры', ratings: 'Качество постеров и кадров', analytics: 'Счётчики посещений на странице сервера: Google Analytics, Яндекс Метрика, свой код', other: 'Версия, сброс настроек; кеш и перезапуск сервера',
+  trackers: 'Какие включены, аккаунты; индекс в поиске, ожидание трекеров', tv: 'Плейлисты IPTV этого устройства: каналы и программа передач', radio: 'Станции интернет-радио сервера: список в файле JSON', sync: 'Откуда сервер берёт каталог, раздачи и дорожки: адрес мастер-базы, e-mail и пароль', access: 'Кто смотрит, пароль, мои устройства; у администратора — все пользователи и их трекеры', ratings: 'Качество постеров и кадров', brand: 'Как называется этот сервер: название во вкладке, в меню и на экране входа, свой логотип', analytics: 'Счётчики посещений на странице сервера: Google Analytics, Яндекс Метрика, свой код', other: 'Версия, сброс настроек; кеш и перезапуск сервера',
 }
 
 export function Settings({ section, active = true }: { section?: SettingsSection; active?: boolean }) {
@@ -549,7 +550,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
         <div class="params">
           {sectionOrder.filter((id) => (!(auth && auth.user && auth.user.kids) || id === 'interface' || id === 'access')
             && !(id === 'tv' && auth && auth.user && auth.user.guest)
-            && ((id !== 'sync' && id !== 'analytics') || !!(auth && auth.user && auth.user.admin))).map((id) => ( // a guest has no TV (the server refuses playlists)
+            && ((id !== 'sync' && id !== 'analytics' && id !== 'brand') || !!(auth && auth.user && auth.user.admin))).map((id) => ( // a guest has no TV (the server refuses playlists)
             <Param key={id} name={sectionTitles[id]} descr={sectionHints[id]} alert={sectionAlert(id, health)}
               onClick={() => go({ name: 'settings', section: id })} />
           ))}
@@ -1035,6 +1036,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
       {section === 'tv' ? <TvSettings flash={flash} admin={!!(auth && auth.user && auth.user.admin)} /> : null}
       {section === 'radio' ? <RadioSettings flash={flash} admin={!!(auth && auth.user && auth.user.admin)} /> : null}
       {section === 'sync' && auth && auth.user && auth.user.admin ? <MasterSettings flash={flash} ask={setAsk} /> : null}
+      {section === 'brand' && auth && auth.user && auth.user.admin ? <BrandSettings flash={flash} ask={setAsk} /> : null}
       {section === 'analytics' && auth && auth.user && auth.user.admin ? <AnalyticsSettings flash={flash} ask={setAsk} /> : null}
 
       {section === 'ratings' ? (
@@ -1911,6 +1913,56 @@ function AnalyticsSettings({ flash, ask }: { flash: (s: string) => void; ask: (a
         onClick={() => save({ webvisor: !a.webvisor })} /> : null}
       <Param name="Свой код" value={a.head_html ? 'есть' : 'нет'} descr="Любой другой счётчик: код вставляется в <head> страницы как есть"
         onClick={() => ask({ kind: 'code', value: a.head_html, onSave: (v) => save({ head_html: v }) })} />
+    </div>
+  )
+}
+
+// BrandSettings: the server's own name and logo (admins) — the tab's title, the menu, the login screen, the
+// home-screen icon (modules/web/brand.go); the product itself stays KinoGo («О программе»)
+function BrandSettings({ flash, ask }: { flash: (s: string) => void; ask: (a: Ask) => void }) {
+  const b = useBrand()
+  const file = useRef<HTMLInputElement>(null)
+  const save = async (body: Partial<{ name: string; logo: string }>) => {
+    try {
+      setBrand(await api.setBrand(body))
+      flash('Сохранено')
+    } catch (e) {
+      const m = String((e as Error).message || e)
+      flash(m)
+      return m
+    }
+  }
+  const pickFile = () => {
+    const f = file.current
+    if (!f) return
+    f.value = ''
+    f.click()
+  }
+  const onFile = () => {
+    const f = file.current && file.current.files && file.current.files[0]
+    if (!f) return
+    if (f.size > 512 * 1024) {
+      flash('Картинка — не больше 512 КБ')
+      return
+    }
+    const r = new FileReader()
+    r.onload = () => { save({ logo: String(r.result) }) }
+    r.readAsDataURL(f)
+  }
+  return (
+    <div class="params">
+      <div class="uadmin__hint muted">Так этот сервер называется у всех, кто его открывает: во вкладке браузера, в меню, на экране входа и на иконке
+        «На экран „Домой“». В «О программе» остаётся KinoGo. Логотип выбирается файлом — это делается в браузере на компьютере или телефоне,
+        не с пульта.</div>
+      <Param name="Название" value={b.name} descr={'Не длиннее 32 знаков. Пусто — ' + productName}
+        onClick={() => ask({ kind: 'input', title: 'Название сервера', value: b.name === productName ? '' : b.name,
+          hint: 'Как называется этот сервер. Пусто — ' + productName, onSave: (v) => save({ name: v }) })} />
+      <Param name="Логотип" value={b.logo ? 'свой' : 'встроенный'} descr="Квадратная картинка PNG, JPEG, WebP или GIF, не больше 512 КБ; лучше от 192×192"
+        onClick={pickFile}>
+        <img class="brand__preview" src={brandMark(b)} alt="" />
+      </Param>
+      {b.logo ? <Param name="Вернуть встроенный логотип" onClick={() => save({ logo: '' })} /> : null}
+      <input ref={file} type="file" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none" onChange={onFile} />
     </div>
   )
 }

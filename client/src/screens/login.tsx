@@ -7,6 +7,7 @@ import { useState } from 'preact/hooks'
 import { api, needsPin, type AuthState } from '../api'
 import { Button, PinAsk, SecretInput } from '../ui/parts'
 import { PairShow } from '../ui/pair'
+import { BrandLogo } from '../brand'
 
 export function Login({ state, onDone }: { state: AuthState; onDone: () => void }) {
   const [pinFor, setPinFor] = useState(false) // a guest from a children's profile: the parents' PIN first
@@ -58,7 +59,7 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
     <main class="screen active">
       <div class="login">
         <div class="login__box">
-          <div class="side__logo"><img class="side__mark" src="/icon-192.png" alt="" /><span class="side__label brand">Kino<b>Go</b></span></div>
+          <BrandLogo />
           {setup && !state.setup_allowed ? (
             <>
               <h1 class="login__title">KinoGo ещё не настроен</h1>

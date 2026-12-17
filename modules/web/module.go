@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 
 	"kino-go/client"
@@ -27,12 +28,16 @@ type Config struct {
 	Init       int    `json:"init"`
 	// Analytics: the counters on the client's page (analytics.go); Settings → Аналитика lies over them
 	Analytics Analytics `json:"analytics"`
+	// Brand: the server's name and logo (brand.go); Settings → Название и логотип lies over them
+	Brand BrandConfig `json:"brand"`
 }
 
 type Module struct {
 	h      *core.Host
 	cfg    Config
 	static *static
+	store  *core.Store  // h's: the brand's code takes them so, for its tests
+	log    *slog.Logger // h's
 }
 
 func (m *Module) Manifest() core.Manifest {
@@ -40,7 +45,7 @@ func (m *Module) Manifest() core.Manifest {
 }
 
 func (m *Module) Init(ctx context.Context, h *core.Host) error {
-	m.h = h
+	m.h, m.store, m.log = h, h.Store(), h.Log()
 	if err := h.Config(&m.cfg); err != nil {
 		return err
 	}
@@ -58,9 +63,14 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	h.Log().Info("web client", "from", from)
 	m.static = newStatic(fsys, h.Log())
 	m.static.setAnalytics(m.analytics(ctx))
+	m.static.setBrand(m.brand(ctx))
 	r := h.HTTP()
 	r.HandleFunc("GET /analytics", m.handleAnalytics)
 	r.HandleFunc("POST /analytics", m.handleSetAnalytics)
+	r.HandleFunc("GET /brand", m.handleBrand)
+	r.HandleFunc("POST /brand", m.handleSetBrand)
+	r.HandleRootFunc("GET /brand.json", m.handleBrandPublic) // the login screen's too: outside /m/, open
+	r.HandleRootFunc("GET /brand/logo", m.handleLogo)
 	r.HandleRoot("GET /", m.static)
 	return nil
 }

@@ -1,6 +1,7 @@
 // KinoGo server API: one small answer per screen (the server trims TMDB and caches everything).
 import { framed } from './shell'
 import type { Settings } from './store'
+import type { Brand } from './brand'
 
 // a route's or an outgoing call's times (ms): /api/timings
 export type Timing = { name: string; n: number; avg: number; p50: number; p95: number; max: number; slow: number }
@@ -563,6 +564,8 @@ export const api = {
   trackersIndex: () => get<TrackersIndex>('/m/trackers/index', false),
   masterSettings: () => get<MasterSettings>('/m/kinoapi/settings', false),
   analytics: () => get<Analytics>('/m/web/analytics', false),
+  // the server's name and logo (admins); logo: a data: URL to set, '' — the built-in one
+  setBrand: (body: Partial<{ name: string; logo: string }>) => post<Brand>('/m/web/brand', body),
   setAnalytics: (body: Partial<Analytics>) => post<Analytics>('/m/web/analytics', body),
   setMaster: (body: Partial<{ url: string; key: string }>) => post<MasterSettings>('/m/kinoapi/settings', body),
   setMyTrackersIndex: (on: boolean) => post<TrackersIndex>('/m/trackers/index/mine', { on }),

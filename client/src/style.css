@@ -50,6 +50,11 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .side__logo { flex: none; display: flex; align-items: center; gap: 1rem; height: 4.5rem; margin-bottom: 0.4rem; padding-left: 0.35rem; white-space: nowrap;
   position: sticky; top: 0; z-index: 1; background: var(--bg); }
 .side__mark { flex: 0 0 3rem; width: 3rem; height: 3rem; border-radius: 0.8rem; object-fit: cover; display: block; }
+/* the owner's own logo (Settings → Название и логотип): whole, not cropped */
+.side__mark--own { object-fit: contain; }
+/* the owner's own name: one line, never wider than the menu */
+.brand--own { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.brand__preview { width: 3rem; height: 3rem; border-radius: 0.8rem; object-fit: contain; display: block; }
 /* the wordmark: Kino in white, Go lit like the icon's doorway */
 .brand { font-size: 1.65rem; font-weight: 800; letter-spacing: -0.03em; color: var(--text); }
 .brand b { font-weight: 800; background: linear-gradient(90deg, #ff4d1a, #ff8a1a 45%, #ffd22e); -webkit-background-clip: text;

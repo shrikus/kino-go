@@ -1,6 +1,7 @@
 // QR: a QR code drawn our way — round dots, rounded corner eyes, the KinoGo mark in the middle (the highest error
 // correction keeps it readable with the middle covered). The encoding is uqr's (MIT).
 import { encode } from 'uqr'
+import { brandMark } from '../brand'
 
 export function QR({ text, size = 280 }: { text: string; size?: number }) {
   const qr = encode(text, { ecc: 'H', border: 0 })
@@ -33,7 +34,7 @@ export function QR({ text, size = 280 }: { text: string; size?: number }) {
         </g>
       ))}
       <rect x={h0 + pad + 0.3} y={h0 + pad + 0.3} width={hole - 0.6} height={hole - 0.6} rx={hole * 0.22} fill="#fff" />
-      <image href="/icon-192.png" x={h0 + pad + 0.8} y={h0 + pad + 0.8} width={hole - 1.6} height={hole - 1.6}
+      <image href={brandMark()} x={h0 + pad + 0.8} y={h0 + pad + 0.8} width={hole - 1.6} height={hole - 1.6}
         clip-path="inset(0 round 22%)" />
     </svg>
   )

@@ -35,6 +35,7 @@ import {
 } from './ui/icons'
 import './style.css'
 import { Radio, RadioBar } from './screens/radio'
+import { BrandLogo, BrandMark, brand } from './brand'
 
 // The side menu: sections and catalog categories; settings live in the top bar
 // grouped: the menu's items with a gap before each group (the catalog's sections; the viewer's own: bookmarks,
@@ -225,7 +226,7 @@ const standalone = (navigator as any).standalone === true || matchMedia('(displa
 
 function fullscreen() {
   if (!canFull) {
-    alert('На iPhone сайт не может развернуться сам. Нажмите «Поделиться» → «На экран „Домой“» — с этой иконки KinoGo откроется без строки браузера.')
+    alert('На iPhone сайт не может развернуться сам. Нажмите «Поделиться» → «На экран „Домой“» — с этой иконки ' + brand().name + ' откроется без строки браузера.')
     return
   }
   if (document.fullscreenElement) document.exitFullscreen()
@@ -267,7 +268,7 @@ function App({ user }: { user?: AuthState['user'] }) {
   return (
     <div class={'app' + (top.route.name === 'player' ? ' app--player' : '')}>
       <nav class="side">
-        <div class="side__logo"><img class="side__mark" src="/icon-192.png" alt="" /><span class="side__label brand">Kino<b>Go</b></span></div>
+        <BrandLogo />
         {grouped(arrange(menu, settings.get()).filter((m) => (!kidsMode || m.kids) && (!m.tv || (hasTv && !(user && user.guest))))).map(({ m, gap }) => (
           <button key={m.title} class={'side__item' + (m.match(root) ? ' side__item--on' : '') + (gap ? ' side__item--gap' : '')}
             data-f tabIndex={-1} onClick={() => section(m.route)}>
@@ -281,7 +282,7 @@ function App({ user }: { user?: AuthState['user'] }) {
             a phone's too) — the menu and back buttons (not focusable) */}
         <div class="topbar__head">
           {/* the logo stays (with the remote or a mouse alike); a click on it opens the menu */}
-          <button class="topbar__logo" tabIndex={-1} onClick={enterSide} title="Меню"><img class="side__mark" src="/icon-192.png" alt="" /></button>
+          <button class="topbar__logo" tabIndex={-1} onClick={enterSide} title="Меню"><BrandMark /></button>
           <button class="topbar__icon topbar__mouse topbar__menu" onClick={enterSide} title="Меню"><IconMenu /></button>
           {stack.length > 1 ? <button class="topbar__icon topbar__mouse" onClick={back} title="Назад"><IconArrowBack /></button> : null}
         </div>

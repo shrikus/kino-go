@@ -5,6 +5,7 @@ import { useEffect, useState } from 'preact/hooks'
 import { api, needsPin, type AuthState, type DeviceInfo } from '../api'
 import { Button, Modal, PinAsk } from './parts'
 import { QR } from './qr'
+import { brand } from '../brand'
 
 const spaced = (code: string) => code.slice(0, 3) + ' ' + code.slice(3)
 const kindName: Record<string, string> = { tv: 'Телевизор / приставка', phone: 'Телефон', tablet: 'Планшет', computer: 'Компьютер' }
@@ -67,7 +68,7 @@ export function PairShow({ onDone }: { onDone: () => void }) {
       <QR text={link} size={260} />
       <div class="pair__text">
         <div class="pair__title">Войти с телефона</div>
-        <div class="muted">Наведите камеру телефона, где вы уже вошли в KinoGo, или введите код там: Настройки → Пользователи → Мои устройства →
+        <div class="muted">Наведите камеру телефона, где вы уже вошли в {brand().name}, или введите код там: Настройки → Пользователи → Мои устройства →
           «Подключить по коду».</div>
         <div class="pair__code">{spaced(p.code)}</div>
       </div>
