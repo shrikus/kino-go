@@ -15,6 +15,15 @@ func TestNonVideoTitle(t *testing.T) {
 		"Escape (2023) WEB-DL 1080p":                        false,
 		"The Portable Door (2023) BDRip 1080p":              false,
 		"Movie.2020.REPACK.1080p.WEB-DL":                    false,
+		// lossless and other audio formats as whole words; film words around them stay films
+		"Rap Allstars feat. Leroy Daniels - Last Christmas (1998) WAV": true,
+		"Artist - Album (2001) [AIFF]":                                 true,
+		"Artist - Album (2015) DSD64 / DSF":                            true,
+		"Artist - Single (2020) OGG":                                   true,
+		"Волна / The Wave (2015) BDRip":                                false,
+		"Opus (2025) WEB-DL":                                           false,
+		"Фильм (2020) BDRip 1080p DTS-HD MA 24bit":                     false,
+		"Шторм / Wavelength (2019) WEB-DLRip":                          false,
 	} {
 		if got := nonVideoTitle.MatchString(title); got != want {
 			t.Errorf("%q: %v, want %v", title, got, want)

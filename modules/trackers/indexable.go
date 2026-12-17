@@ -14,7 +14,7 @@ import (
 
 // nonVideoTitle: a title that is plainly no film: e-books, audio books, music, software. MP3 is often typed in
 // Cyrillic (МР3); Go's \b knows only ASCII letters, so the word's edges are spelled out.
-var nonVideoTitle = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])(?:fb2|epub|pdf|djvu|mobi|azw3|[mм][pр]3|flac|ape|alac|m4b)(?:[^\p{L}\p{N}_]|$)|аудиокниг|дискографи|discography`)
+var nonVideoTitle = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])(?:fb2|epub|pdf|djvu|mobi|azw3|[mм][pр]3|flac|ape|alac|m4b|wav|aiff?|dsd|dsf|dff|ogg)(?:[^\p{L}\p{N}_]|$)|аудиокниг|дискографи|discography`)
 
 // gameTitle: a game or a program, whatever section it came in (SeleZen guesses a film of any title): "(2024) PC",
 // "/ 2024 / PC", "RePack от …", "[v 1.2 + DLCs]"
