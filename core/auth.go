@@ -521,7 +521,26 @@ func (a *Auth) homePass(r *http.Request) bool {
 	if d != nil && d.NoHome {
 		return false
 	}
-	return d != nil || safeMethod(r.Method)
+	if safeMethod(r.Method) {
+		return true
+	}
+	return d != nil && a.ownOrigin(r)
+}
+
+// ownOrigin: a state change by the home pass comes from a page of this server's own name. A proxy at home that
+// rewrites Host (nginx's default Host is the upstream's address) makes a rebound page's request look like one by
+// address; the browser's Origin still names the page's site, and the page cannot change it. No Origin (a script, an
+// old TV) and "null" (our TV app's frame, checked by crossSite) pass.
+func (a *Auth) ownOrigin(r *http.Request) bool {
+	o := r.Header.Get("Origin")
+	if o == "" || o == "null" {
+		return true
+	}
+	u, err := url.Parse(o)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return a.ownName(r.Context(), hostOnly(u.Host))
 }
 
 // atHome: the request comes from the home network to this server by a name of its own (ownHost). A home address
@@ -540,13 +559,18 @@ func (a *Auth) ownHost(r *http.Request) bool {
 	if h == "" {
 		return true // HTTP/1.0 without a Host: no browser's page
 	}
+	return a.ownName(r.Context(), h)
+}
+
+// ownName: h (hostOnly's form) is a name of this server's, as ownHost tells
+func (a *Auth) ownName(ctx context.Context, h string) bool {
 	if net.ParseIP(h) != nil || localName(h) {
 		return true
 	}
 	if p, err := url.Parse(a.public); err == nil && a.public != "" && strings.EqualFold(p.Hostname(), h) {
 		return true
 	}
-	for _, x := range a.hosts(r.Context()) {
+	for _, x := range a.hosts(ctx) {
 		if strings.EqualFold(x, h) {
 			return true
 		}

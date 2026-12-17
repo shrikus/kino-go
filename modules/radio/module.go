@@ -25,7 +25,9 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"mime"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"sort"
 	"strconv"
@@ -53,11 +55,36 @@ type Station struct {
 }
 
 type Module struct {
-	h      *core.Host
-	logos  *cache.Namespace
-	pol    cache.Policy
-	client *http.Client // logos
-	stream *http.Client // streams: no time limit, a stream runs for hours
+	h     *core.Host
+	logos *cache.Namespace
+	pol   cache.Policy
+	// the stations' addresses are not ours: logos and streams go out only to public addresses (redirects followed,
+	// each checked) — a station the admin listed by a home address (http://192.168.1.5:8000/…) may reach the home
+	// network, never the server itself (loopback, link-local)
+	client, clientHome *http.Client // logos
+	stream, streamHome *http.Client // streams: no time limit, a stream runs for hours
+}
+
+// via: the client for a station's address u — the home one only for an address given as a home network's
+func via(public, home *http.Client, u string) *http.Client {
+	if p, err := url.Parse(u); err == nil {
+		if ip, err := netip.ParseAddr(p.Hostname()); err == nil && ip.Unmap().IsPrivate() {
+			return home
+		}
+	}
+	return public
+}
+
+// streamTypes: what a station's answer may be served as; anything else (a page, an SVG) goes as audio/mpeg
+func streamType(ct string) string {
+	mt, _, _ := mime.ParseMediaType(ct)
+	switch {
+	case strings.HasPrefix(mt, "audio/") && !strings.Contains(mt, "html") && !strings.Contains(mt, "xml"),
+		mt == "application/ogg", mt == "application/vnd.apple.mpegurl", mt == "application/x-mpegurl",
+		mt == "video/mp2t", mt == "audio/aac":
+		return mt
+	}
+	return "audio/mpeg"
 }
 
 func (m *Module) Manifest() core.Manifest {
@@ -68,8 +95,8 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	m.h = h
 	m.logos = h.Cache("logo")
 	m.pol = cache.Policy{Fresh: 30 * 24 * time.Hour, Keep: 365 * 24 * time.Hour, Negative: time.Hour, Timeout: 15 * time.Second}
-	m.client = &http.Client{Timeout: 15 * time.Second}
-	m.stream = &http.Client{}
+	m.client, m.clientHome = core.OutboundFollow(false, 15*time.Second), core.OutboundFollow(true, 15*time.Second)
+	m.stream, m.streamHome = core.OutboundFollow(false, 0), core.OutboundFollow(true, 0)
 	r := h.HTTP()
 	r.HandleFunc("GET /stations", m.handleList)
 	r.HandleFunc("POST /stations", m.handleLoad)
@@ -262,7 +289,7 @@ func (m *Module) fetch(ctx context.Context, u string) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", ua)
-	resp, err := m.client.Do(req)
+	resp, err := via(m.client, m.clientHome, u).Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +313,7 @@ func (m *Module) handleStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Header.Set("User-Agent", ua)
-	resp, err := m.stream.Do(req)
+	resp, err := via(m.stream, m.streamHome, s.Streams[0]).Do(req)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -296,11 +323,8 @@ func (m *Module) handleStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "HTTP "+strconv.Itoa(resp.StatusCode), http.StatusBadGateway)
 		return
 	}
-	ct := resp.Header.Get("Content-Type")
-	if ct == "" || strings.HasPrefix(ct, "text/") {
-		ct = "audio/mpeg"
-	}
-	w.Header().Set("Content-Type", ct)
+	core.Untrusted(w) // the bytes are the station's: opened by themselves on this origin they run nothing
+	w.Header().Set("Content-Type", streamType(resp.Header.Get("Content-Type")))
 	w.Header().Set("Cache-Control", "no-store")
 	fl, _ := w.(http.Flusher)
 	buf := make([]byte, 32<<10)

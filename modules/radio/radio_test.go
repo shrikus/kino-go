@@ -1,6 +1,14 @@
 package radio
 
-import "testing"
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"kino-go/core"
+)
 
 func TestParseRecord(t *testing.T) {
 	body := []byte(`{"result":{"stations":[
@@ -32,5 +40,34 @@ func TestParsePlain(t *testing.T) {
 	}
 	if _, err := parse([]byte(`{"x":1}`)); err == nil {
 		t.Fatal("no list: no error")
+	}
+}
+
+// a station's address reaches public addresses only; one the admin gave as a home address reaches the home network,
+// never loopback; its answer is served as audio, never as a page
+func TestStationClients(t *testing.T) {
+	m := &Module{}
+	m.client, m.clientHome = core.OutboundFollow(false, time.Second), core.OutboundFollow(true, time.Second)
+	if via(m.client, m.clientHome, "http://192.168.1.5:8000/live") != m.clientHome ||
+		via(m.client, m.clientHome, "http://radio.example.com/live") != m.client ||
+		via(m.client, m.clientHome, "http://127.0.0.1:8000/live") != m.client {
+		t.Fatal("via")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "secret") }))
+	defer srv.Close()
+	for _, c := range []*http.Client{m.client, m.clientHome} {
+		if resp, err := c.Get(srv.URL); err == nil {
+			resp.Body.Close()
+			t.Fatal("a station's client reached loopback")
+		}
+	}
+	for in, want := range map[string]string{
+		"audio/mpeg": "audio/mpeg", "audio/aacp; charset=x": "audio/aacp", "application/ogg": "application/ogg",
+		"text/html; charset=utf-8": "audio/mpeg", "image/svg+xml": "audio/mpeg", "application/xhtml+xml": "audio/mpeg",
+		"": "audio/mpeg", "application/vnd.apple.mpegurl": "application/vnd.apple.mpegurl",
+	} {
+		if got := streamType(in); got != want {
+			t.Errorf("streamType(%q) = %q", in, got)
+		}
 	}
 }

@@ -9,6 +9,8 @@ package core
 // one address given through such a checked client (Range requests pass, for seeking; redirects do not).
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -125,6 +127,18 @@ func Resolve(ctx context.Context, raw string) []netip.AddrPort {
 // redirect answer is returned as it is); no proxy from the environment (the address checked must be the one
 // dialled). timeout 0: none (a stream; the request's context ends it).
 func Outbound(lan, home bool, allow []netip.AddrPort, timeout time.Duration) *http.Client {
+	c := outbound(lan, home, allow, timeout)
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return c
+}
+
+// OutboundFollow: Outbound (not an admin's: lan off, nothing extra allowed) that follows redirects — every
+// connection, a redirect's too, is checked as it is dialled. For what ffmpeg never sees: a station's stream, a logo.
+func OutboundFollow(home bool, timeout time.Duration) *http.Client {
+	return outbound(false, home, nil, timeout)
+}
+
+func outbound(lan, home bool, allow []netip.AddrPort, timeout time.Duration) *http.Client {
 	d := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
 	if !lan {
 		set := map[netip.AddrPort]bool{}
@@ -141,9 +155,7 @@ func Outbound(lan, home bool, allow []netip.AddrPort, timeout time.Duration) *ht
 		TLSHandshakeTimeout:   15 * time.Second,
 		ResponseHeaderTimeout: time.Minute,
 	}
-	return &http.Client{Timeout: timeout, Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
+	return &http.Client{Timeout: timeout, Transport: t}
 }
 
 // Untrusted marks an answer whose bytes come from elsewhere (a picture of TMDB's, a station's logo, a tracker's
@@ -187,6 +199,7 @@ func Relay(target string, header http.Header, client *http.Client) (local string
 		relay.mu.Lock()
 		delete(relay.targets, tok)
 		relay.mu.Unlock()
+		client.CloseIdleConnections() // a client per stream: its connections go with it
 	}, nil
 }
 
@@ -202,8 +215,16 @@ func startRelay() {
 	go srv.Serve(l)
 }
 
-// relayHeaders: what of the source's answer ffmpeg gets
-var relayHeaders = []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag"}
+// relayHeaders: what of the source's answer ffmpeg gets — never its Content-Type: a playlist's type would make ffmpeg
+// open it as HLS and fetch the segments' addresses by itself, past this relay's checks
+var relayHeaders = []string{"Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag"}
+
+// playlist: a body that is an HLS (or other M3U) playlist, not media — refused whatever its type says
+func playlist(head []byte) bool {
+	head = bytes.TrimPrefix(head, []byte("\xef\xbb\xbf"))
+	head = bytes.TrimLeft(head, " \t\r\n")
+	return bytes.HasPrefix(bytes.ToUpper(head), []byte("#EXTM3U"))
+}
 
 func serveRelay(w http.ResponseWriter, r *http.Request) {
 	tok := strings.TrimPrefix(r.URL.Path, "/r/")
@@ -235,11 +256,17 @@ func serveRelay(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the source redirects", http.StatusBadGateway) // ffmpeg would follow it by itself
 		return
 	}
+	body := bufio.NewReaderSize(resp.Body, 64)
+	if head, _ := body.Peek(32); playlist(head) {
+		http.Error(w, "the source is a playlist", http.StatusBadGateway)
+		return
+	}
 	for _, k := range relayHeaders {
 		if v := resp.Header.Get(k); v != "" {
 			w.Header().Set(k, v)
 		}
 	}
+	w.Header().Set("Content-Type", "application/octet-stream")
 	w.WriteHeader(resp.StatusCode)
-	io.Copy(w, resp.Body)
+	io.Copy(w, body)
 }

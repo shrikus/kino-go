@@ -72,6 +72,39 @@ func TestRebindingNoHomePass(t *testing.T) {
 	}
 }
 
+// a proxy at home that rewrites Host (nginx's default: the upstream's address) — the rebound page's request arrives
+// by an address, its Origin still names the page's site: no state change by the home pass from it, even with an
+// X-Forwarded-Host the page set itself
+func TestRebindingThroughProxy(t *testing.T) {
+	a, h := testAuth(t)
+	if _, err := a.createUser(context.Background(), "boss", "secret-1", true); err != nil {
+		t.Fatal(err)
+	}
+	const home = "192.168.1.50"
+	byAddr := []string{"Host", "192.168.1.10:9118"}
+	j := jar{}
+	for i := 0; i < 2; i++ { // the cookie, then the record (it came back)
+		if c, _ := j.do(h, "GET", "/api/auth", "", home, byAddr...); c != 200 {
+			t.Fatalf("visit: %d", c)
+		}
+	}
+	if id := j[deviceCookie]; id == nil || a.device(id.Value) == nil {
+		t.Fatal("no device by the home address")
+	}
+	evil := append(append([]string{}, byAddr...), "Origin", "http://rebind.attacker.example", "X-Forwarded-Host", "rebind.attacker.example")
+	if c, b := j.do(h, "POST", "/api/users", `{"name":"evil","password":"secret-9","admin":true}`, home, evil...); c != 401 && c != 403 {
+		t.Fatalf("rebound POST through a proxy: %d %s", c, b)
+	}
+	if a.user("evil") != nil {
+		t.Fatal("a rebound page made an admin")
+	}
+	// the server's own page by its address changes state as before
+	own := append(append([]string{}, byAddr...), "Origin", "http://192.168.1.10:9118")
+	if c, b := j.do(h, "POST", "/api/users", `{"name":"kid","password":"secret-2"}`, home, own...); c != 200 {
+		t.Fatalf("own page: %d %s", c, b)
+	}
+}
+
 func TestOwnHost(t *testing.T) {
 	a, _ := testAuth(t)
 	a.public = "https://kino.example.com"

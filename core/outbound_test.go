@@ -105,3 +105,40 @@ func TestRefuseExceptHome(t *testing.T) {
 		}
 	}
 }
+
+// the relay hands ffmpeg bytes only: not the source's type (a playlist's would open the HLS demuxer, which fetches
+// its segments by itself), and no playlist at all, whatever type it comes with
+func TestRelayNoPlaylists(t *testing.T) {
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/list":
+			w.Header().Set("Content-Type", "video/x-matroska")
+			io.WriteString(w, "\ufeff #extm3u\n#EXTINF:1,\nhttp://127.0.0.1:1/x.ts\n")
+		default:
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			io.WriteString(w, "\x1aE\xdf\xa3 media")
+		}
+	}))
+	defer src.Close()
+	get := func(path string) (*http.Response, string) {
+		local, stop, err := Relay(src.URL+path, nil, Outbound(true, false, nil, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stop()
+		resp, err := http.Get(local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp, string(b)
+	}
+	if resp, _ := get("/list"); resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("a playlist: %d", resp.StatusCode)
+	}
+	resp, b := get("/media")
+	if resp.StatusCode != 200 || b != "\x1aE\xdf\xa3 media" || resp.Header.Get("Content-Type") != "application/octet-stream" {
+		t.Fatalf("media: %d %q %q", resp.StatusCode, resp.Header.Get("Content-Type"), b)
+	}
+}

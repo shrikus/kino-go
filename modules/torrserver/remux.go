@@ -90,7 +90,9 @@ func (m *Module) handleRemux(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer stop()
-	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "http,tcp"}
+	// only media containers: a playlist (HLS, a concat list, …) would make ffmpeg fetch addresses by itself
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "http,tcp",
+		"-format_whitelist", remuxFormats}
 	if start > 0 {
 		args = append(args, "-ss", strconv.FormatFloat(start, 'f', 3, 64))
 	}
@@ -171,3 +173,7 @@ func atHome(r *http.Request) bool {
 	ip, err := netip.ParseAddr(core.ClientIP(r))
 	return err == nil && ip.Unmap().IsPrivate()
 }
+
+// remuxFormats: ffmpeg's demuxers a TorrServer's file may be opened with (video containers of releases); never hls,
+// concat, ffconcat or the like, which name more addresses
+const remuxFormats = "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi,mpegts,mpeg,flv,asf"
