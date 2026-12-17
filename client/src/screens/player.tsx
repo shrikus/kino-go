@@ -1,6 +1,7 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { onBackup, streamCheck, torr } from '../torr'
+import { onBackup, streamCheck, streamRequest, torr } from '../torr'
+import type { HeadInfo, MseSession } from '../mse/session'
 import { tvShell } from '../shell'
 import { api, ApiError, img, sized, sizeText, type Card, type Markers, type TorrentFile, type TorrentStat, type Track, type Tracks } from '../api'
 import { isBackKey, pushBack } from '../nav'
@@ -17,8 +18,10 @@ import { handOff } from '../handoff'
 import { boxAway, playedOut, runtimeOf, type PlayerDone } from '../boxlate'
 
 // The player: starts a release itself (TorrServer add -> peers -> files -> tracks -> buffer) behind an animated
-// launch screen, then plays it in <video> — directly when the browser can, else remuxed by the server (ffmpeg:
-// video copied, the chosen audio as AAC). Our controls: buttons, TorrServer's pieces on the progress bar,
+// launch screen, then plays it in <video> — directly when the browser can; an MKV through the browser's own remux
+// (mse/: the video and a track it plays copied, a track it has no decoder for decoded and encoded again — all in
+// the browser); else remuxed by the server (ffmpeg: video copied, the chosen audio as AAC) when it reaches this
+// TorrServer. Our controls: buttons, TorrServer's pieces on the progress bar,
 // audio/subtitle menus, info window (I), next episode, position memory. In our Android wrapper — the native player.
 
 // ready: the link to copy (external "copy"); away: the box's player plays it, its result is awaited (the next episode)
@@ -100,6 +103,59 @@ async function knownTracks(hash: string, ref: string | undefined, name: string):
     return { duration: same ? p.duration || 0 : 0, video: p.video, audio: p.audio, subs: p.subs || [], browser: false, remux: false }
   } catch {
     return null
+  }
+}
+
+// ---- the browser's own remux (mse/) ----
+
+// mseOk: this browser can (a desktop one: the TV and Android apps play the file themselves)
+const mseOk = () => typeof window !== 'undefined' && typeof (window as any).MediaSource !== 'undefined' && typeof Worker !== 'undefined'
+  && !(window as any).AndroidJS && !isTV
+const mkv = (name: string) => /\.(mkv|mk3d|webm)$/i.test(name)
+const lang2 = (l: string) => (l || '').toLowerCase().slice(0, 2)
+
+// openMse: the file's head read by the browser's remux; null when it cannot play it (not Matroska, a video codec
+// the browser has not, no answer in 30 s)
+async function openMse(stream: string, size: number): Promise<MseSession | null> {
+  if (!mseOk() || !size) return null
+  let s: MseSession | null = null
+  try {
+    const { MseSession } = await import('../mse/session')
+    const { url, init } = streamRequest(stream)
+    s = new MseSession(url, init, size)
+    await Promise.race([s.open(), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 30000))])
+    if (s.videoOk() && s.head.audio.length) return s
+  } catch { /* not for it */ }
+  s?.close()
+  return null
+}
+
+interface MseChoice { n: number; transcode: string }
+// mseChoice: the track the browser's remux plays for the one wanted — it itself when the browser plays it (or, chosen
+// by the viewer, can decode it); else a playable one of the same language (more channels first); else the wanted
+// one decoded and encoded again; else a playable one of another language. null: none at all.
+function mseChoice(s: MseSession, want: number, chosenByViewer: boolean): MseChoice | null {
+  const list = s.head.audio
+  const w = list[want] || list.find((a) => a.default) || list[0]
+  if (!w) return null
+  if (s.copyable(w.n)) return { n: w.n, transcode: '' }
+  const tr = s.transcodable(w.n)
+  if (chosenByViewer && tr) return { n: w.n, transcode: tr }
+  const copy = list.filter((a) => s.copyable(a.n)).sort((a, b) => b.channels - a.channels)
+  const same = copy.find((a) => lang2(a.lang) === lang2(w.lang))
+  if (same) return { n: same.n, transcode: '' }
+  if (tr) return { n: w.n, transcode: tr }
+  if (copy.length) return { n: copy[0].n, transcode: '' }
+  const any = list.find((a) => s.transcodable(a.n))
+  return any ? { n: any.n, transcode: s.transcodable(any.n) } : null
+}
+
+// headTracks: the tracks as the browser's remux read them (no probe from TorrServer: its ffprobe missing)
+function headTracks(h: HeadInfo): Tracks {
+  const codec = (id: string) => id.replace(/^A_/, '').replace(/\/.*/, '').toLowerCase()
+  return {
+    duration: h.duration, video: h.video ? h.video.id.replace(/^V_/, '') : undefined, subs: [], browser: false, remux: false,
+    audio: h.audio.map((a) => ({ n: a.n, lang: a.lang, title: a.name || undefined, codec: codec(a.id), channels: a.channels, default: a.default })),
   }
 }
 
@@ -204,6 +260,12 @@ export function Player({ launch }: { launch: Launch }) {
   const [remux, setRemux] = useState(false)
   const [audio, setAudio] = useState(0)
   const [offset, setOffset] = useState(0) // remux: the stream starts at this second
+  // the browser's own remux: its session, the MediaSource's address, how the sound goes (copied, encoded again)
+  const mse = useRef<MseSession | null>(null)
+  const [mseSrc, setMseSrc] = useState('')
+  const [local, setLocal] = useState<'' | 'copy' | 'transcode'>('')
+  const [mseMarks, setMseMarks] = useState<Record<number, string> | null>(null) // per audio track: what the browser does with it
+  const [silent, setSilent] = useState('') // an MKV none of whose tracks the browser plays, nor the server remuxes: their codecs
   const [sub, setSub] = useState<Track | null>(null)
   // the subtitle file's address: the server's (shared TorrServer), or a blob made here (this device's own)
   const [subSrc, setSubSrc] = useState('')
@@ -324,17 +386,67 @@ export function Player({ launch }: { launch: Launch }) {
     if (skip.to === 'next') goNext()
     else seek(skip.to)
   }
-  const src = !file || !direct ? '' : remux ? api.remuxUrl(hash, file.id, audio, offset, /^HEVC/i.test(tracks?.video || ''), onBackup()) : direct
+  const src = !file || !direct ? '' : remux ? api.remuxUrl(hash, file.id, audio, offset, /^HEVC/i.test(tracks?.video || ''), onBackup()) : local ? mseSrc : silent ? '' : direct
+
+  // ---- the browser's own remux ----
+  function closeMse() {
+    mse.current?.close()
+    mse.current = null
+    setMseSrc('')
+    setLocal('')
+    setMseMarks(null)
+  }
+  useEffect(() => () => { mse.current?.close() }, [])
+  useEffect(() => { if (mse.current && local) mse.current.bind(video.current) }, [src])
+  // playMse: track c from `at` seconds on
+  function playMse(s: MseSession, c: MseChoice, at: number) {
+    setRemux(false)
+    setOffset(0)
+    setAudio(c.n)
+    setLocal(c.transcode ? 'transcode' : 'copy')
+    resumeAt.current = at
+    setMseSrc(s.start(c.n, at, c.transcode))
+  }
+  // mseFailed: the browser's remux broke — the server's remux takes over where it reaches this TorrServer, else the
+  // window with the link
+  const mseFailRef = useRef<(m: string) => void>(() => {})
+  mseFailRef.current = (m: string) => {
+    if (!mse.current) return
+    const at = posNow()
+    closeMse()
+    if (tracks && tracks.remux && !android) {
+      flash('В браузере не вышло — пересобирает сервер')
+      setRemux(true); setOffset(at); setTime(0); setWaiting(true)
+      return
+    }
+    setFailInfo('в браузере, ' + m)
+    setFailed(true); setWaiting(false); setPhase('play')
+  }
+  const slowRef = useRef<(x: number) => void>(() => {})
+  slowRef.current = (x: number) => {
+    if (local !== 'transcode' || failed || x >= 1.1) return
+    setFailInfo(`перекодирование звука в браузере, компьютер не успевает (${x.toFixed(1)}× от скорости воспроизведения)`)
+    setFailed(true)
+  }
+  function watchMse(s: MseSession) {
+    s.onError = (m) => mseFailRef.current(m)
+    s.onSpeed = (x) => slowRef.current(x)
+    const marks: Record<number, string> = {}
+    for (const a of s.head.audio) marks[a.n] = s.copyable(a.n) ? '' : s.transcodable(a.n) ? 'перекодирование в браузере' : 'не поддерживается браузером'
+    setMseMarks(marks)
+  }
 
   function poke() {
     setUi(true)
     clearTimeout(hideTimer.current)
     hideTimer.current = window.setTimeout(() => { setUi(false); setControls(-1) }, 4000)
   }
-  function flash(text: string) {
+  function flash(text: string, ms = 1800) {
     setNote(text)
-    window.setTimeout(() => setNote((n) => (n === text ? '' : n)), 1800)
+    window.setTimeout(() => setNote((n) => (n === text ? '' : n)), ms)
   }
+  // say: a note that stays long enough to read a sentence
+  const say = (text: string) => flash(text, 7000)
 
   // ---- launching ----
   // preloaded resolves when TorrServer's preload is done: at 95% (from /stat), when its request returns, or after
@@ -363,6 +475,8 @@ export function Player({ launch }: { launch: Launch }) {
     const stale = () => gone.current || run !== startSeq.current
     dropHide()
     radio.stop() // a film: the radio stops
+    closeMse()
+    setSilent('')
     setFailed(false)
     setFastOn(false)
     setError(null)
@@ -514,21 +628,60 @@ export function Player({ launch }: { launch: Launch }) {
         new Promise<null>((r) => setTimeout(() => r(null), 25000)),
       ]) || await known
       if (stale()) return
-      setTracks(t)
       const canRemux = !!t && t.remux && !android
-      const useRemux = canRemux && (prefs.browserAudio === 'remux' || (prefs.browserAudio === 'auto' && !t!.browser))
+      // the order: as it is (the browser plays the file and its default track is the one wanted) → the browser's own
+      // remux (an MKV: copied, or the sound encoded again in the browser) → the server's remux (when it reaches this
+      // TorrServer) → as it is anyway (the window with the link when it fails). Settings «Пересборка звука»:
+      // «Всегда» — the server's first; «Выключена» — as it is only.
       // what the viewer chose in this release before (an earlier episode) over the settings' choice
       const pick = trackPicks.get(p.hash)
-      const pickedA = t && pick && pick.a ? chosen(t.audio, pick.a) : undefined
-      const a = pickedA ? pickedA.n : t ? (prefs.audio === 'orig' ? pickOriginal(t.audio) ?? pickAudio(t.audio, release.title) : pickAudio(t.audio, release.title)) : 0
+      const wanted = (x: Tracks | null) => {
+        const picked = x && pick && pick.a ? chosen(x.audio, pick.a) : undefined
+        const n = picked ? picked.n : x ? (prefs.audio === 'orig' ? pickOriginal(x.audio) ?? pickAudio(x.audio, release.title) : pickAudio(x.audio, release.title)) : 0
+        return { picked, n }
+      }
+      const defOf = (x: Tracks | null) => (x ? x.audio.find((y) => y.default) || x.audio[0] : undefined)
+      let tt = t
+      let w = wanted(t)
+      const asIs = !!t && t.browser && (!defOf(t) || w.n === defOf(t)!.n)
+      let ses: MseSession | null = null
+      if (prefs.browserAudio !== 'direct' && !(canRemux && prefs.browserAudio === 'remux') && mkv(f.name) && !asIs) {
+        ses = await openMse(p.stream, f.size)
+        if (stale()) { ses?.close(); return }
+        if (ses && !tt) {
+          tt = headTracks(ses.head)
+          w = wanted(tt)
+        }
+      }
+      setTracks(tt)
+      const pickedA = w.picked, a = w.n
       setAudio(a)
+      const choice = ses ? mseChoice(ses, a, !!pickedA) : null
+      let mute = ''
+      if (ses && !choice) {
+        // the browser plays the video but none of the sound: as it is, a picture without sound (Chrome says nothing)
+        mute = [...new Set(ses.head.audio.map((x) => x.id.replace(/^A_/, '').replace(/\/.*/, '')))].join(', ')
+        ses.close()
+        ses = null
+      }
+      const useRemux = canRemux && !ses && (prefs.browserAudio === 'remux' || (prefs.browserAudio === 'auto' && !t!.browser))
       // a track other than the file's default, chosen before: the remux plays it, as when it was switched to
-      const def = t ? (t.audio.find((x) => x.default) || t.audio[0]) : undefined
-      const remuxing = useRemux || (canRemux && !!pickedA && !!def && pickedA.n !== def.n)
+      const def = defOf(tt)
+      const remuxing = useRemux || (!ses && canRemux && !!pickedA && !!def && pickedA.n !== def.n)
       setRemux(remuxing)
-      if (t) {
+      if (ses && choice) {
+        mse.current = ses
+        watchMse(ses)
+        setAudio(choice.n)
+        setLocal(choice.transcode ? 'transcode' : 'copy')
+        if (choice.n !== a && tt) {
+          const w = tt.audio.find((x) => x.n === a), g = tt.audio.find((x) => x.n === choice.n)
+          if (w && g) window.setTimeout(() => say(`«${trackName(w)}» (${trackInfo(w)}) браузер не воспроизводит — играет «${trackName(g)}»`), 2500)
+        }
+      }
+      if (tt) {
         const ps = pick ? pick.s : undefined
-        setSub(ps === null ? null : ps ? chosen(t.subs.filter((x) => x.file === ps.file), ps) || pickSubs(t.subs, prefs.subs) : pickSubs(t.subs, prefs.subs))
+        setSub(ps === null ? null : ps ? chosen(tt.subs.filter((x) => x.file === ps.file), ps) || pickSubs(tt.subs, prefs.subs) : pickSubs(tt.subs, prefs.subs))
       }
       let saved = 0
       if (prefs.resume) try {
@@ -542,8 +695,15 @@ export function Player({ launch }: { launch: Launch }) {
       setWaiting(true)
       if (prefs.preload) await preloaded(p.hash, f.id)
       if (stale()) return
+      if (ses && choice && mse.current === ses) playMse(ses, choice, saved)
       setDirect(p.stream)
       remember()
+      if (mute && !remuxing) {
+        // the window with the link at once (VLC plays it)
+        setSilent(mute)
+        setFailInfo('звук ' + mute + ': ни одну дорожку браузер не воспроизводит и не может перекодировать')
+        setFailed(true); setWaiting(false); setPhase('play')
+      }
     } catch (e) {
       if (stale()) return
       const err = e as ApiError
@@ -570,6 +730,7 @@ export function Player({ launch }: { launch: Launch }) {
   // playFile: another file of the release (the next episode, one picked in «Серии»); the one playing keeps its point
   async function playFile(id: number) {
     setNexting(null)
+    closeMse()
     setDirect('')
     setTracks(null)
     speeds.current = []
@@ -670,6 +831,7 @@ export function Player({ launch }: { launch: Launch }) {
     setFastOn(false)
     setWaiting(true)
     if (remux) seek(at + 1) // a new remux from there (the same offset would not start one)
+    else if (local && mse.current) playMse(mse.current, { n: audio, transcode: local === 'transcode' ? mse.current.transcodable(audio) : '' }, at)
     else if (video.current) {
       resumeAt.current = at
       video.current.load()
@@ -945,9 +1107,10 @@ export function Player({ launch }: { launch: Launch }) {
     ]),
   ]
   const curAudio = tracks ? tracks.audio.find((t) => t.n === audio) : undefined
-  // the audio track switches only by the server's remux, and only in a browser (the app's WebView plays the file's
-  // default track; the box's player switches its own)
-  const canSwitch = !!tracks && tracks.remux && !android
+  // the audio track switches by the browser's own remux or the server's, and only in a browser (the app's WebView
+  // plays the file's default track; the box's player switches its own)
+  const serverSwitch = !!tracks && tracks.remux && !android
+  const canSwitch = serverSwitch || !!mseMarks
   const shown = ui || paused || controls >= 0
 
   return (
@@ -971,6 +1134,7 @@ export function Player({ launch }: { launch: Launch }) {
           onWaiting={() => setWaiting(true)} onPlaying={onPlaying} onEnded={onEnded}
           onError={() => {
             const err = video.current && video.current.error
+            if (local && mse.current) return mseFailRef.current(err ? err.message || 'код ' + err.code : 'сбой')
             // the remux broken midway (TorrServer handed bytes not there yet, right after a seek): started again a
             // little further on, twice, before the error shows
             if (remux && err && err.code >= 2 && glitch.current.n < 2) {
@@ -991,7 +1155,7 @@ export function Player({ launch }: { launch: Launch }) {
 
       {launching ? (
         <Launcher item={item} release={release} where={where} phase={phase} progress={progress} stat={stat}
-          speeds={speeds.current} error={error} choices={choices} remux={remux} audio={curAudio} box={box} ext={ext} readyUrl={readyUrl} disc={disc}
+          speeds={speeds.current} error={error} choices={choices} remux={remux} local={local} audio={curAudio} box={box} ext={ext} readyUrl={readyUrl} disc={disc}
           hash={hash} season={launch.season} onChoose={(id) => start(id)} onRetry={() => start(lastStart.current.file ?? launch.file, lastStart.current.hash)} onLeave={leave} />
       ) : null}
 
@@ -1015,7 +1179,7 @@ export function Player({ launch }: { launch: Launch }) {
             <tr><td>Загрузка</td><td>{stat ? '▼ ' + speedText(stat.speed) + (stat.upload ? ' · ▲ ' + speedText(stat.upload) : '') : '…'}</td></tr>
             <tr><td>Буфер</td><td>{Math.round(ahead)} с впереди{stat && stat.preload_size ? ` · кеш ${sizeText(stat.preloaded)} из ${sizeText(stat.preload_size)}` : ''}</td></tr>
             <tr><td>Видео</td><td>{[tracks && tracks.video, size, bitrate].filter(Boolean).join(' · ') || '…'}</td></tr>
-            <tr><td>Аудио</td><td>{curAudio ? trackName(curAudio) + ' · ' + trackInfo(curAudio) : '…'}{remux ? ' → AAC (пересборка)' : ''}</td></tr>
+            <tr><td>Аудио</td><td>{curAudio ? trackName(curAudio) + ' · ' + trackInfo(curAudio) : '…'}{remux ? ' → AAC (пересборка)' : local === 'transcode' ? ' → перекодировано в браузере' : local === 'copy' ? ' · собрано в браузере' : ''}</td></tr>
             <tr><td>Файл</td><td>{file ? file.name + ' · ' + sizeText(file.size) : '…'}</td></tr>
             <tr><td>Раздача</td><td>{trackers[release.source] || release.source}{stat && stat.size ? ' · ' + sizeText(stat.size) : ''}</td></tr>
           </tbody></table>
@@ -1094,17 +1258,31 @@ export function Player({ launch }: { launch: Launch }) {
               onClick={() => {
                 if (t.n === audio) return setMenu('')
                 if (!canSwitch) return flash(android ? 'Дорожки переключает плеер приставки' : 'Переключение недоступно: на сервере нет ffmpeg')
+                const s = mse.current
+                const tr = s ? s.transcodable(t.n) : ''
+                if (s && (s.copyable(t.n) || tr)) {
+                  // the browser's own remux: the same file again from here, with this track
+                  setMenu('')
+                  if (hash) trackPicks.set(hash, { a: { key: trackKey(t), n: t.n } })
+                  playMse(s, { n: t.n, transcode: s.copyable(t.n) ? '' : tr }, posNow())
+                  setTime(0); setWaiting(true)
+                  flash(trackName(t) + (tr && !s.copyable(t.n) ? ' — перекодирую звук в браузере…' : ''))
+                  return
+                }
+                if (!serverSwitch) return flash('Эту дорожку браузер не воспроизводит, а сервер не может её пересобрать')
+                const at = posNow()
+                closeMse()
                 setMenu('')
                 setAudio(t.n)
                 if (hash) trackPicks.set(hash, { a: { key: trackKey(t), n: t.n } })
-                setOffset(posNow()); setTime(0); setRemux(true); setWaiting(true)
+                setOffset(at); setTime(0); setRemux(true); setWaiting(true)
                 flash(trackName(t))
               }}>
-              <span>{trackName(t)}</span><span class="muted">{trackInfo(t)}</span>
+              <span>{trackName(t)}</span><span class="muted">{trackInfo(t)}{mseMarks && mseMarks[t.n] ? ' · ' + mseMarks[t.n] : ''}</span>
             </button>
           )) : <div class="muted">Дорожки ещё не прочитаны</div>}
           {android ? <div class="muted">Встроенный плеер приложения играет дорожку файла по умолчанию; выбрать другую — в плеере приставки (Настройки → Плеер).</div>
-            : tracks && !tracks.remux ? <div class="muted">Переключение в браузере недоступно (на сервере нет ffmpeg).</div> : null}
+            : !canSwitch && tracks ? <div class="muted">Переключение в браузере недоступно (на сервере нет ffmpeg).</div> : null}
         </Modal>
       ) : null}
 
@@ -1125,19 +1303,22 @@ export function Player({ launch }: { launch: Launch }) {
       {failed ? (
         // a window: the remote moves between its buttons; Back leaves the player, as «Назад»
         <Modal title="Браузер не может воспроизвести этот поток" onClose={leave}>
-          <div class="errview__text">{/декодирование|формат/.test(failInfo)
+          <div class="errview__text">{/не успевает/.test(failInfo) ? 'Компьютер не успевает перекодировать звук в браузере.'
+            : silent ? `Звук этого файла (${silent}) браузер не воспроизводит и перекодировать не может.`
+            : /декодирование|формат/.test(failInfo)
             ? 'Браузер не умеет этот формат видео или звука (часто HEVC, 10 бит, DTS или TrueHD).'
             : /сеть/.test(failInfo) ? 'Поток оборвался: TorrServer перестал отдавать файл или пропала сеть.'
               : 'Браузер не смог воспроизвести этот файл.'}</div>
           {fastOn ? <div class="errview__text">В TorrServer включён быстрый режим чтения: после перемотки он отдаёт пустые куски, и видео ломается. Выключите его — и смотрите дальше с этого места.</div> : null}
-          <div class="errview__hint">{canSwitch && !remux ? 'Пересоберите для браузера или откройте ссылку в VLC или другом плеере:' : 'Откройте ссылку в VLC или другом плеере:'}</div>
+          <div class="errview__hint">{serverSwitch && !remux ? 'Пересоберите для браузера или откройте ссылку в VLC или другом плеере:' : 'Откройте ссылку в VLC или другом плеере:'}</div>
           {failInfo ? <div class="errview__detail">Подробности: {failInfo}</div> : null}
           <div class="player__url">{direct}</div>
           <div class="player__actions">
             {fastOn ? <Button primary autofocus onClick={fastRetry}>Выключить быстрый режим и повторить</Button> : null}
             <Button autofocus={!fastOn} onClick={() => copyText(direct).then((ok) => flash(ok ? 'Ссылка скопирована' : 'Браузер не дал скопировать — выделите ссылку'))}>Копировать ссылку</Button>
-            {canSwitch && !remux ? <Button onClick={() => { setFailed(false); setRemux(true); setOffset(posNow()); setWaiting(true) }}>Пересобрать для браузера</Button> : null}
+            {serverSwitch && !remux ? <Button onClick={() => { const at = posNow(); closeMse(); setFailed(false); setRemux(true); setOffset(at); setWaiting(true) }}>Пересобрать для браузера</Button> : null}
             {remux ? <Button onClick={() => { setFailed(false); setRemux(false); setWaiting(true) }}>Попробовать напрямую</Button> : null}
+            {silent ? <Button onClick={() => { setFailed(false); setSilent(''); setWaiting(true) }}>Смотреть без звука</Button> : null}
             <Button onClick={leave}>Назад</Button>
           </div>
         </Modal>
@@ -1190,9 +1371,9 @@ function isDark(image: HTMLImageElement): boolean {
   }
 }
 
-function Launcher({ item, release, where, phase, progress, stat, speeds, error, choices, remux, audio, box, ext, readyUrl, disc, hash, season, onChoose, onRetry, onLeave }: {
+function Launcher({ item, release, where, phase, progress, stat, speeds, error, choices, remux, local, audio, box, ext, readyUrl, disc, hash, season, onChoose, onRetry, onLeave }: {
   item: Launch['item']; release: Launch['release']; where: string; phase: Phase; progress: number; stat: TorrentStat | null
-  speeds: number[]; error: unknown; choices: TorrentFile[]; remux: boolean; audio?: Track; box?: boolean
+  speeds: number[]; error: unknown; choices: TorrentFile[]; remux: boolean; local: '' | 'copy' | 'transcode'; audio?: Track; box?: boolean
   ext: { kind: External; name: string } | null; readyUrl: string; disc?: boolean
   hash: string; season?: number
   onChoose: (id: number) => void; onRetry: () => void; onLeave: () => void
@@ -1208,7 +1389,10 @@ function Launcher({ item, release, where, phase, progress, stat, speeds, error, 
   const steps: { id: Phase[]; done: string; doing: string }[] = [
     { id: ['add'], done: 'Раздача добавлена', doing: 'Добавляю раздачу' },
     { id: ['meta'], done: `Найдено пиров: ${stat ? stat.peers : 0}`, doing: stat && stat.peers ? `Пиров: ${stat.peers}, получаю список файлов` : 'Ищу пиров' },
-    { id: ['tracks'], done: box ? (ext ? 'Откроется во внешнем плеере' : 'Откроется в плеере приставки') : remux ? `Пересобираю для браузера${audio ? ': ' + trackName(audio) : ''}` : 'Дорожки прочитаны', doing: 'Читаю дорожки' },
+    { id: ['tracks'], done: box ? (ext ? 'Откроется во внешнем плеере' : 'Откроется в плеере приставки')
+      : local === 'transcode' ? `Перекодирую звук в браузере…${audio ? ' ' + trackName(audio) : ''}`
+        : local === 'copy' ? `Собираю поток в браузере${audio ? ': ' + trackName(audio) : ''}`
+          : remux ? `Пересобираю для браузера${audio ? ': ' + trackName(audio) : ''}` : 'Дорожки прочитаны', doing: 'Читаю дорожки' },
     { id: ['buffer'], done: 'Готово', doing: `Буферизация ${Math.round(progress * 100)}%` },
   ]
   const order: Phase[] = ['add', 'meta', 'tracks', 'buffer', 'play']

@@ -94,6 +94,18 @@ export function loginOf(auth?: string): { user: string; password: string } {
 const basic = (user: string, password: string) =>
   'Basic ' + btoa(String.fromCharCode(...new TextEncoder().encode(user + ':' + password)))
 
+// streamRequest: a stream's link as fetch takes it — its login (the link's user:password, which fetch refuses in a
+// URL) as a header, a home address as a "local network" request (the browser's own remux reads it: mse/session.ts)
+export function streamRequest(stream: string): { url: string; init: RequestInit } {
+  const u = new URL(stream)
+  const dec = (v: string) => { try { return decodeURIComponent(v) } catch { return v } }
+  const user = dec(u.username), pass = dec(u.password)
+  u.username = ''
+  u.password = ''
+  const auth = user ? { Authorization: basic(user, pass) } : current && current.auth && u.origin === new URL(current.stream).origin ? { Authorization: current.auth } : undefined
+  return { url: u.toString(), init: { headers: auth, credentials: 'omit', ...local(u.origin) } }
+}
+
 function withLogin(base: string, user: string, password: string): string {
   if (!user) return base
   try {
