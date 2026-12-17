@@ -496,6 +496,7 @@ export function Torrents({ active }: { active: boolean }) {
   const [list, setList] = useState<TsTorrent[] | null>(null)
   const [error, setError] = useState('')
   const [ask, setAsk] = useState<TsTorrent | null>(null)
+  const [removeError, setRemoveError] = useState('') // a removal that failed: over the list, which stays
   // a torrent without a poster in TorrServer (added elsewhere, or without one): its title from the history (the same
   // torrent watched here: it plays as that title), else the catalog's search by its name — a guess, for the poster only
   // (a wrong one would go into the history)
@@ -535,6 +536,8 @@ export function Torrents({ active }: { active: boolean }) {
           <div class="settings__buttons"><Button primary autofocus onClick={() => go({ name: 'settings', section: 'torrserver' })}>Настройки TorrServer</Button></div>
         </>
       ) : !list ? <Spinner /> : !list.length ? <div class="muted">TorrServer пуст</div> : (
+        <>
+        {removeError ? <div class="error">Не удалилось: {removeError}</div> : null}
         <div class="torrents">
           {list.map((t) => (
             <div key={t.hash} class="torrent" data-line>
@@ -555,18 +558,21 @@ export function Torrents({ active }: { active: boolean }) {
             </div>
           ))}
         </div>
+        </>
       )}
       {ask ? (
         <Modal title="Удалить из TorrServer?" onClose={() => setAsk(null)}>
           <div>{ask.title}</div>
           <div class="muted">Раздача уйдёт из вашего TorrServer.</div>
           <div class="settings__buttons">
-            <Button primary autofocus onClick={() => {
+            {/* «Отмена» takes the focus: a second OK of the remote does not remove at once */}
+            <Button primary onClick={() => {
               const t = ask
               setAsk(null)
-              torr.remove(t.hash).then(load, (e) => setError(String(e.message || e)))
+              setRemoveError('')
+              torr.remove(t.hash).then(load, (e) => setRemoveError(String(e.message || e)))
             }}>Удалить</Button>
-            <Button onClick={() => setAsk(null)}>Отмена</Button>
+            <Button autofocus onClick={() => setAsk(null)}>Отмена</Button>
           </div>
         </Modal>
       ) : null}

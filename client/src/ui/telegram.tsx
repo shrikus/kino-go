@@ -45,6 +45,8 @@ export function TgWait({ title, start, poll, onOk, onClose }: {
   const [locked, setLocked] = useState(false)
   // the link the PIN's own request got: used as it is, not asked for a second time
   const given = useRef<TgCode | null>(null)
+  // the PIN was right: PinAsk's closing after it only hides the PIN (the waiting goes on), its «Отмена» closes all
+  const pinned = useRef(false)
   useEffect(() => {
     let gone = false
     let timer = 0
@@ -77,8 +79,12 @@ export function TgWait({ title, start, poll, onOk, onClose }: {
   }, [round, pin])
   if (locked) {
     return (
-      <PinAsk hint="Выйти из детского профиля: войти через Telegram" onClose={onClose}
-        onPin={(v) => start(v).then((x) => { given.current = x; setLocked(false); setPin(v); return '' }, (e) => String(e.message || e))} />
+      <PinAsk hint="Выйти из детского профиля: войти через Telegram"
+        onClose={() => { if (pinned.current) pinned.current = false; else onClose() }}
+        onPin={(v) => start(v).then((x) => {
+          // the same PIN asked again (a link that ran out) changes no state: the round does, so the link is used
+          given.current = x; pinned.current = true; setLocked(false); setPin(v); setRound((n) => n + 1); return ''
+        }, (e) => String(e.message || e))} />
     )
   }
   const over = !waiting(state)

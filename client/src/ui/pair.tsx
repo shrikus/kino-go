@@ -1,7 +1,7 @@
 // Pairing: a device logs in from another one, without a password. PairShow is the new device's side (the login
 // screen): a QR code and a code, waiting; PairConfirm is the other side (a phone that scanned the QR, or Settings →
 // Пользователи → «Подключить по коду»): it confirms the code and picks whose settings the new device takes.
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, needsPin, type AuthState, type DeviceInfo } from '../api'
 import { Button, Modal, PinAsk } from './parts'
 import { QR } from './qr'
@@ -19,11 +19,16 @@ export function PairShow({ onDone }: { onDone: () => void }) {
   const [pin, setPin] = useState('')
   const [locked, setLocked] = useState(false)
   const [asking, setAsking] = useState(false)
+  // the code the PIN's own request got: used as it is, not asked for a second time
+  const given = useRef<{ code: string; token: string; expires: number } | null>(null)
   useEffect(() => {
     let gone = false
     let timer = 0
+    let renew = 0
     setError('')
-    api.pairStart(pin || undefined).then((x) => {
+    const got = given.current
+    given.current = null
+    ;(got ? Promise.resolve(got) : api.pairStart(pin || undefined)).then((x) => {
       if (gone) return
       setP(x)
       const poll = async () => {
@@ -37,13 +42,13 @@ export function PairShow({ onDone }: { onDone: () => void }) {
       }
       timer = window.setTimeout(poll, 2000)
       // a code lives 10 minutes: a new one a little before
-      window.setTimeout(() => { if (!gone) setRound((n) => n + 1) }, Math.max(60_000, (x.expires * 1000 - Date.now()) - 30_000))
+      renew = window.setTimeout(() => { if (!gone) setRound((n) => n + 1) }, Math.max(60_000, (x.expires * 1000 - Date.now()) - 30_000))
     }, (e) => {
       if (gone) return
       if (needsPin(e)) setLocked(true)
       else setError(String(e.message || e))
     })
-    return () => { gone = true; clearTimeout(timer) }
+    return () => { gone = true; clearTimeout(timer); clearTimeout(renew) }
   }, [round, pin])
   if (locked) {
     return (
@@ -55,7 +60,9 @@ export function PairShow({ onDone }: { onDone: () => void }) {
         </div>
         {asking ? (
           <PinAsk hint="Выйти из детского профиля: войти с телефона" onClose={() => setAsking(false)}
-            onPin={(v) => api.pairStart(v).then(() => { setLocked(false); setPin(v); return '' }, (e) => String(e.message || e))} />
+            onPin={(v) => api.pairStart(v).then((x) => {
+              given.current = x; setLocked(false); setPin(v); setRound((n) => n + 1); return ''
+            }, (e) => String(e.message || e))} />
         ) : null}
       </div>
     )
@@ -88,13 +95,18 @@ export function PairConfirm({ code: given, as: asGiven, onClose }: { code?: stri
   // what asks: its name, kind, address — a code someone else's device shows would say so here
   const [asker, setAsker] = useState<{ auto: string; kind: string; ip: string; age: number } | null>(null)
   const digits = code.replace(/\D/g, '')
-  useEffect(() => {
-    setAsker(null)
-    if (digits.length !== 6) return
-    api.pairInfo(digits).then(setAsker, (e) => setError(String(e.message || e)))
-  }, [digits])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  // what asks, for the code as typed now: an answer for a code typed before is dropped (the device it names would
+  // not be the one confirmed)
+  useEffect(() => {
+    let alive = true
+    setAsker(null)
+    setError('')
+    if (digits.length !== 6) return
+    api.pairInfo(digits).then((x) => { if (alive) setAsker(x) }, (e) => { if (alive) setError(String(e.message || e)) })
+    return () => { alive = false }
+  }, [digits])
   useEffect(() => {
     api.auth().then((a) => {
       setMe(a.user || null)
@@ -104,6 +116,7 @@ export function PairConfirm({ code: given, as: asGiven, onClose }: { code?: stri
     }, () => {})
   }, [])
   const go = async () => {
+    if (busy) return
     setBusy(true)
     setError('')
     try {

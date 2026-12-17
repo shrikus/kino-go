@@ -263,7 +263,14 @@ export function Player({ launch }: { launch: Launch }) {
   // the screen is gone (Back during a launch): a launch under way stops at its next step, opens no player and never
   // takes away a screen that is not this one
   const gone = useRef(false)
-  useEffect(() => () => { gone.current = true }, [])
+  const startSeq = useRef(0) // the latest start (start)
+  // an external app's wait for the page to hide: dropped when the screen goes or another start begins
+  const hideListener = useRef<(() => void) | null>(null)
+  const dropHide = () => {
+    if (hideListener.current) document.removeEventListener('visibilitychange', hideListener.current)
+    hideListener.current = null
+  }
+  useEffect(() => () => { gone.current = true; dropHide() }, [])
   const leave = () => {
     const t = top()
     if (!gone.current && t.name === 'player' && t.launch === launch) back()
@@ -334,6 +341,7 @@ export function Player({ launch }: { launch: Launch }) {
   function preloaded(h: string, fileId: number): Promise<void> {
     return new Promise((resolve) => {
       preloadSeen.current = { bytes: 0, at: Date.now() }
+      preloadAbort.current?.abort() // a preload of an earlier start: TorrServer stops it
       preloadAbort.current = new AbortController()
       const done = () => {
         if (preloadDone.current !== done) return
@@ -347,6 +355,11 @@ export function Player({ launch }: { launch: Launch }) {
   }
 
   async function start(fileId?: number, knownHash?: string) {
+    // a newer start (the next episode, one picked in «Серии» while this one still waits) makes this one stale: it
+    // stops at its next step and sets nothing of the other file's
+    const run = ++startSeq.current
+    const stale = () => gone.current || run !== startSeq.current
+    dropHide()
     radio.stop() // a film: the radio stops
     setFailed(false)
     setFastOn(false)
@@ -361,7 +374,7 @@ export function Player({ launch }: { launch: Launch }) {
       if (!h) {
         setPhase('add')
         h = (await torr.add({ link: release.magnet || release.link, title: item.title + (where ? ' — ' + where : ''), poster: img('w342', item.poster) })).hash
-        if (gone.current) return
+        if (stale()) return
         setHash(h)
       }
       setPhase('meta')
@@ -369,7 +382,7 @@ export function Player({ launch }: { launch: Launch }) {
         poster: img('w342', item.poster), season: launch.season, episode: launch.episode, file: fileId,
         fileOf: fileId === launch.file ? launch.fileOf : undefined })
       if (p.hash !== h) setHash(p.hash) // added again
-      if (gone.current) return
+      if (stale()) return
       const f = p.files.find((x) => x.id === p.file)!
       if (firstFile.current < 0) firstFile.current = f.id
       setFiles(p.files)
@@ -396,7 +409,7 @@ export function Player({ launch }: { launch: Launch }) {
         if (prefs.preload) {
           setPhase('buffer')
           await preloaded(p.hash, f.id)
-          if (gone.current) return
+          if (stale()) return
         }
         // the heading as this player's own: the title, then the episode and the file; the poster at a full address
         // (the TV app's page is not the server's)
@@ -426,7 +439,7 @@ export function Player({ launch }: { launch: Launch }) {
         if (prefs.preload) {
           setPhase('buffer')
           await preloaded(p.hash, f.id)
-          if (gone.current) return
+          if (stale()) return
         }
         // the subtitle files of this video and the series' episodes, at the same TorrServer (the app hands them to the
         // players that take them)
@@ -459,7 +472,7 @@ export function Player({ launch }: { launch: Launch }) {
         if (prefs.preload) {
           setPhase('buffer')
           await preloaded(p.hash, f.id)
-          if (gone.current) return
+          if (stale()) return
         }
         if (prefs.external !== 'copy') {
           // a browser opens another app's link only from the viewer's own tap (Chromium: Chrome, Yandex — a link with
@@ -470,9 +483,10 @@ export function Player({ launch }: { launch: Launch }) {
           setPhase('ready')
           const onHide = () => {
             if (!document.hidden) return
-            document.removeEventListener('visibilitychange', onHide)
-            if (!gone.current) leave()
+            dropHide()
+            if (!stale()) leave()
           }
+          hideListener.current = onHide
           document.addEventListener('visibilitychange', onHide)
           openExternal(prefs.external, p.stream, name)
           return
@@ -497,7 +511,7 @@ export function Player({ launch }: { launch: Launch }) {
         torr.tracks(p.hash, f.id, { ref: release.ref, name: f.name }).catch(() => null),
         new Promise<null>((r) => setTimeout(() => r(null), 25000)),
       ]) || await known
-      if (gone.current) return
+      if (stale()) return
       setTracks(t)
       const canRemux = !!t && t.remux && !android
       const useRemux = canRemux && (prefs.browserAudio === 'remux' || (prefs.browserAudio === 'auto' && !t!.browser))
@@ -525,11 +539,11 @@ export function Player({ launch }: { launch: Launch }) {
       setPhase('buffer')
       setWaiting(true)
       if (prefs.preload) await preloaded(p.hash, f.id)
-      if (gone.current) return
+      if (stale()) return
       setDirect(p.stream)
       remember()
     } catch (e) {
-      if (gone.current) return
+      if (stale()) return
       const err = e as ApiError
       if (err.status === 404 && err.body && err.body.files) {
         // in the order of their names (a season's episodes one after another), numbers as numbers

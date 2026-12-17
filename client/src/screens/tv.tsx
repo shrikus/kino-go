@@ -84,13 +84,16 @@ export function Tv({ active }: { active: boolean }) {
     if (!active) return
     if (!keys.length) return
     // every minute; every 10 s while the server's guide is still coming (just after it started)
+    // an answer that comes after the screen was left starts nothing: one chain of asks, ended with the screen
     let t: ReturnType<typeof setTimeout>
+    let stop = false
     const load = () => api.tvNow(keys).then((n) => {
+      if (stop) return
       setNow(n)
       t = setTimeout(load, Object.keys(n).length ? 60000 : 10000)
-    }, () => { t = setTimeout(load, 60000) })
+    }, () => { if (!stop) t = setTimeout(load, 60000) })
     load()
-    return () => clearTimeout(t)
+    return () => { stop = true; clearTimeout(t) }
   }, [active, keys.join(',')])
   // leaving the screen stops the picture
   useEffect(() => {
@@ -122,8 +125,10 @@ export function Tv({ active }: { active: boolean }) {
   useEffect(() => {
     if (!shown) return
     setGuide(null)
-    const t = setTimeout(() => api.tvGuide(shown.id).then(setGuide, () => setGuide([])), 300)
-    return () => clearTimeout(t)
+    // the focus moved on before the answer came: it is not this channel's programme
+    let alive = true
+    const t = setTimeout(() => api.tvGuide(shown.id).then((g) => { if (alive) setGuide(g) }, () => { if (alive) setGuide([]) }), 300)
+    return () => { alive = false; clearTimeout(t) }
   }, [shown && shown.id])
 
   // a long OK on a tile: into or out of the favourites

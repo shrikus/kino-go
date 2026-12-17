@@ -74,11 +74,18 @@ export const tvShell = {
   },
 }
 
+// fromApp: a message of our TV app — its page is the app package's own (file:, app:; Tizen 5.5 says "null"), never a
+// site's: a site that put this client in a frame of its own (with the viewer's session) gets no say — no player, no
+// requests made through it
+function fromApp(e: MessageEvent): boolean {
+  return e.source === window.parent && window.parent === window.top && !/^https?:/i.test(e.origin || '')
+}
+
 // initShell: asks the frame's parent whether it is our TV app; its answers come only from it
 export function initShell() {
   if (!framed) return
   window.addEventListener('message', (e) => {
-    if (e.source !== window.parent || !e.data || typeof e.data !== 'object') return
+    if (!fromApp(e) || !e.data || typeof e.data !== 'object') return
     const d = e.data as { kg?: string; avplay?: boolean; fetch?: boolean; result?: unknown; duration?: number; id?: number; status?: number; body?: ArrayBuffer | string; error?: string }
     if (d.kg === 'shell') {
       avplay = !!d.avplay

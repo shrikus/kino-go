@@ -5,7 +5,7 @@ import { torr } from './torr'
 import { Component, render, type JSX } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { BackCtx, LayerCtx } from './ui/layer'
-import { api, catalogOf, imgFallback, type AuthState, type ItemId, type Kind } from './api'
+import { api, catalogOf, clearMemo, imgFallback, type AuthState, type ItemId, type Kind } from './api'
 import { settings, sync, tvPlaylists } from './store'
 import { arrange } from './menu'
 import { importLegacy } from './tvlist'
@@ -358,6 +358,7 @@ function Gate() {
   const [synced, setSynced] = useState('')
   const who = state && state.authed && state.user ? state.user.name : ''
   useEffect(() => {
+    clearMemo() // another user (or none): what the last one was shown is not kept for them
     if (!state || !state.authed || !state.user) return
     // the device's settings may have come with it (a box set up from elsewhere, a new browser): its look now
     sync(state.user).finally(() => { applyLook(); setSynced(state.user!.name) })
