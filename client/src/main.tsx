@@ -36,6 +36,7 @@ import {
 import './style.css'
 import { Radio, RadioBar } from './screens/radio'
 import { BrandLogo, BrandMark, brand } from './brand'
+import { installTitle } from './title'
 
 // The side menu: sections and catalog categories; settings live in the top bar
 // grouped: the menu's items with a gap before each group (the catalog's sections; the viewer's own: bookmarks,
@@ -416,6 +417,7 @@ document.addEventListener('click', (e) => {
 imgFallback()
 window.addEventListener('kg-device', applyLook) // the device's settings changed elsewhere: size, animation, pictures
 onGo((r) => r.name === 'player' && handOff(r.launch)) // «Клиент TorrServer» — the TorrServe app: our player not opened
+installTitle()
 render(<Gate />, document.getElementById('app')!)
 
 // Ambient: behind the home screen and the sections (Settings → Интерфейс → Фон главной): the focused title's frame,

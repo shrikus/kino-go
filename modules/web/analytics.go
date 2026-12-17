@@ -4,7 +4,8 @@ package web
 // Yandex Metrika, or any code of their own — with no change to the code. The config's "web.analytics" gives the
 // defaults; what an admin saves in Settings → Аналитика is kept in the module's store and lies over the config as a
 // whole (as the master's settings do). The snippets go before </head> of index.html as it is served; the assets are
-// not touched. The client keeps one URL for all its screens, so the counters see visits, not screens.
+// not touched. The client keeps one URL for all its screens and sends each move between them as a page view itself
+// (client/src/title.ts; window.KG_YM tells it the Metrika counter).
 //
 //	GET  /m/web/analytics  (admin) {"google", "yandex", "webvisor", "head_html"}
 //	POST /m/web/analytics  (admin) {"google"?, "yandex"?, "webvisor"?, "head_html"?} — "" clears a field
@@ -77,7 +78,7 @@ func (a Analytics) snippet() string {
 			`m[i].l=1*new Date();for(var j=0;j<document.scripts.length;j++){if(document.scripts[j].src===r){return;}}` +
 			`k=e.createElement(t),a=e.getElementsByTagName(t)[0],k.async=1,k.src=r,a.parentNode.insertBefore(k,a)})` +
 			`(window,document,"script","https://mc.yandex.ru/metrika/tag.js","ym");` +
-			`ym(` + a.Yandex + `,"init",{clickmap:true,trackLinks:true,accurateTrackBounce:true` + webvisor + `});</script>`)
+			`window.KG_YM=` + a.Yandex + `;ym(` + a.Yandex + `,"init",{clickmap:true,trackLinks:true,accurateTrackBounce:true` + webvisor + `});</script>`)
 	}
 	if a.HeadHTML != "" {
 		b.WriteString(a.HeadHTML)

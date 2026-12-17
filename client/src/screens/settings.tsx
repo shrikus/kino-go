@@ -1902,7 +1902,7 @@ function AnalyticsSettings({ flash, ask }: { flash: (s: string) => void; ask: (a
   return (
     <div class="params">
       <div class="uadmin__hint muted">Счётчики посещений на странице этого сервера — в браузере, на приставках и телевизорах,
-        которые открывают его клиент. Все экраны клиента — одна страница: счётчики видят посещения и посетителей, а не экраны.</div>
+        которые открывают его клиент. Каждый экран клиента счётчики видят отдельной страницей, с её названием.</div>
       <Param name="Google Analytics" value={a.google || 'нет'} descr="Идентификатор потока данных GA4: G-XXXXXXXXXX"
         onClick={() => ask({ kind: 'input', title: 'Google Analytics', value: a.google, hint: 'Идентификатор потока GA4 вида G-XXXXXXXXXX. Пусто — выключить',
           onSave: (v) => save({ google: v }) })} />
