@@ -102,6 +102,7 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
               <h1 class="login__title">Вход</h1>
               {/* first, above the fields: with a remote, Down onto the password opens the on-screen keyboard */}
               {tg ? <Button primary autofocus onClick={() => setTgOpen(true)}>Войти через Telegram</Button> : null}
+              {tg ? <div class="login__or muted">или по паролю</div> : null}
               {field('Имя', name, setName, 'text', !tg)}
               {field('Пароль', pw, setPw, 'password')}
               {error ? <div class="error">{error}</div> : null}

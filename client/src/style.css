@@ -1304,6 +1304,10 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 .login__box .side__label { opacity: 1; display: inline; }
 .login__title { font-size: 2rem; }
 .login__input { width: 100%; }
+/* the fields come from the search screen with its bottom margin: here the box's gap spaces them evenly */
+.login__box .search__input, .login__box .secret { margin-bottom: 0; max-width: none; }
+.login__or { display: flex; align-items: center; gap: 1rem; font-size: 1rem; }
+.login__or::before, .login__or::after { content: ''; flex: 1; height: 1px; background: var(--surface2); }
 
 /* light theme (Settings -> Interface): the same layout, light surfaces; the player and the launch stay dark */
 html.theme-light {
