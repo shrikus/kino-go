@@ -894,17 +894,50 @@ func TestOffsetKept(t *testing.T) {
 	}
 }
 
-// many addresses fill the codes: the oldest goes, a new device still gets one; one Telegram holds one at a time
+// many addresses fill the codes: a new device waits rather than throwing out somebody's fresh login; a code nobody
+// Started for a while makes room. New codes in all per minute are capped; an IPv6 /64 is one address.
 func TestCodesCaps(t *testing.T) {
 	w := newWorld(t)
 	first, _ := w.m.newCode("login", "d0", "", "198.51.100.0", "", false)
 	for i := 1; i < codesMax; i++ {
+		if i%codesPerMinute == 0 {
+			w.m.made = window{} // a minute later
+		}
 		if c, _ := w.m.newCode("login", "d"+strconv.Itoa(i), "", "198.51."+strconv.Itoa(i/250)+"."+strconv.Itoa(i%250), "", false); c == "" {
 			t.Fatalf("refused at %d", i)
 		}
 	}
+	w.m.made = window{}
+	if c, _ := w.m.newCode("login", "late", "", "203.0.113.9", "", false); c != "" {
+		t.Fatal("a fresh code was thrown out for a new one")
+	}
+	w.m.mu.Lock()
+	w.m.codes[first].created = time.Now().Add(-codeIdle - time.Second) // nobody Started it for a while
+	w.m.mu.Unlock()
 	if c, _ := w.m.newCode("login", "late", "", "203.0.113.9", "", false); c == "" || len(w.m.codes) != codesMax || w.m.codes[first] != nil {
 		t.Fatalf("full: %q %d", c, len(w.m.codes))
+	}
+	// the rate in all
+	w3 := newWorld(t)
+	made := 0
+	for i := 0; i < codesPerMinute+10; i++ {
+		if c, _ := w3.m.newCode("login", "r"+strconv.Itoa(i), "", "203.0."+strconv.Itoa(i/250)+"."+strconv.Itoa(i%250), "", false); c != "" {
+			made++
+		}
+	}
+	if made != codesPerMinute {
+		t.Fatalf("made %d in a minute", made)
+	}
+	// one IPv6 home line: its /64 counts as one address
+	w4 := newWorld(t)
+	got := 0
+	for i := 0; i < codesPerIP+2; i++ {
+		if c, _ := w4.m.newCode("login", "v"+strconv.Itoa(i), "", "2001:db8:5:6::"+strconv.Itoa(i+1), "", false); c != "" {
+			got++
+		}
+	}
+	if got != codesPerIP {
+		t.Fatalf("one /64 got %d codes", got)
 	}
 	// an unknown Telegram Starts two devices' codes: the first stops waiting
 	w2 := newWorld(t)
@@ -914,5 +947,26 @@ func TestCodesCaps(t *testing.T) {
 	w2.startFrom(newTG, c2)
 	if w2.poll(t, "a", t1) != "gone" || w2.poll(t, "b", t2) != "pending" {
 		t.Fatal("one Telegram kept two devices waiting")
+	}
+}
+
+// a claim written late (the bot's goroutine) never brings back a link an admin cleared in between: the store follows
+// memory, and a restart reads what memory had
+func TestPersistFollowsMemory(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	stale := &link{User: "ann", TG: tgUser{ID: 555, Username: "ann_tg"}, At: time.Now().Unix()}
+	w.m.mu.Lock()
+	w.m.links["ann"], w.m.byTG[555] = stale, "ann"
+	w.m.mu.Unlock()
+	if err := w.m.setTelegram(ctx, "ann", "", "boss"); err != nil { // the admin clears it
+		t.Fatal(err)
+	}
+	w.m.claimed(ctx, w.api, stale, "ann_tg") // the claim's write comes after
+	w.m.load(ctx)
+	w.m.mu.Lock()
+	defer w.m.mu.Unlock()
+	if w.m.links["ann"] != nil || w.m.byTG[555] != "" {
+		t.Fatal("a cleared link came back after a restart")
 	}
 }

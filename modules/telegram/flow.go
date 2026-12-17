@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kino-go/core"
 )
 
 // code: a link to the bot made for a device (a login) or for a user (binding their Telegram); used once, lives
@@ -62,17 +64,24 @@ func (m *Module) gc() {
 }
 
 // newCode makes a code for a device (a device has one live code of a kind: a new one replaces it); "" — too many
-// from that address. With codesMax live the oldest goes: many addresses cannot lock everybody else out.
+// from that address (an IPv6 one counted by its /64) or too many made lately in all. With codesMax live, a code
+// nobody has Started for codeIdle goes to make room; a younger one, or one somebody is answering, never does — a
+// flood from many addresses is refused rather than throwing out other people's logins.
 func (m *Module) newCode(kind, device, devName, ip, user string, kidsOK bool) (string, *code) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.gc()
+	now := time.Now()
+	if !m.made.allow(now) {
+		return "", nil
+	}
+	group := core.AddrGroup(ip)
 	perIP := 0
 	for c, y := range m.codes {
 		switch {
 		case y.device == device && y.kind == kind && y.live():
 			delete(m.codes, c)
-		case y.ip == ip:
+		case core.AddrGroup(y.ip) == group:
 			perIP++
 		}
 	}
@@ -82,17 +91,38 @@ func (m *Module) newCode(kind, device, devName, ip, user string, kidsOK bool) (s
 	for len(m.codes) >= codesMax {
 		oldest := ""
 		for c, y := range m.codes {
-			if oldest == "" || y.created.Before(m.codes[oldest].created) {
+			if y.state == "wait" && now.Sub(y.created) > codeIdle && (oldest == "" || y.created.Before(m.codes[oldest].created)) {
 				oldest = c
 			}
+		}
+		if oldest == "" {
+			return "", nil
 		}
 		delete(m.codes, oldest)
 	}
 	c := random(18) // 24 characters of A-Z a-z 0-9 _ - : what Telegram's start parameter allows
 	x := &code{token: random(24), kind: kind, device: device, devName: devName, ip: ip, check: checkCode(),
-		created: time.Now(), user: user, state: "wait", kidsOK: kidsOK}
+		created: now, user: user, state: "wait", kidsOK: kidsOK}
 	m.codes[c] = x
 	return c, x
+}
+
+// window: events counted per minute (a fixed window; the module's mu held)
+type window struct {
+	start time.Time
+	n     int
+}
+
+// allow counts one more now; false: codesPerMinute made already this minute
+func (w *window) allow(now time.Time) bool {
+	if now.Sub(w.start) >= time.Minute {
+		w.start, w.n = now, 0
+	}
+	if w.n >= codesPerMinute {
+		return false
+	}
+	w.n++
+	return true
 }
 
 // byToken: the code a device polls (m.mu held)
@@ -237,7 +267,7 @@ func (m *Module) start(ctx context.Context, api *botAPI, from tgUser, chat int64
 			text, buttons := m.question(c, x, from.ID, user)
 			m.mu.Unlock()
 			if fresh != nil {
-				m.saveLink(ctx, fresh)
+				m.persist(ctx, []string{user}, nil, nil)
 			}
 			m.say(ctx, api, chat, text, buttons...)
 			return
@@ -281,11 +311,8 @@ func (m *Module) start(ctx context.Context, api *botAPI, from tgUser, chat int64
 	}
 	m.mu.Lock()
 	q.Notes = notes
-	still := m.requests[from.ID] == q
 	m.mu.Unlock()
-	if still {
-		m.saveRequest(ctx, q)
-	}
+	m.persist(ctx, nil, nil, []int64{from.ID})
 }
 
 // answer: the person's «Да, это я» (y:<code>) or «Это не я» (n:<code>) — only the Telegram that Started the code,
@@ -343,11 +370,7 @@ func (m *Module) answer(ctx context.Context, api *botAPI, cb *tgCallback) {
 			pre = p.Username
 		}
 		m.mu.Unlock()
-		if pre != "" {
-			m.store.DeleteKV(ctx, "prelink/"+pre)
-		}
-		m.saveLink(ctx, l)
-		m.store.DeleteKV(ctx, "request/"+idKey(cb.From.ID))
+		m.persist(ctx, []string{user}, []string{pre}, []int64{cb.From.ID})
 		m.log.Info("telegram: linked", "user", user)
 		done("Привязан", "Telegram привязан к пользователю "+user+".")
 		return
@@ -484,8 +507,7 @@ func (m *Module) approve(ctx context.Context, id int64, by string) (string, erro
 	m.links[user], m.byTG[id] = l, user
 	text, buttons := m.letIn(q, user)
 	m.mu.Unlock()
-	m.saveLink(ctx, l)
-	m.store.DeleteKV(ctx, "request/"+idKey(id))
+	m.persist(ctx, []string{user}, nil, []int64{id})
 	m.log.Info("telegram: request let in", "user", user, "by", by)
 	m.decided(ctx, q, "Заявка: "+q.TG.name()+" — пущен как "+user+" ("+by+").")
 	if text != "" {
@@ -517,8 +539,7 @@ func (m *Module) reject(ctx context.Context, id int64, by string) (string, error
 		c.state = "rejected"
 	}
 	m.mu.Unlock()
-	m.saveRejected(ctx, x)
-	m.store.DeleteKV(ctx, "request/"+idKey(id))
+	m.persist(ctx, nil, nil, []int64{id})
 	m.log.Info("telegram: request turned down", "tg", id, "by", by)
 	m.decided(ctx, q, "Заявка: "+q.TG.name()+" — отклонена ("+by+").")
 	m.notify(ctx, id, "Администратор отклонил вашу заявку.")
@@ -534,6 +555,6 @@ func (m *Module) clear(ctx context.Context, id int64) error {
 	if x == nil {
 		return fmt.Errorf("нет такой отклонённой заявки")
 	}
-	m.store.DeleteKV(ctx, "rejected/"+idKey(id))
+	m.persist(ctx, nil, nil, []int64{id})
 	return nil
 }

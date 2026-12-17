@@ -9,7 +9,6 @@ package telegram
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -46,11 +45,6 @@ func normUsername(s string) (string, bool) {
 		}
 	}
 	return s, true
-}
-
-func (m *Module) savePre(ctx context.Context, p *prelink) {
-	b, _ := json.Marshal(p)
-	m.store.SetKV(ctx, "prelink/"+p.Username, b)
 }
 
 // preOf: the user's pre-link (m.mu held)
@@ -115,11 +109,10 @@ func (m *Module) setTelegram(ctx context.Context, user, value, by string) error 
 		}
 	}
 	// what the user had goes (a link kept when it is the very Telegram given)
-	dropLink, dropPre := false, ""
+	dropPre := ""
 	if l := m.links[user]; l != nil && (id == 0 || l.TG.ID != id) && (uname == "" || !strings.EqualFold(l.TG.Username, uname)) {
 		delete(m.links, user)
 		delete(m.byTG, l.TG.ID)
-		dropLink = true
 	}
 	if p := m.preOf(user); p != nil && p.Username != uname {
 		delete(m.pre, p.Username)
@@ -151,20 +144,9 @@ func (m *Module) setTelegram(ctx context.Context, user, value, by string) error 
 	}
 	m.mu.Unlock()
 
-	if dropLink {
-		m.store.DeleteKV(ctx, "link/"+user)
-	}
-	if dropPre != "" {
-		m.store.DeleteKV(ctx, "prelink/"+dropPre)
-	}
-	if newPre != nil {
-		m.savePre(ctx, newPre)
-	}
+	m.persist(ctx, []string{user}, []string{dropPre, uname}, []int64{id})
 	if newLink != nil {
-		m.saveLink(ctx, newLink)
-		m.store.DeleteKV(ctx, "rejected/"+idKey(id))
 		if q != nil {
-			m.store.DeleteKV(ctx, "request/"+idKey(id))
 			m.decided(ctx, q, "Заявка: "+q.TG.name()+" — привязан к "+user+" ("+by+").")
 			m.notify(ctx, id, "Telegram привязан к пользователю "+user+".")
 			if ask != "" {
@@ -202,10 +184,7 @@ func (m *Module) claimPre(from tgUser) (string, *link) {
 
 // claimed stores a claimed pre-link (m.mu not held) and tells the admins
 func (m *Module) claimed(ctx context.Context, api *botAPI, l *link, uname string) {
-	m.saveLink(ctx, l)
-	m.store.DeleteKV(ctx, "prelink/"+uname)
-	m.store.DeleteKV(ctx, "request/"+idKey(l.TG.ID))
-	m.store.DeleteKV(ctx, "rejected/"+idKey(l.TG.ID))
+	m.persist(ctx, []string{l.User}, []string{uname}, []int64{l.TG.ID})
 	m.log.Info("telegram: pre-link claimed", "user", l.User)
 	text := l.User + " привязал Telegram: " + l.TG.name() + "."
 	m.mu.Lock()

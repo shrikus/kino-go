@@ -108,6 +108,10 @@ const (
 	codeLife    = 10 * time.Minute
 	codesPerIP  = 3
 	codesMax    = 500
+	// codeIdle: a code nobody Started for so long may make room for a new one when codesMax are live
+	codeIdle = 2 * time.Minute
+	// codesPerMinute: new codes in all per minute (a flood from many addresses is refused, not let in)
+	codesPerMinute = 120
 )
 
 type Module struct {
@@ -129,6 +133,7 @@ type Module struct {
 	rejected map[int64]*rejectedMark
 	pre      map[string]*prelink // an admin's pre-links: by username, lower case
 	codes    map[string]*code    // by the code in the link
+	made     window              // codes made lately (newCode)
 	offsets  map[string]int64    // by the bot's id: the next update to ask for (those before it are handled)
 	ctx      context.Context     // the module's life
 }
@@ -205,62 +210,77 @@ func (m *Module) load(ctx context.Context) {
 
 func idKey(id int64) string { return strconv.FormatInt(id, 10) }
 
-func (m *Module) saveLink(ctx context.Context, l *link) {
-	b, _ := json.Marshal(l)
-	m.store.SetKV(ctx, "link/"+l.User, b)
-}
-
-func (m *Module) saveRequest(ctx context.Context, q *request) {
-	b, _ := json.Marshal(q)
-	m.store.SetKV(ctx, "request/"+idKey(q.TG.ID), b)
-}
-
-func (m *Module) saveRejected(ctx context.Context, x *rejectedMark) {
-	b, _ := json.Marshal(x)
-	m.store.SetKV(ctx, "rejected/"+idKey(x.TG.ID), b)
+// persist writes what memory holds now for these users' links, pre-links (by username) and Telegram ids' requests
+// and turned-down marks — set or deleted as memory has them. Under m.mu: the store follows the order the changes
+// were made in, so a change written late never brings back what a later one removed.
+func (m *Module) persist(ctx context.Context, users, pres []string, ids []int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	put := func(key string, v any, ok bool) {
+		if !ok {
+			m.store.DeleteKV(ctx, key)
+			return
+		}
+		b, _ := json.Marshal(v)
+		m.store.SetKV(ctx, key, b)
+	}
+	for _, u := range users {
+		if u == "" {
+			continue
+		}
+		l := m.links[u]
+		put("link/"+u, l, l != nil)
+	}
+	for _, p := range pres {
+		if p == "" {
+			continue
+		}
+		x := m.pre[p]
+		put("prelink/"+p, x, x != nil)
+	}
+	for _, id := range ids {
+		if id == 0 {
+			continue
+		}
+		q := m.requests[id]
+		put("request/"+idKey(id), q, q != nil)
+		x := m.rejected[id]
+		put("rejected/"+idKey(id), x, x != nil)
+	}
 }
 
 // renamed: a user got another name — their link follows them
 func (m *Module) renamed(ctx context.Context, from, to string) {
 	m.mu.Lock()
+	pre := ""
 	if p := m.preOf(from); p != nil {
 		p.User = to
-		m.mu.Unlock()
-		m.savePre(ctx, p)
-		m.mu.Lock()
+		pre = p.Username
 	}
-	l := m.links[from]
-	if l == nil {
-		m.mu.Unlock()
-		return
+	if l := m.links[from]; l != nil {
+		delete(m.links, from)
+		l.User = to
+		m.links[to] = l
+		m.byTG[l.TG.ID] = to
 	}
-	delete(m.links, from)
-	l.User = to
-	m.links[to] = l
-	m.byTG[l.TG.ID] = to
 	m.mu.Unlock()
-	m.store.DeleteKV(ctx, "link/"+from)
-	m.saveLink(ctx, l)
+	m.persist(ctx, []string{from, to}, []string{pre}, nil)
 }
 
 // removed: a user removed — their link goes
 func (m *Module) removed(ctx context.Context, user string) {
 	m.mu.Lock()
+	pre := ""
 	if p := m.preOf(user); p != nil {
 		delete(m.pre, p.Username)
-		m.mu.Unlock()
-		m.store.DeleteKV(ctx, "prelink/"+p.Username)
-		m.mu.Lock()
+		pre = p.Username
 	}
-	l := m.links[user]
-	if l != nil {
+	if l := m.links[user]; l != nil {
 		delete(m.links, user)
 		delete(m.byTG, l.TG.ID)
 	}
 	m.mu.Unlock()
-	if l != nil {
-		m.store.DeleteKV(ctx, "link/"+user)
-	}
+	m.persist(ctx, []string{user}, []string{pre}, nil)
 }
 
 // on: the bot works (switched on, a token, Telegram knows it)
