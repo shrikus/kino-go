@@ -143,20 +143,50 @@ func accessLog(h http.Handler, log *slog.Logger) http.Handler {
 	})
 }
 
-// ClientIP is the address of the client. Behind nginx it is X-Real-IP / X-Forwarded-For — taken only from a peer
-// on a home network (the proxy): a request straight from outside cannot claim to be from home.
+// ClientIP is the address of the client. Straight from outside it is the peer: such a request cannot claim to come
+// from anywhere else. From a peer on a home network (a proxy: nginx, Nginx Proxy Manager) it is what the proxy says —
+// X-Forwarded-For read from the right: the proxy appends the address it saw, so the rightmost address that is not a
+// home or loopback one is the client's, and whatever a client put to the left of it is not believed. Without such an
+// address it is X-Real-IP, then the leftmost of X-Forwarded-For (a chain of home proxies: the client is at home),
+// then the peer. A client from outside never comes out as a home address unless the proxy itself says so.
 func ClientIP(r *http.Request) string {
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
 	if !isPrivate(host) {
 		return host
 	}
-	if ip := r.Header.Get("X-Real-IP"); ip != "" {
+	var chain []string // X-Forwarded-For's addresses, the left first (more than one header: one list)
+	for _, h := range r.Header.Values("X-Forwarded-For") {
+		for _, part := range strings.Split(h, ",") {
+			if ip := plainIP(part); ip != "" {
+				chain = append(chain, ip)
+			}
+		}
+	}
+	for i := len(chain) - 1; i >= 0; i-- {
+		if !isPrivate(chain[i]) {
+			return chain[i]
+		}
+	}
+	if ip := plainIP(r.Header.Get("X-Real-IP")); ip != "" {
 		return ip
 	}
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		return strings.TrimSpace(strings.Split(xff, ",")[0])
+	if len(chain) > 0 {
+		return chain[0]
 	}
 	return host
+}
+
+// plainIP: an address as a header gives it ("1.2.3.4", "1.2.3.4:5678", "[::1]:80", " ::1 "), "" when it is none
+func plainIP(s string) string {
+	s = strings.TrimSpace(s)
+	if h, _, err := net.SplitHostPort(s); err == nil {
+		s = h
+	}
+	s = strings.Trim(s, "[]")
+	if ip := net.ParseIP(s); ip != nil {
+		return ip.String()
+	}
+	return ""
 }
 
 // BaseURL is the external base URL for links: the configured public_url or scheme://host of the request.
