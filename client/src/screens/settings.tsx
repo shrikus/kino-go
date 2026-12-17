@@ -2,7 +2,7 @@
 // the server's, the same for every device (the address we use, and TorrServer's own settings through its API).
 import { Fragment, type ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { api, type ProbeWalk, type MasterSettings as MasterConf, type Analytics, type TrackersIndex, type Tunable, type AuthState, type FoundTS, type TrackerAccount, type TsSettings, type TvSource } from '../api'
+import { api, type TgAdmin, type TgPerson, type ProbeWalk, type MasterSettings as MasterConf, type Analytics, type TrackersIndex, type Tunable, type AuthState, type FoundTS, type TrackerAccount, type TsSettings, type TvSource } from '../api'
 import { applyLook, isTV, mode, setMode } from '../platform'
 import { framed } from '../shell'
 import { roleName } from '../role'
@@ -23,6 +23,7 @@ import { trackersDot, useHealth } from '../health'
 import { go, type SettingsSection } from '../router'
 import { Button, Measured, Modal, PinAsk, Placeholder, SecretInput, Spinner } from '../ui/parts'
 import { BrowserLogin } from '../ui/browserlogin'
+import { TgWait } from '../ui/telegram'
 import { Layered } from '../ui/layer'
 import { useAmbient } from '../ui/ambient'
 import { tvShell } from '../shell'
@@ -340,15 +341,15 @@ const fastToggle = tsToggles[0] // ResponsiveMode: shown first (or its warning i
 
 const imgQualities: Option<string>[] = [{ label: 'Низкое', value: 'low' }, { label: 'Среднее (по экрану)', value: 'mid' }, { label: 'Высокое (по умолчанию)', value: 'high' }]
 
-const sectionOrder: SettingsSection[] = ['interface', 'player', 'releases', 'torrserver', 'trackers', 'sync', 'tv', 'radio', 'ratings', 'access', 'brand', 'analytics', 'other']
+const sectionOrder: SettingsSection[] = ['interface', 'player', 'releases', 'torrserver', 'trackers', 'sync', 'tv', 'radio', 'ratings', 'access', 'telegram', 'brand', 'analytics', 'other']
 const sectionTitles: Record<SettingsSection, string> = {
   interface: 'Интерфейс', player: 'Плеер', releases: 'Раздачи', torrserver: 'TorrServer', trackers: 'Трекеры', tv: 'ТВ', radio: 'Радио',
-  ratings: 'Картинки', sync: 'Мастер-база', access: 'Пользователи', brand: 'Название и логотип', analytics: 'Аналитика', other: 'О программе',
+  ratings: 'Картинки', sync: 'Мастер-база', access: 'Пользователи', telegram: 'Telegram', brand: 'Название и логотип', analytics: 'Аналитика', other: 'О программе',
 }
 const sectionHints: Record<SettingsSection, string> = {
   interface: 'Вид, тема, размер, анимация', player: 'Плеер приставки, буфер перед стартом, дорожки, субтитры',
   releases: 'Качество, сиды, оригинальная озвучка, 3D', torrserver: 'Мой и этого устройства; кеш, предзагрузка, лимиты',
-  trackers: 'Какие включены, аккаунты; индекс в поиске, ожидание трекеров', tv: 'Плейлисты IPTV этого устройства: каналы и программа передач', radio: 'Станции интернет-радио сервера: список в файле JSON', sync: 'Откуда сервер берёт каталог, раздачи и дорожки: адрес мастер-базы, e-mail и пароль', access: 'Кто смотрит, пароль, мои устройства; у администратора — все пользователи и их трекеры', ratings: 'Качество постеров и кадров', brand: 'Как называется этот сервер: название во вкладке, в меню и на экране входа, свой логотип', analytics: 'Счётчики посещений на странице сервера: Google Analytics, Яндекс Метрика, свой код', other: 'Версия, сброс настроек; кеш и перезапуск сервера',
+  trackers: 'Какие включены, аккаунты; индекс в поиске, ожидание трекеров', tv: 'Плейлисты IPTV этого устройства: каналы и программа передач', radio: 'Станции интернет-радио сервера: список в файле JSON', sync: 'Откуда сервер берёт каталог, раздачи и дорожки: адрес мастер-базы, e-mail и пароль', access: 'Кто смотрит, пароль, мои устройства; у администратора — все пользователи и их трекеры', ratings: 'Качество постеров и кадров', telegram: 'Вход через Telegram-бота сервера: свой Telegram; у администратора — бот и заявки новых людей', brand: 'Как называется этот сервер: название во вкладке, в меню и на экране входа, свой логотип', analytics: 'Счётчики посещений на странице сервера: Google Analytics, Яндекс Метрика, свой код', other: 'Версия, сброс настроек; кеш и перезапуск сервера',
 }
 
 export function Settings({ section, active = true }: { section?: SettingsSection; active?: boolean }) {
@@ -550,6 +551,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
         <div class="params">
           {sectionOrder.filter((id) => (!(auth && auth.user && auth.user.kids) || id === 'interface' || id === 'access')
             && !(id === 'tv' && auth && auth.user && auth.user.guest)
+            && !(id === 'telegram' && auth && auth.user && auth.user.guest)
             && ((id !== 'sync' && id !== 'analytics' && id !== 'brand') || !!(auth && auth.user && auth.user.admin))).map((id) => ( // a guest has no TV (the server refuses playlists)
             <Param key={id} name={sectionTitles[id]} descr={sectionHints[id]} alert={sectionAlert(id, health)}
               onClick={() => go({ name: 'settings', section: id })} />
@@ -1036,6 +1038,9 @@ export function Settings({ section, active = true }: { section?: SettingsSection
       {section === 'tv' ? <TvSettings flash={flash} admin={!!(auth && auth.user && auth.user.admin)} /> : null}
       {section === 'radio' ? <RadioSettings flash={flash} admin={!!(auth && auth.user && auth.user.admin)} /> : null}
       {section === 'sync' && auth && auth.user && auth.user.admin ? <MasterSettings flash={flash} ask={setAsk} /> : null}
+      {section === 'telegram' && auth && auth.user && !auth.user.guest && !kidsLocked ? (
+        <TelegramSettings flash={flash} ask={setAsk} admin={!!auth.user.admin} />
+      ) : null}
       {section === 'brand' && auth && auth.user && auth.user.admin ? <BrandSettings flash={flash} ask={setAsk} /> : null}
       {section === 'analytics' && auth && auth.user && auth.user.admin ? <AnalyticsSettings flash={flash} ask={setAsk} /> : null}
 
@@ -1914,6 +1919,116 @@ function AnalyticsSettings({ flash, ask }: { flash: (s: string) => void; ask: (a
       <Param name="Свой код" value={a.head_html ? 'есть' : 'нет'} descr="Любой другой счётчик: код вставляется в <head> страницы как есть"
         onClick={() => ask({ kind: 'code', value: a.head_html, onSave: (v) => save({ head_html: v }) })} />
     </div>
+  )
+}
+
+// TelegramSettings: the server's Telegram bot (modules/telegram). Everybody (not a guest, not a children's profile)
+// links their own Telegram, to log in with it; an admin also sets the bot up (its token from @BotFather) and lets in
+// the people who asked for an account through it
+function TelegramSettings({ flash, ask, admin }: { flash: (s: string) => void; ask: (a: Ask) => void; admin: boolean }) {
+  const [me, setMe] = useState<{ on: boolean; bot: string; linked: TgPerson | null } | null>(null)
+  const [a, setA] = useState<TgAdmin | null>(null)
+  const [linking, setLinking] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [off, setOff] = useState('') // the module is off in the config (its routes are not there), or another error
+  const loadMe = () => api.tgMe().then(setMe, (e) => setOff(e.status === 404 ? 'Модуль Telegram выключен в конфиге сервера' : String(e.message || e)))
+  const loadAdmin = () => { if (admin) api.tgAdmin().then(setA, (e) => { if (e.status !== 404) flash(String(e.message || e)) }) }
+  useEffect(() => { loadMe(); loadAdmin() }, [])
+  // requests come while the page is open: a look now and then
+  useEffect(() => {
+    if (!admin) return
+    const t = window.setInterval(loadAdmin, 15000)
+    return () => clearInterval(t)
+  }, [admin])
+  if (off) return <div class="params"><div class="uadmin__hint muted">{off}</div></div>
+  if (!me || (admin && !a)) return <div class="params"><Spinner /></div>
+  const who = (p: TgPerson) => (p.name || '') + (p.username ? (p.name ? ' · ' : '') + '@' + p.username : '') || 'id ' + p.id
+  const saveAdmin = async (body: { enabled?: boolean; token?: string }) => {
+    setBusy(true)
+    try {
+      setA(await api.tgSetAdmin(body))
+      loadMe()
+      flash('Сохранено')
+    } catch (e) {
+      return String((e as Error).message || e)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const decide = async (id: number, action: 'approve' | 'reject' | 'clear') => {
+    try {
+      setA(await api.tgDecide(id, action))
+      flash(action === 'approve' ? 'Пользователь создан' : action === 'reject' ? 'Заявка отклонена' : 'Готово')
+    } catch (e) {
+      flash(String((e as Error).message || e))
+    }
+  }
+  return (
+    <>
+      <div class="params">
+        <div class="params__title">Мой Telegram</div>
+        {!me.on ? (
+          <div class="uadmin__hint muted">{admin ? 'Бот ещё не настроен — ниже, в разделе «Бот».' : 'Бот на этом сервере не настроен.'}</div>
+        ) : me.linked ? (
+          <>
+            <Param name="Привязан" value={who(me.linked)} descr={'Входить через Telegram: «Войти через Telegram» на экране входа, бот @' + me.bot} onClick={() => {}} />
+            <Param name="Отвязать" descr="Входить через Telegram станет нельзя; пароль остаётся"
+              onClick={() => api.tgUnlink().then(() => { loadMe(); loadAdmin(); flash('Отвязан') }, (e) => flash(String(e.message || e)))} />
+          </>
+        ) : (
+          <Param name="Привязать Telegram" descr={'Тогда на экране входа хватит «Войти через Telegram»' + (admin ? '; администратору бот присылает заявки новых людей' : '')}
+            onClick={() => setLinking(true)} />
+        )}
+      </div>
+      {linking ? (
+        <TgWait title="Привязать Telegram" start={() => api.tgLinkStart()} poll={api.tgLinkPoll}
+          onOk={() => { setLinking(false); loadMe(); loadAdmin(); flash('Telegram привязан') }} onClose={() => setLinking(false)} />
+      ) : null}
+      {admin && a ? (
+        <div class="params">
+          <div class="params__title">Бот</div>
+          <div class="uadmin__hint muted">Свой бот этого сервера: создайте его в Telegram у @BotFather командой /newbot и вставьте сюда токен,
+            который он выдаст. Новый человек открывает бота с экрана входа — к вам приходит заявка, и после «Пустить» у него свой
+            пользователь. Заявки приходят и в Telegram — тем администраторам, у кого он привязан.</div>
+          <Param name="Вход через Telegram" value={busy ? '…' : onOff(a.enabled)} descr={a.token ? '' : 'Сначала токен бота'}
+            onClick={() => { if (a.token) saveAdmin({ enabled: !a.enabled }) }} />
+          <Param name="Токен бота" value={a.token ? 'есть' : 'нет'} warn={!a.token}
+            descr={a.bot ? 'Бот @' + a.bot : a.error ? a.error : a.token ? 'Бот ещё не ответил' : 'Выдаёт @BotFather: вида 123456789:AA…'}
+            onClick={() => ask({ kind: 'input', title: 'Токен бота', value: '', secret: true,
+              hint: 'Токен из @BotFather. Хранится только на сервере и сюда не возвращается. Пусто — убрать бота',
+              link: { href: 'https://t.me/BotFather', label: 'Открыть @BotFather' },
+              onSave: (v) => saveAdmin({ token: v.trim() }) })} />
+          {a.error && a.bot ? <div class="error">{a.error}</div> : null}
+          <div class="params__title">Заявки{a.requests.length ? ' · ' + a.requests.length : ''}</div>
+          {!a.requests.length ? <div class="uadmin__hint muted">Нет новых заявок</div> : a.requests.map((q) => (
+            <div key={q.id} class="tg-row">
+              <div class="tg-row__who">
+                <span class="param__name">{who(q)}</span>
+                <span class="param__descr">{'Заявка от ' + new Date(q.at * 1000).toLocaleString('ru-RU')}</span>
+              </div>
+              <div class="settings__buttons">
+                <Button primary onClick={() => decide(q.id, 'approve')}>Пустить</Button>
+                <Button onClick={() => decide(q.id, 'reject')}>Отклонить</Button>
+              </div>
+            </div>
+          ))}
+          {a.rejected.length ? (
+            <>
+              <div class="params__title">Отклонённые</div>
+              {a.rejected.map((q) => (
+                <Param key={q.id} name={who(q)} value="Забыть"
+                  descr={'Отклонил ' + (q.by || 'администратор') + ', ' + new Date(q.at * 1000).toLocaleDateString('ru-RU') + ' · «Забыть» — сможет подать заявку снова'}
+                  onClick={() => decide(q.id, 'clear')} />
+              ))}
+            </>
+          ) : null}
+          <div class="params__title">Привязаны</div>
+          {!a.linked.length ? <div class="uadmin__hint muted">Никто ещё не привязал Telegram</div> : a.linked.map((l) => (
+            <Param key={l.id} name={l.user} value={who(l)} onClick={() => {}} />
+          ))}
+        </div>
+      ) : null}
+    </>
   )
 }
 

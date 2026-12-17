@@ -2,11 +2,13 @@
 // a device logs in with a name and a password — once: the server keeps the session for good, and the device
 // remembers every user who logged in on it (switching between them asks for no password: Settings → Пользователи →
 // «Сменить пользователя»). A guest comes in with a button when an admin allowed it. Beside the form: a QR code to log
-// in from a phone (no password typed with a remote).
-import { useState } from 'preact/hooks'
+// in from a phone (no password typed with a remote). With the Telegram bot set up (modules/telegram): «Войти через
+// Telegram» — a known Telegram logs in at once, a new one becomes a request an admin lets in.
+import { useEffect, useState } from 'preact/hooks'
 import { api, needsPin, type AuthState } from '../api'
 import { Button, PinAsk, SecretInput } from '../ui/parts'
 import { PairShow } from '../ui/pair'
+import { TgWait } from '../ui/telegram'
 import { BrandLogo } from '../brand'
 
 export function Login({ state, onDone }: { state: AuthState; onDone: () => void }) {
@@ -21,6 +23,11 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
       else setError(String((e as Error).message || e))
     }
   }
+  const [tg, setTg] = useState(false) // the server's bot is on
+  const [tgOpen, setTgOpen] = useState(false)
+  useEffect(() => {
+    if (!state.setup) api.tgState().then((x) => setTg(x.on), () => setTg(false))
+  }, [])
   const [name, setName] = useState(state.setup ? 'admin' : '')
   const [pw, setPw] = useState('')
   const [pw2, setPw2] = useState('')
@@ -87,6 +94,11 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
               {error ? <div class="error">{error}</div> : null}
               <Button primary onClick={submit}>{busy ? '…' : 'Войти'}</Button>
               {state.guest ? <Button onClick={guestIn}>Войти гостем</Button> : null}
+              {tg ? <Button onClick={() => setTgOpen(true)}>Войти через Telegram</Button> : null}
+              {tgOpen ? (
+                <TgWait title="Вход через Telegram" start={api.tgLoginStart} poll={api.tgLoginPoll}
+                  onOk={onDone} onClose={() => setTgOpen(false)} />
+              ) : null}
               {pinFor ? (
                 <PinAsk hint="Выйти из детского профиля и войти гостем" onClose={() => setPinFor(false)}
                   onPin={(pin) => api.authGuest(pin).then(() => { onDone(); return '' }, (e) => String(e.message || e))} />

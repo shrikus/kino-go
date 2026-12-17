@@ -426,6 +426,23 @@ function get<T>(url: string, cache = true): Promise<T> {
 
 const q = encodeURIComponent
 
+// Telegram: a one-time link to the bot, how it goes, a person on Telegram, the admin's view
+export interface TgCode { token: string; url: string; expires: number }
+// wait — not opened in Telegram yet; pending — a request waits for an admin; ok — done; rejected; taken — that Telegram
+// is another user's; gone — the link is stale
+export type TgState = 'wait' | 'pending' | 'ok' | 'rejected' | 'taken' | 'gone'
+export interface TgPerson { id: number; username: string; name: string }
+export interface TgAdmin {
+  enabled: boolean
+  token: boolean // a token is saved (the token itself never comes back)
+  bot: string // the bot's @username, once Telegram answered
+  error: string
+  requests: (TgPerson & { at: number })[]
+  rejected: (TgPerson & { at: number; by?: string })[]
+  linked: (TgPerson & { user: string })[]
+  pre: { user: string; username: string; by: string; at: number }[] // usernames an admin gave, waiting for their first Start
+}
+
 // AuthState: what the server says about this device's access
 export interface AuthState {
   setup: boolean // no user yet
@@ -533,6 +550,19 @@ export const api = {
   unlinkDevice: (id: string, user?: string, pin?: string) => post<{}>(`/api/devices/${id}/unlink`, { user, pin }),
   pairStart: (pin?: string) => post<{ code: string; token: string; expires: number }>('/api/auth/pair', pin ? { pin } : {}),
   pairPoll: (token: string) => get<{ state: 'wait' | 'ok' | 'gone' }>('/api/auth/pair/' + token, false),
+  // Telegram (modules/telegram): the login through the server's own bot, a user's link, the admin's part
+  tgState: () => get<{ on: boolean; bot: string }>('/api/auth/telegram', false),
+  tgLoginStart: (pin?: string) => post<TgCode>('/api/auth/telegram', pin ? { pin } : {}),
+  tgLoginPoll: (token: string) => get<{ state: TgState }>('/api/auth/telegram/' + token, false),
+  tgMe: () => get<{ on: boolean; bot: string; linked: TgPerson | null }>('/m/telegram/me', false),
+  tgLinkStart: () => post<TgCode>('/m/telegram/link', {}),
+  tgLinkPoll: (token: string) => get<{ state: TgState }>('/m/telegram/link/' + token, false),
+  tgUnlink: () => post<{}>('/m/telegram/unlink', {}),
+  tgAdmin: () => get<TgAdmin>('/m/telegram/admin', false),
+  tgSetAdmin: (body: { enabled?: boolean; token?: string }) => post<TgAdmin>('/m/telegram/admin', body),
+  // an existing account's Telegram, by an admin: a numeric id (linked now), @username (on its first Start), '' (none)
+  tgSetUser: (user: string, telegram: string) => post<TgAdmin>('/m/telegram/users/' + encodeURIComponent(user), { telegram }),
+  tgDecide: (id: number, action: 'approve' | 'reject' | 'clear') => post<TgAdmin>('/m/telegram/requests/' + id, { action }),
   pairConfirm: (code: string, from: string, as = '') => post<{}>('/api/pair', { code, from, as }),
   pairInfo: (code: string) => get<{ auto: string; kind: string; ip: string; age: number }>('/api/pair/' + code, false),
   tvOpen: (url: string, epg: string) => post<TvSource>('/m/iptv/open', { url, epg }),

@@ -2,7 +2,7 @@
 // private trackers are open to them (public ones are open to everybody; admins have all). Below: the guest login
 // and the home network's pass.
 import { useEffect, useState } from 'preact/hooks'
-import { api, type AuthState, type TrackerAccess, type TsSettings, type UserEntry } from '../api'
+import { api, type AuthState, type TgAdmin, type TrackerAccess, type TsSettings, type UserEntry } from '../api'
 import { roleName } from '../role'
 import type { Watched } from '../store'
 import { Button, Modal, SecretInput, Spinner } from '../ui/parts'
@@ -26,6 +26,8 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
   const [tsEdit, setTsEdit] = useState<UserEntry | null>(null)
   const [historyOf, setHistoryOf] = useState<UserEntry | null>(null)
   const [open, setOpen] = useState('')
+  const [tg, setTg] = useState<TgAdmin | null>(null) // null: the Telegram module is off (or not loaded yet)
+  const [tgEdit, setTgEdit] = useState<UserEntry | null>(null)
   const fail = (e: unknown) => flash(String((e as Error).message || e))
 
   const load = async () => {
@@ -61,7 +63,16 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
     setLend({ ...lend, [u.name]: r.on })
     setAccess({ ...access, [u.name]: await api.trackerAccess(u.name).catch(() => access[u.name]) })
   }
-  useEffect(() => { load() }, [])
+  useEffect(() => { load(); api.tgAdmin().then(setTg, () => setTg(null)) }, [])
+  // a user's Telegram as the list shows it: linked (who), waiting for the first Start, or none
+  const tgOf = (name: string): { text: string; value: string } | null => {
+    if (!tg) return null
+    const l = tg.linked.find((x) => x.user === name)
+    if (l) return { text: l.username ? '@' + l.username : l.name || 'id ' + l.id, value: String(l.id) }
+    const p = tg.pre.find((x) => x.user === name)
+    if (p) return { text: '@' + p.username + ' — ожидает первого входа', value: '@' + p.username }
+    return { text: '', value: '' }
+  }
   // as shown: the TV off unless given, the radio on unless taken (a list still loading too)
   const toggleTv = (name: string) => api.setTvShare(name, !tvTo[name]).then((r) => setTvTo((x) => ({ ...x, [name]: r.on })), fail)
   const toggleRadio = (name: string) => api.setRadioShare(name, radioTo[name] === false).then((r) => setRadioTo((x) => ({ ...x, [name]: r.on })), fail)
@@ -127,6 +138,15 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
               : 'Без него «Смотреть» не работает на его устройствах, где не задан свой. Нажмите, чтобы задать'}
           </span>
         </button>
+        {tg && !u.kids ? (
+          <>
+            <div class="ucard__label">Telegram</div>
+            <button class="ucard__lend" data-f tabIndex={-1} onClick={() => setTgEdit(u)}>
+              <span class="ucard__lend-title">{tgOf(u.name)?.text || 'Не привязан'}</span>
+              <span class="ucard__lend-note">Числовой id или @username: тогда он входит через бота без заявки. Нажмите, чтобы задать</span>
+            </button>
+          </>
+        ) : null}
         {/* the admins' shared TV playlists and the radio: an admin has them all */}
         {!u.admin ? (
           <>
@@ -197,6 +217,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
             'TorrServer: ' + (!t ? '…' : t.url || 'не задан'),
             u.kids ? 'до ' + (u.age ?? 12) + '+' : '',
             lend[u.name] ? 'делится аккаунтами' : '',
+            tgOf(u.name)?.text ? 'Telegram: ' + tgOf(u.name)!.text : '',
           ].filter(Boolean).join(' · ')
           return (
             <button key={u.name} class="dev urow" data-f tabIndex={-1} onClick={() => setOpen(u.name)}>
@@ -223,6 +244,12 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
           <div class="settings__buttons"><Button onClick={() => setDevicesOf(null)}>Готово</Button></div>
         </Modal>
       ) : null}
+      {tgEdit ? <TgUserEdit user={tgEdit} value={tgOf(tgEdit.name)?.value || ''} onClose={(t) => {
+        setTgEdit(null)
+        if (!t) return
+        setTg(t)
+        flash('Сохранено')
+      }} /> : null}
       {historyOf ? <UserHistory user={historyOf} onClose={() => setHistoryOf(null)} /> : null}
       {tsEdit ? <TsEdit user={tsEdit} ts={tsOf[tsEdit.name]} onClose={(t) => {
         const u = tsEdit
@@ -431,5 +458,40 @@ function Chip({ t, onClick }: { t: TrackerAccess; onClick: () => void }) {
         : t.private ? (t.enabled ? 'Не открыт: свой аккаунт, без общего кеша — включён' : 'Не открыт: может подключить свой аккаунт, без общего кеша') : 'Закрыт'}>
       {t.allowed ? '✓ ' : ''}{t.name}{t.adult ? ' 18+' : ''}{t.allowed && !t.enabled ? ' · выкл.' : ''}
     </button>
+  )
+}
+
+// TgUserEdit: an admin gives an existing user their Telegram — a numeric id (linked at once) or an @username (bound
+// to them on its first Start of the bot, then by id); empty — none
+function TgUserEdit({ user, value: given, onClose }: { user: UserEntry; value: string; onClose: (t: TgAdmin | null) => void }) {
+  const [value, setValue] = useState(given)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const save = async (v: string) => {
+    setBusy(true)
+    try {
+      onClose(await api.tgSetUser(user.name, v.trim()))
+    } catch (e) {
+      setError(String((e as Error).message || e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal settings title={'Telegram: ' + user.name} onClose={() => onClose(null)}>
+      <input class="search__input settings__input" type="text" data-f data-autofocus spellcheck={false} autocomplete="off"
+        placeholder="123456789 или @username" value={value}
+        onInput={(e) => { setValue((e.target as HTMLInputElement).value); setError('') }}
+        onKeyDown={(e) => { if (e.key === 'Enter') save(value) }} />
+      <div class="muted">Числовой id привязывается сразу: его называет сам бот сервера в ответ на /start. @username ждёт: кто с таким
+        именем первым нажмёт «Запустить» у бота сервера, тот и привяжется к {user.name} — по id, без заявки, а вам придёт
+        сообщение. Пусто — отвязать.</div>
+      {error ? <div class="error">{error}</div> : null}
+      <div class="settings__buttons">
+        <Button primary onClick={() => save(value)}>{busy ? 'Сохраняю…' : 'Сохранить'}</Button>
+        {given ? <Button onClick={() => save('')}>Отвязать</Button> : null}
+        <Button onClick={() => onClose(null)}>Отмена</Button>
+      </div>
+    </Modal>
   )
 }

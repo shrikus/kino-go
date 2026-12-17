@@ -20,6 +20,7 @@ import (
 	_ "kino-go/modules/radio"
 	_ "kino-go/modules/rank"
 	_ "kino-go/modules/reactions"
+	_ "kino-go/modules/telegram"
 	_ "kino-go/modules/tmdb"
 	_ "kino-go/modules/torrserver"
 	_ "kino-go/modules/trackers"

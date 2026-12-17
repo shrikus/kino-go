@@ -38,7 +38,7 @@ export interface Launch {
 }
 
 // SettingsSection: a page of the Settings
-export type SettingsSection = 'interface' | 'player' | 'releases' | 'torrserver' | 'trackers' | 'sync' | 'tv' | 'radio' | 'ratings' | 'access' | 'brand' | 'analytics' | 'other'
+export type SettingsSection = 'interface' | 'player' | 'releases' | 'torrserver' | 'trackers' | 'sync' | 'tv' | 'radio' | 'ratings' | 'access' | 'telegram' | 'brand' | 'analytics' | 'other'
 
 // Category: a catalog section of the side menu
 export type Category = 'movie' | 'tv' | 'cartoons' | 'anime'

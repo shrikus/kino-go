@@ -1,0 +1,151 @@
+package telegram
+
+// The Telegram Bot API, the few methods the bot uses. Requests carry the bot's token in their path: no error that
+// leaves here holds it (logs, answers).
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+type botAPI struct {
+	base  string // https://api.telegram.org, or a fake one in tests
+	token string
+	http  *http.Client
+}
+
+type tgUser struct {
+	ID       int64  `json:"id"`
+	IsBot    bool   `json:"is_bot,omitempty"`
+	Username string `json:"username,omitempty"`
+	First    string `json:"first_name,omitempty"`
+	Last     string `json:"last_name,omitempty"`
+}
+
+// name: how a person is shown — their name, their @username beside it
+func (u tgUser) name() string {
+	n := strings.TrimSpace(u.First + " " + u.Last)
+	switch {
+	case n == "" && u.Username != "":
+		return "@" + u.Username
+	case u.Username != "":
+		return n + " (@" + u.Username + ")"
+	case n == "":
+		return fmt.Sprintf("id %d", u.ID)
+	}
+	return n
+}
+
+type tgChat struct {
+	ID   int64  `json:"id"`
+	Type string `json:"type"` // private, group, supergroup, channel
+}
+
+type tgMessage struct {
+	ID   int64   `json:"message_id"`
+	From *tgUser `json:"from"`
+	Chat tgChat  `json:"chat"`
+	Text string  `json:"text"`
+}
+
+type tgCallback struct {
+	ID      string     `json:"id"`
+	From    tgUser     `json:"from"`
+	Message *tgMessage `json:"message"`
+	Data    string     `json:"data"`
+}
+
+type tgUpdate struct {
+	ID       int64       `json:"update_id"`
+	Message  *tgMessage  `json:"message"`
+	Callback *tgCallback `json:"callback_query"`
+}
+
+// button: an inline keyboard's button
+type button struct {
+	Text string `json:"text"`
+	Data string `json:"callback_data"`
+}
+
+// call makes one Bot API call; out gets its result
+func (b *botAPI) call(ctx context.Context, method string, in, out any) error {
+	body, _ := json.Marshal(in)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.base+"/bot"+b.token+"/"+method, bytes.NewReader(body))
+	if err != nil {
+		return b.clean(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := b.http.Do(req)
+	if err != nil {
+		return b.clean(err)
+	}
+	defer resp.Body.Close()
+	var r struct {
+		OK          bool            `json:"ok"`
+		Result      json.RawMessage `json:"result"`
+		Description string          `json:"description"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&r); err != nil {
+		return fmt.Errorf("telegram %s: HTTP %d", method, resp.StatusCode)
+	}
+	if !r.OK {
+		return b.clean(fmt.Errorf("telegram %s: %s", method, r.Description))
+	}
+	if out != nil {
+		return json.Unmarshal(r.Result, out)
+	}
+	return nil
+}
+
+// clean: err without the token (a URL error holds the whole address)
+func (b *botAPI) clean(err error) error {
+	if err == nil || b.token == "" {
+		return err
+	}
+	if errors.Is(err, context.Canceled) {
+		return err
+	}
+	return errors.New(strings.ReplaceAll(err.Error(), b.token, "<token>"))
+}
+
+func (b *botAPI) getMe(ctx context.Context) (tgUser, error) {
+	var u tgUser
+	err := b.call(ctx, "getMe", map[string]any{}, &u)
+	return u, err
+}
+
+// updates waits up to wait for what came after offset
+func (b *botAPI) updates(ctx context.Context, offset int64, wait time.Duration) ([]tgUpdate, error) {
+	var u []tgUpdate
+	err := b.call(ctx, "getUpdates", map[string]any{"offset": offset, "timeout": int(wait.Seconds()),
+		"allowed_updates": []string{"message", "callback_query"}}, &u)
+	return u, err
+}
+
+// send writes to a chat (buttons: one row of them, or none); the message's id
+func (b *botAPI) send(ctx context.Context, chat int64, text string, buttons ...button) (int64, error) {
+	in := map[string]any{"chat_id": chat, "text": text}
+	if len(buttons) > 0 {
+		in["reply_markup"] = map[string]any{"inline_keyboard": [][]button{buttons}}
+	}
+	var m tgMessage
+	err := b.call(ctx, "sendMessage", in, &m)
+	return m.ID, err
+}
+
+// edit replaces a message's text (its buttons go)
+func (b *botAPI) edit(ctx context.Context, chat, msg int64, text string) error {
+	return b.call(ctx, "editMessageText", map[string]any{"chat_id": chat, "message_id": msg, "text": text}, nil)
+}
+
+// answer closes a button's spinner (text: a short notice shown over the chat)
+func (b *botAPI) answer(ctx context.Context, id, text string) error {
+	return b.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": id, "text": text}, nil)
+}
