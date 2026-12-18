@@ -39,6 +39,8 @@ jobs:
           docker inspect -f 'health {{.State.Health.Status}}, restarts {{.RestartCount}}' kino-ci
           [ "$(docker inspect -f '{{.State.Health.Status}}' kino-ci)" = healthy ] || { docker inspect -f '{{json .State.Health}}' kino-ci; exit 1; }
           docker exec kino-ci sh -c 'ls /opt/kino 2>/dev/null; command -v ffmpeg'
+          # the in-browser transcoding's decoders are in and served as a script and as WebAssembly
+          docker exec kino-ci sh -c 'curl -fsS -o /dev/null -w "kino-audio.mjs %{content_type} %{size_download} B\n" http://127.0.0.1:9118/wasm/kino-audio.mjs && curl -fsS -o /dev/null -w "kino-audio.wasm %{content_type} %{size_download} B\n" http://127.0.0.1:9118/wasm/kino-audio.wasm' | tee /dev/stderr | grep -q "application/wasm"
           docker images kino-test --format 'image size {{.Size}}'
           ls -ln ci-data | head -5; test -n "$(ls ci-data)" || { echo "nothing written to the bind mount"; exit 1; }
           docker exec kino-ci sh -c 'ps -o user= -o args= -e 2>/dev/null | grep -E "kino serve|flaresolverr.py" | grep -v grep || true'

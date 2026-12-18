@@ -18,6 +18,10 @@ jobs:
         with: {go-version-file: go.mod}
       - uses: actions/setup-node@v4
         with: {node-version: 26, cache: npm, cache-dependency-path: client/package-lock.json}
+      # FFmpeg's sound decoders for the in-browser transcoding (client/wasm/build.sh: LGPL parts only), built in
+      # Emscripten's own image (the same tag as the Dockerfile's); the client below takes them in from public/wasm
+      - name: wasm
+        run: docker run --rm -e WORK=/tmp/wasm-work -v "$PWD/client:/src/client" -w /src/client/wasm emscripten/emsdk:7.0.5 ./build.sh
       # one static binary per CPU, the web client built in (build.sh: the client first, npm ci without install
       # scripts — none of its dependencies needs one)
       - name: binaries

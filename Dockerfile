@@ -6,11 +6,20 @@
 # The base is Debian 13 with FlareSolverr's own Python (3.11), FlareSolverr set up here as its own image does: its
 # image, the base before, is Debian 12 — ffmpeg 5.1, without the Dolby Vision filter of the browser's remux.
 
+# FFmpeg's sound decoders the browser lacks (AC-3, E-AC-3, DTS, TrueHD) as WebAssembly for the in-browser
+# transcoding (client/wasm/build.sh: FFmpeg's source at a fixed tag, LGPL parts only), in Emscripten's own image; the
+# result is the same on every CPU, so it is built on the builder's
+FROM --platform=$BUILDPLATFORM emscripten/emsdk:7.0.5 AS wasm
+WORKDIR /src/client/wasm
+COPY client/wasm/ ./
+RUN WORK=/tmp/wasm-work ./build.sh && rm -rf /tmp/wasm-work
+
 FROM node:26-alpine AS client
 WORKDIR /src/client
 COPY client/package.json client/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY client/ ./
+COPY --from=wasm /src/client/public/wasm ./public/wasm
 RUN npm run build
 
 FROM golang:1.25-alpine AS server

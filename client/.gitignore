@@ -4,3 +4,5 @@ dist/*
 !dist/.keep
 # the FFmpeg source and build of wasm/build.sh
 wasm/work/
+# its output (built by the Dockerfile and the release, never committed)
+public/wasm/

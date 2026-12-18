@@ -8,3 +8,5 @@ deploy
 reference
 .agents
 assets/build
+client/wasm/work
+client/public/wasm
