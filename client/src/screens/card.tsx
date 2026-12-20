@@ -190,6 +190,14 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   const [season, setSeason] = useState(0)
   const [posterOpen, setPosterOpen] = useState(false) // the poster full screen
   const [badLogo, setBadLogo] = useState('') // a logo that did not load: the title in text in its place
+  const [logoUp, setLogoUp] = useState('') // the logo loaded: shown only then, whole (not text first, then the logo)
+  // the title in text waits a moment for the card and its logo, so the logo does not replace it before the eyes
+  const [titleWaited, setTitleWaited] = useState(false)
+  useEffect(() => {
+    setTitleWaited(false)
+    const t = setTimeout(() => setTitleWaited(true), 1500)
+    return () => clearTimeout(t)
+  }, [item.type, item.id])
   const [still, setStill] = useState<{ small: string; big: string } | null>(null) // a frame full screen
   const [award, setAward] = useState<NonNullable<KPInfo['awards']>[number] | null>(null)
   const [episodes, setEpisodes] = useState<Episode[] | null>(null)
@@ -538,6 +546,9 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   const meta = [years, c.genres && c.genres.slice(0, 3).join(', '), c.runtime ? hhmm(c.runtime) : '',
     c.countries && c.countries.slice(0, 2).join(', ')].filter(Boolean)
   const logo = card && card.logo && card.logo !== badLogo ? card.logo : ''
+  const logoShown = !!logo && logoUp === logo
+  // the text: none while the card and its logo may still come (a moment), then where no logo shows
+  const titleText = !logoShown && (titleWaited || (!!card && !logo))
   // the age ratings (MPAA's, then Russia's) go on the poster's corner; in the meta line only where no poster shows
   // (CSS: .card__top--poster)
   const ages = k ? [k.mpaa || '', k.age !== undefined && k.age >= 0 ? k.age + '+' : ''].filter(Boolean) : []
@@ -592,8 +603,10 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
       <div class={'card__top' + (c.poster ? ' card__top--poster' : '')} data-head ref={topRef}>
       <div class="card__body">
         {/* a logo stands for the title: the original name under it is not repeated */}
-        {logo ? <img class="card__logo" src={img('w500', logo)} alt={c.title} onError={() => setBadLogo(logo)} /> : <h1 class="card__title">{c.title}</h1>}
-        {c.original && !logo ? <div class="card__orig">{c.original}</div> : null}
+        {logo ? <img class={'card__logo' + (logoShown ? '' : ' card__logo--loading')} src={img('w500', logo)} alt={c.title}
+          onLoad={() => setLogoUp(logo)} onError={() => setBadLogo(logo)} /> : null}
+        {logoShown ? null : <h1 class={'card__title' + (titleText ? '' : ' card__title--wait')}>{c.title}</h1>}
+        {c.original && titleText ? <div class="card__orig">{c.original}</div> : null}
         <div class="card__meta">
           {ages.map((a) => <span key={a} class="card__badge card__badge--age">{a}</span>)}
           {badges.map((b) => <span key={b} class="card__badge">{b}</span>)}
