@@ -293,10 +293,11 @@ export function Person({ id, active }: { id: number | string; active: boolean })
       <div data-head>
       <div class="person-page__head">
         {/* the photo is the button that opens it full screen, as a card's poster; on a TV the first focus (lit yellow: the
-            biography's light grey did not tell the viewer where the focus was) */}
+            biography's light grey did not tell the viewer where the focus was). Down: to the biography when it is a
+            stop (cut: OK opens it whole), not past it to the facts under the photo */}
         {p.photo ? (
           <button class="person-page__photo" data-f tabIndex={-1} title="Фото" onClick={() => setPhotoOpen(true)}
-            data-autofocus={isTV ? '' : undefined}>
+            data-autofocus={isTV ? '' : undefined} data-down=".person-page__bio[data-f]">
             <img src={img('w342', p.photo)} alt="" />
           </button>
         ) : null}
