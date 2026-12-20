@@ -779,6 +779,7 @@ export const api = {
   probes: (body: { hashes: string[]; refs: string[] }) => post<{ hash: Record<string, Probe>; ref: Record<string, Probe> }>('/m/torrserver/probes', body),
   cache: () => get<any>('/api/cache/stats', false),
   timings: () => get<{ since: number; routes: Timing[]; calls: Timing[] }>('/api/timings', false),
+  timingsReset: () => request<{ ok: boolean }>('/api/timings', { method: 'DELETE' }),
   probesCount: () => get<{ probes: number; audio?: number; subs?: number; master?: { probes: number; audio: number; subs: number } }>('/m/torrserver/probes/count', false),
   accounts: () => get<TrackerAccount[]>('/m/trackers/accounts', false),
   setEnabled: (id: string, on: boolean) => post<TrackerAccount>('/m/trackers/enabled', { id, on }),

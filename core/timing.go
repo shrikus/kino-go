@@ -8,7 +8,8 @@ package core
 //   - each route's times are kept (count, median, 95th percentile, longest, slow ones), and so are the calls this
 //     server makes out (NoteCall: the master database, TMDB…):
 //
-//	GET /api/timings  (admin) {"since", "routes": [{name, n, avg, p50, p95, max, slow}], "calls": [...]}
+//	GET /api/timings     (admin) {"since", "routes": [{name, n, avg, p50, p95, max, slow}], "calls": [...]}
+//	DELETE /api/timings  (admin) all of them counted afresh from now
 //
 // A route's name is its path with the ids starred (a segment with a digit or a long one) and cut after four
 // segments, so /m/tmdb/card/movie/550 and …/551 are one.
@@ -107,6 +108,7 @@ func (s *timingSet) rows() []TimingRow {
 }
 
 var (
+	timingMu    sync.Mutex // timingSince (a reset moves it)
 	timingSince = time.Now()
 	routeTimes  timingSet
 	callTimes   timingSet
@@ -175,6 +177,27 @@ func (a *App) timingRoutes() {
 		if _, ok := adminOf(w, r); !ok {
 			return
 		}
-		WriteJSON(w, 200, map[string]any{"since": timingSince.Unix(), "routes": routeTimes.rows(), "calls": callTimes.rows()})
+		timingMu.Lock()
+		since := timingSince
+		timingMu.Unlock()
+		WriteJSON(w, 200, map[string]any{"since": since.Unix(), "routes": routeTimes.rows(), "calls": callTimes.rows()})
 	})
+	// an admin's reset: the routes' and the calls' times counted afresh from now
+	a.mux.HandleFunc("DELETE /api/timings", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := adminOf(w, r); !ok {
+			return
+		}
+		routeTimes.reset()
+		callTimes.reset()
+		timingMu.Lock()
+		timingSince = time.Now()
+		timingMu.Unlock()
+		WriteJSON(w, 200, map[string]any{"ok": true})
+	})
+}
+
+func (s *timingSet) reset() {
+	s.mu.Lock()
+	s.m = nil
+	s.mu.Unlock()
 }

@@ -479,7 +479,10 @@ export function Status({ active = true }: { active?: boolean }) {
       <h2>Скорость</h2>
       {!trackers || !timings ? <Placeholder name="status.timings" kind="rows" guess={400} /> : (
         <Measured name="status.timings">
-          <div class="muted">С запуска сервера ({ago(new Date(timings.since * 1000).toISOString())}), больше всего времени — сверху; медленные — дольше 2 с</div>
+          <div class="muted">С запуска сервера или сброса ({ago(new Date(timings.since * 1000).toISOString())}), больше всего времени — сверху; медленные — дольше 2 с</div>
+          <div class="card__buttons" data-line>
+            <Button onClick={() => api.timingsReset().then(() => api.timings()).then(setTimings, () => {})}>Сбросить</Button>
+          </div>
           <TimingTable title="Ответы сервера" rows={timings.routes} />
           <TimingTable title="Запросы наружу" rows={timings.calls} />
         </Measured>
