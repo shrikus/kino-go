@@ -1201,6 +1201,7 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 .person-page__photo.focused, .mode-desktop .person-page__photo:hover { transform: scale(1.03); box-shadow: 0 0 0 0.25rem var(--accent); cursor: zoom-in; }
 .pointer .person-page__photo.focused:not(:hover) { transform: none; box-shadow: none; }
 .person-page__name { font-size: 2.6rem; margin-bottom: 0.5rem; }
+.person-page__original { margin: -0.3rem 0 0.5rem; font-size: 1.15rem; color: var(--soft2); } /* the Latin name under the Russian one */
 .person-page__bio { margin: 0.7rem 0 0.5rem; max-width: 60rem; line-height: 1.55; color: var(--soft2); max-height: 10.5em; max-height: max(1.55em, min(10.5em, calc(100vh - 38rem))); overflow: hidden; white-space: pre-line; }
 @media (max-height: 640px) {
   .person-page__head { padding-top: 4.6rem; padding-bottom: 0.8rem; gap: 1.5rem; }

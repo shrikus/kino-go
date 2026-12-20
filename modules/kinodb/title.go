@@ -725,12 +725,15 @@ func Works(ctx context.Context, tmdb int) (PersonCard, []Work, bool) {
 			En    string `json:"name_en"`
 			Photo string `json:"profile_path"`
 			Birth string `json:"birth_date"`
+			Died  string `json:"death_date"`
+			Place string `json:"place_of_birth"`
 		} `json:"data"`
 	}
 	if api.Get(ctx, "/people/"+strconv.Itoa(tmdb), nil, api.Card, &p) != nil {
 		return PersonCard{}, nil, false
 	}
-	card := PersonCard{Name: first(p.Data.Ru, p.Data.En), Photo: TMDBPath(img(p.Data.Photo)), Birth: p.Data.Birth}
+	card := PersonCard{Name: first(p.Data.Ru, p.Data.En), Photo: TMDBPath(img(p.Data.Photo)), Birth: p.Data.Birth,
+		En: strings.TrimSpace(p.Data.En), Died: p.Data.Died, Place: strings.TrimSpace(p.Data.Place)}
 	var f struct {
 		Data []struct {
 			apiTitle

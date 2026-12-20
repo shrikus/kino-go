@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 
 	"kino-go/core"
 	"kino-go/modules/kinodb"
@@ -189,6 +190,31 @@ type personDetails struct {
 	TV         personCredits `json:"tv_credits"`
 }
 
+// personName: the page's name — KinoDB's Russian one before TMDB's (TMDB gives most people only in Latin letters) —
+// and the original under it ("" — the same, or none)
+func personName(tmdb string, card kinodb.PersonCard) (name, original string) {
+	tmdb = strings.TrimSpace(tmdb)
+	name = tmdb
+	if c := strings.TrimSpace(card.Name); c != "" && (name == "" || (cyrillic(c) && !cyrillic(name))) {
+		name = c
+	}
+	for _, o := range []string{tmdb, card.En} {
+		if o != "" && !cyrillic(o) && !strings.EqualFold(o, name) {
+			return name, o
+		}
+	}
+	return name, ""
+}
+
+func cyrillic(s string) bool {
+	for _, r := range s {
+		if unicode.Is(unicode.Cyrillic, r) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Module) handlePerson(w http.ResponseWriter, r *http.Request) {
 	if kidsOf(r.Context()) {
 		core.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "недоступно в детском профиле"})
@@ -208,7 +234,7 @@ func (m *Module) handlePerson(w http.ResponseWriter, r *http.Request) {
 			core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": clientErr(err)})
 			return
 		}
-		d = personDetails{ID: id, Name: card.Name, Profile: card.Photo, Birthday: card.Birth}
+		d = personDetails{ID: id, Name: card.Name, Profile: card.Photo, Birthday: card.Birth, Deathday: card.Died, Place: card.Place}
 	} else if strings.TrimSpace(d.Bio) == "" {
 		// no Russian biography: the English one
 		var en struct {
@@ -279,8 +305,18 @@ func (m *Module) handlePerson(w http.ResponseWriter, r *http.Request) {
 	if len(knownItems) > 0 {
 		rows = append(rows, Row{ID: "known", Title: "Известные работы", Icon: "star", Items: knownItems})
 	}
+	name, original := personName(d.Name, card)
+	if d.Birthday == "" {
+		d.Birthday = card.Birth
+	}
+	if d.Deathday == "" {
+		d.Deathday = card.Died
+	}
+	if d.Place == "" {
+		d.Place = card.Place
+	}
 	core.WriteJSON(w, 200, map[string]any{
-		"id": d.ID, "name": d.Name, "photo": d.Profile, "bio": strings.TrimSpace(d.Bio), "born": d.Birthday,
+		"id": d.ID, "name": name, "original": original, "photo": d.Profile, "bio": strings.TrimSpace(d.Bio), "born": d.Birthday,
 		"died": d.Deathday, "place": d.Place, "gender": d.Gender, "rows": rows, "roles": filmography(d, kworks),
 	})
 }

@@ -164,7 +164,7 @@ function kpPage(x: KPPerson): PersonPage {
     items.sort((a, b) => Number(b.year || 0) - Number(a.year || 0))
     roles.push({ id: title, title, items })
   }
-  return { id: x.kp, name: x.ru || x.en || '', photo: '/m/ratings/kp/staff/' + x.kp, born: x.birthday, died: x.death,
+  return { id: x.kp, name: x.ru || x.en || '', original: x.ru && x.en && x.en !== x.ru ? x.en : undefined, photo: '/m/ratings/kp/staff/' + x.kp, born: x.birthday, died: x.death,
     place: x.birth_place, gender: x.sex ? (female ? 1 : 2) : undefined, rows: [], roles }
 }
 
@@ -275,6 +275,7 @@ export function Person({ id, active }: { id: number | string; active: boolean })
         ) : null}
         <div class="person-page__info">
           <h1 class="person-page__name">{p.name}</h1>
+          {p.original ? <div class="person-page__original">{p.original}</div> : null}
           {life ? <div class="muted">{life}</div> : null}
           {kpp && kpLine(kpp).length ? <div class="muted person-page__kp">{kpLine(kpp).map((x, i) => <div key={i}>{x}</div>)}</div> : null}
           {p.bio ? <div ref={bioRef} class={'person-page__bio' + (bio ? ' person-page__bio--open' : '') + (isTV && cut ? ' person-page__bio--stop' : '')}

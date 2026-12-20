@@ -305,6 +305,7 @@ export interface Person {
 export interface PersonPage {
   id: number
   name: string
+  original?: string // the name in Latin letters, under the Russian one
   photo?: string
   bio?: string
   born?: string

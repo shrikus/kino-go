@@ -217,6 +217,8 @@ type Work struct {
 // PersonCard: a person as the master knows them
 type PersonCard struct {
 	Name, Photo, Birth string
+	En                 string // the Latin name ("" — none)
+	Died, Place        string
 }
 
 // Names: what a title is known by — for another module (Watch: the names releases may carry)
