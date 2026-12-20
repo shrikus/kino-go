@@ -189,6 +189,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   const [marked, setMarked] = useState(bookmarks.has(item))
   const [season, setSeason] = useState(0)
   const [posterOpen, setPosterOpen] = useState(false) // the poster full screen
+  const [badLogo, setBadLogo] = useState('') // a logo that did not load: the title in text in its place
   const [still, setStill] = useState<{ small: string; big: string } | null>(null) // a frame full screen
   const [award, setAward] = useState<NonNullable<KPInfo['awards']>[number] | null>(null)
   const [episodes, setEpisodes] = useState<Episode[] | null>(null)
@@ -536,6 +537,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   const years = c.year && k && k.year_end && String(k.year_end) !== c.year ? c.year + '–' + k.year_end : c.year
   const meta = [years, c.genres && c.genres.slice(0, 3).join(', '), c.runtime ? hhmm(c.runtime) : '',
     c.countries && c.countries.slice(0, 2).join(', ')].filter(Boolean)
+  const logo = card && card.logo && card.logo !== badLogo ? card.logo : ''
   // the age ratings (MPAA's, then Russia's) go on the poster's corner; in the meta line only where no poster shows
   // (CSS: .card__top--poster)
   const ages = k ? [k.mpaa || '', k.age !== undefined && k.age >= 0 ? k.age + '+' : ''].filter(Boolean) : []
@@ -589,8 +591,9 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
       {/* the text and, at its right, the poster (OK opens it full screen): what follows starts below the taller */}
       <div class={'card__top' + (c.poster ? ' card__top--poster' : '')} data-head ref={topRef}>
       <div class="card__body">
-        {card && card.logo ? <img class="card__logo" src={img('w500', card.logo)} alt={c.title} /> : <h1 class="card__title">{c.title}</h1>}
-        {c.original ? <div class="card__orig">{c.original}</div> : null}
+        {/* a logo stands for the title: the original name under it is not repeated */}
+        {logo ? <img class="card__logo" src={img('w500', logo)} alt={c.title} onError={() => setBadLogo(logo)} /> : <h1 class="card__title">{c.title}</h1>}
+        {c.original && !logo ? <div class="card__orig">{c.original}</div> : null}
         <div class="card__meta">
           {ages.map((a) => <span key={a} class="card__badge card__badge--age">{a}</span>)}
           {badges.map((b) => <span key={b} class="card__badge">{b}</span>)}
