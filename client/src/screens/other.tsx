@@ -19,6 +19,9 @@ export function Search({ initial = '', active }: { initial?: string; active: boo
   const [items, setItems] = useState<Item[] | null>([])
   // KinoDB's people, when a name and a surname are typed (two words at least)
   const [people, setPeople] = useState<Person[]>([])
+  const [peopleWait, setPeopleWait] = useState(false) // people asked, not answered yet
+  // the titles and the people found, a tab each (both found); the titles' first
+  const [tab, setTab] = useState<'titles' | 'people'>('titles')
   const [error, setError] = useState('')
   const [past, setPast] = useState(searches.list())
   const timer = useRef(0)
@@ -36,12 +39,12 @@ export function Search({ initial = '', active }: { initial?: string; active: boo
     setText(q)
   }
   useEffect(() => {
-    if (!jump.current || items === null) return
+    if (!jump.current || items === null || peopleWait) return
     jump.current = false
     const first = titles.current?.querySelector<HTMLElement>('[data-f]')
     if (first) focus(first)
     else input.current?.focus()
-  }, [items])
+  }, [items, peopleWait])
 
   // typing waits 2 s after the last letter before searching (the old results stay meanwhile, no spinner); Enter or a
   // past search picked searches at once; an older search answering late is dropped. The search answers in tens of ms,
@@ -54,10 +57,16 @@ export function Search({ initial = '', active }: { initial?: string; active: boo
     const n = ++seq.current
     setItems(null)
     setPeople([])
+    setTab('titles')
     const held = new Promise((ok) => setTimeout(ok, hold))
     api.kinodbSearch(t).then((r) => held.then(() => { if (n === seq.current) setItems(r.items) }),
       (e) => held.then(() => { if (n === seq.current) { setItems([]); setError(String(e.message || e)) } }))
-    if (t.split(/\s+/).length >= 2) api.kinodbPeople(t).then((p) => held.then(() => { if (n === seq.current) setPeople(p) }), () => {})
+    const two = t.split(/\s+/).length >= 2
+    setPeopleWait(two)
+    if (two) {
+      api.kinodbPeople(t).then((p) => held.then(() => { if (n === seq.current) { setPeople(p); setPeopleWait(false) } }),
+        () => { if (n === seq.current) setPeopleWait(false) })
+    }
   }
   useEffect(() => {
     clearTimeout(timer.current)
@@ -67,6 +76,7 @@ export function Search({ initial = '', active }: { initial?: string; active: boo
       seq.current++
       setWaiting(false)
       setPeople([])
+      setPeopleWait(false)
       return setItems([])
     }
     if (jump.current || t === initial.trim()) return run(t) // a past search, or the text it was opened with: at once
@@ -90,19 +100,38 @@ export function Search({ initial = '', active }: { initial?: string; active: boo
           <button class="search__past search__clear" data-f tabIndex={-1} onClick={() => { searches.clear(); setPast([]) }}>Очистить</button>
         </div>
       ) : null}
-      {people.length ? (
-        <div class="search__results" onClickCapture={keep}>
-          <h2 class="search__title">Люди</h2>
-          <div class="persons" data-line>{people.map((p) => <PersonTile key={p.id} p={p} />)}</div>
-        </div>
-      ) : null}
-      {items === null ? <Spinner /> : items.length ? (
-        <div class="search__results" onClickCapture={keep} ref={titles}>
-          {people.length ? <h2 class="search__title">Фильмы и сериалы</h2> : null}
-          <Grid items={items} onFocus={glow} />
-        </div>
-      ) : null}
-      {error ? <div class="error">Поиск не удался: {error}</div> : items && !items.length && !people.length && text.trim() && !waiting ? <div class="muted">Ничего не нашлось</div> : null}
+      {(() => {
+        // both found: a tab each; one: it alone. The titles are not shown before the people are in (a tab came in
+        // over results already shown and moved them)
+        if (items === null || peopleWait) return <Spinner />
+        const both = items.length > 0 && people.length > 0
+        const cur = both ? tab : items.length ? 'titles' : 'people'
+        return (
+          <>
+            {both ? (
+              <div class="tabsrow search__tabs" data-line>
+                <button class={'tab' + (cur === 'titles' ? ' tab--on' : '')} data-f tabIndex={-1} onClick={() => setTab('titles')}>
+                  Фильмы и сериалы<span class="tab__n">{items.length}</span>
+                </button>
+                <button class={'tab' + (cur === 'people' ? ' tab--on' : '')} data-f tabIndex={-1} onClick={() => setTab('people')}>
+                  Персоны<span class="tab__n">{people.length}</span>
+                </button>
+              </div>
+            ) : null}
+            {cur === 'people' && people.length ? (
+              <div class="search__results" onClickCapture={keep}>
+                <div class="persons" data-line>{people.map((p) => <PersonTile key={p.id} p={p} />)}</div>
+              </div>
+            ) : null}
+            {cur === 'titles' && items.length ? (
+              <div class="search__results" onClickCapture={keep} ref={titles}>
+                <Grid items={items} onFocus={glow} />
+              </div>
+            ) : null}
+          </>
+        )
+      })()}
+      {error ? <div class="error">Поиск не удался: {error}</div> : items && !items.length && !people.length && !peopleWait && text.trim() && !waiting ? <div class="muted">Ничего не нашлось</div> : null}
     </div>
   )
 }

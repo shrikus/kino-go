@@ -1171,6 +1171,7 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 .pgroup__list { display: flex; gap: 1.3rem; }
 /* search: titles and people; people first when a name was typed */
 .search__results { display: flex; flex-direction: column; gap: 1.4rem; }
+.search__tabs { margin: 0.6rem 0 0.4rem; } /* titles · people: a tab each when both are found */
 /* the sources as tabs (TMDB, KinoDB, Кинопоиск, Персоны), as the seasons' */
 .search__title { font-size: 1.4rem; font-weight: 800; letter-spacing: -0.015em; margin-bottom: 1rem; }
 .persons { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 1.8rem 1.2rem; }
