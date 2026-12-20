@@ -8,8 +8,8 @@ package kinoapi
 //	                                             "rt", "rt_fresh", "mc"}; id "kp-123" — a Kinopoisk-only title's)
 //	GET /m/ratings/facts?kind=&tmdb=&kp=         Kinopoisk's facts and bloopers of a title: {"facts": [{"text",
 //	                                             "blooper"?, "spoiler"?}]}
-//	GET /m/ratings/person-facts?tmdb=            a person's Kinopoisk facts (none: the master links no TMDB person to
-//	                                             Kinopoisk's yet): {"facts": []}
+//	GET /m/ratings/person-facts?tmdb=            a person's Kinopoisk facts and page, by the master's link of the TMDB
+//	                                             person to Kinopoisk's: {"facts": [{"text"}], "kp"?, "person"?}
 //	GET /m/ratings/kp/person/{kp}                a Kinopoisk person
 //	GET /m/ratings/kp/collection/{name}?limit=   a Kinopoisk collection (top250-movies, top250-tv, popular-movies,
 //	                                             popular-tv, popular) as items: {"items", "total"}
@@ -156,7 +156,37 @@ func (m *Module) handleFacts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Module) handlePersonFacts(w http.ResponseWriter, r *http.Request) {
-	core.WriteJSON(w, 200, map[string]any{"facts": []any{}})
+	empty := map[string]any{"facts": []any{}}
+	tmdb, err := strconv.Atoi(r.URL.Query().Get("tmdb"))
+	if err != nil || tmdb <= 0 || kids(r.Context()) {
+		core.WriteJSON(w, 200, empty)
+		return
+	}
+	// the master's link of the TMDB person to Kinopoisk's (people-kp-link: by the titles' credits)
+	var link struct {
+		Data struct {
+			KP int `json:"kinopoisk_id"`
+		} `json:"data"`
+	}
+	if api.Get(r.Context(), "/people/"+strconv.Itoa(tmdb), nil, api.Card, &link) != nil || link.Data.KP <= 0 {
+		core.WriteJSON(w, 200, empty)
+		return
+	}
+	p, err := kpPerson(r.Context(), link.Data.KP)
+	if err != nil {
+		core.WriteJSON(w, 200, empty)
+		return
+	}
+	facts := []map[string]any{}
+	if list, ok := p["facts"].([]string); ok {
+		for _, f := range list {
+			if f = strings.TrimSpace(f); f != "" {
+				facts = append(facts, map[string]any{"text": f})
+			}
+		}
+	}
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	core.WriteJSON(w, 200, map[string]any{"facts": facts, "kp": link.Data.KP, "person": p})
 }
 
 // kpPerson: a Kinopoisk person as the client's KPPerson

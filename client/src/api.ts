@@ -722,8 +722,8 @@ export const api = {
     if (imdb) p.push(`imdb=${q(imdb)}`)
     return get<{ facts: Fact[] }>('/m/ratings/facts?' + p.join('&'), false).then((r) => r.facts || [])
   },
-  // personFacts: Kinopoisk's «Знаете ли вы, что…» of a person (none for now: the master links no TMDB
-  // person to Kinopoisk's), and their Kinopoisk page once found (height, birth place, spouses)
+  // personFacts: Kinopoisk's «Знаете ли вы, что…» of a person and their Kinopoisk page (height, birth place,
+  // spouses) — when the master links the TMDB person to Kinopoisk's
   personFacts: (id: number, name: string, born?: string) =>
     get<{ facts: Fact[]; kp?: number; person?: KPPerson }>('/m/ratings/person-facts?' + new URLSearchParams({ tmdb: String(id), name, born: born || '' }).toString(), false)
       .then((r) => ({ facts: r.facts || [], person: r.person })),

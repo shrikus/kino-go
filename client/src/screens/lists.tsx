@@ -258,7 +258,10 @@ export function Person({ id, active }: { id: number | string; active: boolean })
   if (!p) return <div class="page"><Spinner /></div>
   const born = p.gender === 1 ? 'Родилась ' : p.gender === 2 ? 'Родился ' : 'Дата рождения: '
   const died = p.gender === 1 ? 'умерла ' : p.gender === 2 ? 'умер ' : 'дата смерти: '
-  const life = [p.born ? born + dateRu(p.born) : '', p.died ? died + dateRu(p.died) : '', p.place || ''].filter(Boolean).join(' · ')
+  // the places Kinopoisk's (Russian) before TMDB's (English); where they died, Kinopoisk's alone
+  const place = (kpp && kpp.birth_place) || p.place || ''
+  const deathPlace = kpp && kpp.death_place && p.died ? 'место смерти: ' + kpp.death_place : ''
+  const life = [p.born ? born + dateRu(p.born) : '', p.died ? died + dateRu(p.died) : '', place, deathPlace].filter(Boolean).join(' · ')
   return (
     <div class="person-page">
       {/* the page's head (nav: data-head) — the photo, the biography and the first row: while a step there stays in
