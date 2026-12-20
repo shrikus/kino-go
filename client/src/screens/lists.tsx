@@ -226,34 +226,42 @@ export function Person({ id, active }: { id: number | string; active: boolean })
     window.addEventListener('resize', check)
     return () => window.removeEventListener('resize', check)
   }, [p && p.bio, bio])
-  useEffect(() => {
-    setKpp(null)
-    if (kpId) {
-      api.kpPerson(kpId).then((x) => { setKpp(x); setP(kpPage(x)) }, (e) => setError(String(e.message || e)))
-      return
-    }
-    api.person(Number(id)).then(setP, (e) => setError(String(e.message || e)))
-  }, [id])
-  // Kinopoisk's facts of the person (Settings: «Знаете ли вы, что…», as a card's): asked once the page is in
+  // Kinopoisk's facts of the person (Settings: «Знаете ли вы, что…», as a card's) and their Kinopoisk page (height,
+  // spouses, Russian places)
   const [facts, setFacts] = useState<Fact[]>([])
   const [fact, setFact] = useState<Fact | null>(null)
   const showFacts = settings.get().cardFacts !== false
   useEffect(() => {
+    setKpp(null)
     setFacts([])
-    if (!p || !showFacts) return
-    if (kpId) { // Kinopoisk's own facts of the person
-      if (kpp && kpp.facts) setFacts(kpp.facts.map((text) => ({ text })))
-      return
-    }
-    if (p.id !== id) return
     let alive = true
-    api.personFacts(Number(id), p.name, p.born).then((r) => {
-      if (!alive) return
+    if (kpId) {
+      api.kpPerson(kpId).then((x) => {
+        if (!alive) return
+        setKpp(x)
+        setFacts((x.facts || []).map((text) => ({ text })))
+        setP(kpPage(x))
+      }, (e) => alive && setError(String(e.message || e)))
+      return () => { alive = false }
+    }
+    // asked together with the page, and the page shown with them: the lines they add came in under a page already
+    // drawn and moved it. Kinopoisk slow (a person asked of it the first time): the page after 2.5 s, theirs when in
+    const kp = api.personFacts(Number(id), '', '').catch(() => null)
+    const take = (r: Awaited<typeof kp>) => {
+      if (!alive || !r) return
       setFacts(r.facts)
       if (r.person) setKpp(r.person)
-    }, () => {})
+    }
+    const late = new Promise<null>((res) => setTimeout(() => res(null), 2500))
+    api.person(Number(id)).then(async (x) => {
+      const r = await Promise.race([kp, late])
+      if (!alive) return
+      take(r)
+      setP(x)
+      if (!r) kp.then(take)
+    }, (e) => alive && setError(String(e.message || e)))
     return () => { alive = false }
-  }, [p && p.id, showFacts, kpId && kpp ? kpp.kp : 0])
+  }, [id])
   if (error) return <div class="page"><div class="error">{error}</div></div>
   if (!p) return <div class="page"><Spinner /></div>
   const born = p.gender === 1 ? 'Родилась ' : p.gender === 2 ? 'Родился ' : 'Дата рождения: '
@@ -293,7 +301,7 @@ export function Person({ id, active }: { id: number | string; active: boolean })
         </div>
       </div>
       {/* Kinopoisk's facts right under the biography, before the known works */}
-      {facts.length ? (
+      {showFacts && facts.length ? (
         <Strip title="Знаете ли вы, что…" class="card__facts" listClass="card__facts-list">
           {facts.map((f, i) => <FactTile key={i} f={f} onOpen={() => setFact(f)} />)}
         </Strip>
