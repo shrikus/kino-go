@@ -159,6 +159,10 @@ function headTracks(h: HeadInfo): Tracks {
   }
 }
 
+// byName: a release's files in the order of their names, numbers as numbers (E2 before E10) — the files' window, «next»,
+// «previous» and «Серии» alike
+const byName = (a: TorrentFile, b: TorrentFile) => (a.path || a.name).localeCompare(b.path || b.name, 'ru', { numeric: true })
+
 function nextFile(files: TorrentFile[], cur: TorrentFile): TorrentFile | undefined {
   const videos = files.filter((f) => f.video)
   if (cur.episode) {
@@ -167,7 +171,7 @@ function nextFile(files: TorrentFile[], cur: TorrentFile): TorrentFile | undefin
     if (same.length) return same[0]
     return videos.filter((f) => (f.season || 0) > s && f.episode).sort((a, b) => a.season! - b.season! || a.episode! - b.episode!)[0]
   }
-  const sorted = [...videos].sort((a, b) => (a.path < b.path ? -1 : 1))
+  const sorted = [...videos].sort(byName)
   const i = sorted.findIndex((f) => f.id === cur.id)
   return i >= 0 ? sorted[i + 1] : undefined
 }
@@ -216,7 +220,7 @@ function subName(x: TorrentFile, v: TorrentFile): string {
 function episodesOf(files: TorrentFile[], v: TorrentFile): TorrentFile[] {
   const videos = files.filter((f) => f.video)
   if (v.episode) return videos.filter((f) => f.episode).sort((a, b) => (a.season || 0) - (b.season || 0) || a.episode! - b.episode!)
-  return [...videos].sort((a, b) => (a.path < b.path ? -1 : 1))
+  return [...videos].sort(byName)
 }
 
 export function Player({ launch }: { launch: Launch }) {
@@ -231,7 +235,27 @@ export function Player({ launch }: { launch: Launch }) {
   // a series' episode progress (store.ts episodes) — by the file's own season and episode, the launch's for the file
   // started first (its name may carry no number)
   const firstFile = useRef(-1)
-  const epOf = (f: TorrentFile): [number, number] => [f.season || launch.season || 0, f.episode || (f.id === firstFile.current ? launch.episode || 0 : 0)]
+  // the first file picked by hand from the files' window (not the one the launch asked for): its number is its place
+  const picked = useRef(false)
+  // a file with no number in its name (a season's files named only by order: that is when the files are picked from) is
+  // the first file's episode moved by how far it stands from it in the release's order — the next one after S2E1 is
+  // S2E2, not the launch's S2E1 again
+  const epOf = (f: TorrentFile, list: TorrentFile[] = files): [number, number] => {
+    const season = f.season || launch.season || 0
+    if (f.episode) return [season, f.episode]
+    if (item.type !== 'tv') return [season, launch.episode || 0] // a film's parts: no episodes
+    const order = list.filter((x) => x.video).sort(byName)
+    // picked by hand: a numberless file is the episode its place in the list says (the 5th file — episode 5)
+    if (picked.current) {
+      const i = order.findIndex((x) => x.id === f.id)
+      return [season, i >= 0 ? i + 1 : 0]
+    }
+    if (f.id === firstFile.current) return [season, launch.episode || 0]
+    const first = order.find((x) => x.id === firstFile.current)
+    const base = first ? first.episode || launch.episode || 0 : 0
+    const step = order.findIndex((x) => x.id === f.id) - order.findIndex((x) => x.id === firstFile.current)
+    return [season, first && base && step > 0 ? base + step : 0]
+  }
   // creditsAt: where the end credits start in a file (KinoDB's markers, asked for its length), once known
   const creditsAt = useRef<{ hash: string; file: number; at: number } | null>(null)
   const creditsOf = (h: string, f: TorrentFile) => {
@@ -339,8 +363,9 @@ export function Player({ launch }: { launch: Launch }) {
     if (!gone.current && t.name === 'player' && t.launch === launch) back()
   }
 
-  const season = file && file.season ? file.season : launch.season
-  const episode = file && file.episode ? file.episode : launch.episode
+  // the playing file's episode (epOf: a numberless one by its place, not the launch's)
+  const season = file ? epOf(file)[0] || undefined : launch.season
+  const episode = file ? epOf(file)[1] || undefined : launch.episode
   const where = episode ? `${season ? 'Сезон ' + season + ', ' : ''}серия ${episode}` : ''
   const duration = remux ? (tracks && tracks.duration) || 0 : vDuration
   const position = (remux ? offset : 0) + time
@@ -505,7 +530,8 @@ export function Player({ launch }: { launch: Launch }) {
       setFile(f)
       // the history keeps the release and the file: the card's «Продолжить» starts the same one again
       const remember = (outside = false) => {
-        if (item.id) history.add(item, f.season || launch.season, f.episode || launch.episode, { release, hash: p.hash, file: f.id, outside })
+        const [es, ee] = epOf(f, p.files) // not the launch's episode for every file (epOf)
+        if (item.id) history.add(item, es || undefined, ee || undefined, { release, hash: p.hash, file: f.id, outside })
       }
       const name = item.title + (f.episode ? ' — ' + (f.season ? 'S' + f.season + 'E' + f.episode : 'серия ' + f.episode) : '')
       // a disc's image (a Blu-ray's .iso, a 3D one): a box's player opens it (Zidoo's), a browser and the Samsung TV's
@@ -529,7 +555,8 @@ export function Player({ launch }: { launch: Launch }) {
         }
         // the heading as this player's own: the title, then the episode and the file; the poster at a full address
         // (the TV app's page is not the server's)
-        const ep = f.episode || launch.episode, se = f.season || launch.season
+        const [se0, ep0] = epOf(f, p.files)
+        const ep = ep0 || undefined, se = se0 || undefined
         const poster = item.poster ? new URL(img('w185', item.poster), location.href).href : ''
         // the tracks chosen in this release before; subtitles never chosen here and turned off in the settings: off
         // (else the TV's player turns on the ones the file marks default)
@@ -710,7 +737,7 @@ export function Player({ launch }: { launch: Launch }) {
       if (err.status === 404 && err.body && err.body.files) {
         // in the order of their names (a season's episodes one after another), numbers as numbers
         setChoices((err.body.files as TorrentFile[]).filter((f) => f.video)
-          .sort((a, b) => (a.path || a.name).localeCompare(b.path || b.name, 'ru', { numeric: true })))
+          .sort(byName))
         if (err.body.hash) setHash(err.body.hash)
         setPhase('choose')
         return
@@ -971,7 +998,8 @@ export function Player({ launch }: { launch: Launch }) {
         if (from >= 0 && to > from) for (const x of order.slice(from, to)) { timecodes.remove(a.hash, x.id); epDone(x) }
         cur = nf
         setFile(nf)
-        if (item.id) history.add(item, nf.season || launch.season, nf.episode || launch.episode, { release, hash: a.hash, file: nf.id, outside: true })
+        const [ns, ne] = epOf(nf)
+        if (item.id) history.add(item, ns || undefined, ne || undefined, { release, hash: a.hash, file: nf.id, outside: true })
       }
     }
     const nx = nextFile(files, cur)
@@ -1015,7 +1043,8 @@ export function Player({ launch }: { launch: Launch }) {
   lengthRef.current = (d: number) => {
     const a = away.current
     if (!a || gone.current || !(d > 0)) return
-    const s = a.file.season || launch.season, ep = a.file.episode || launch.episode
+    const [s0, ep0] = epOf(a.file)
+    const s = s0 || undefined, ep = ep0 || undefined
     if (item.type === 'tv' && !ep) return
     api.markers(item, s, ep, d).then((m) => {
       if (away.current !== a) return
@@ -1156,7 +1185,7 @@ export function Player({ launch }: { launch: Launch }) {
       {launching ? (
         <Launcher item={item} release={release} where={where} phase={phase} progress={progress} stat={stat}
           speeds={speeds.current} error={error} choices={choices} remux={remux} local={local} audio={curAudio} box={box} ext={ext} readyUrl={readyUrl} disc={disc}
-          hash={hash} season={launch.season} onChoose={(id) => start(id)} onRetry={() => start(lastStart.current.file ?? launch.file, lastStart.current.hash)} onLeave={leave} />
+          hash={hash} season={launch.season} onChoose={(id) => { picked.current = true; start(id) }} onRetry={() => start(lastStart.current.file ?? launch.file, lastStart.current.hash)} onLeave={leave} />
       ) : null}
 
       <div class="player__top">
