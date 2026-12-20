@@ -179,6 +179,22 @@ function kpLine(x: KPPerson): string[] {
   return out
 }
 
+// bioHead: a biography's paragraph "Главные награды:\n…" (the server's personBio: a heading on its line) as its
+// heading and its text; null — a plain paragraph
+function bioHead(x: string): [string, string] | null {
+  const m = x.match(/^([^\n:]{2,50}):\n([\s\S]+)$/)
+  return m ? [m[1], m[2]] : null
+}
+
+// BioText: the biography with its headings lit (in the text's own lines: the cut at a whole line stays true)
+function BioText({ text }: { text: string }) {
+  const ps = text.split(/\n\s*\n/).filter((x) => x.trim())
+  return <>{ps.map((x, i) => {
+    const h = bioHead(x.trim())
+    return <span key={i}>{i ? '\n\n' : ''}{h ? <><span class="bio__head">{h[0]}</span>{'\n' + h[1]}</> : x.trim()}</span>
+  })}</>
+}
+
 export function Person({ id, active }: { id: number | string; active: boolean }) {
   // Kinopoisk's person ("kp-…": a card's Kinopoisk people): their page from Kinopoisk alone
   const kpId = typeof id === 'string' && id.startsWith('kp-') ? Number(id.slice(3)) : 0
@@ -292,7 +308,7 @@ export function Person({ id, active }: { id: number | string; active: boolean })
           {p.bio ? <div ref={bioRef} class={'person-page__bio' + (bio ? ' person-page__bio--open' : '') + (isTV && cut ? ' person-page__bio--stop' : '')}
             data-f={isTV && cut ? '' : undefined} tabIndex={isTV && cut ? -1 : undefined} data-line={isTV && cut ? '' : undefined}
             data-autofocus={isTV && cut && !p.photo ? '' : undefined}
-            data-no-top={isTV && cut ? '' : undefined} onClick={isTV && cut ? () => setBioWindow(true) : undefined}>{p.bio}</div> : null}
+            data-no-top={isTV && cut ? '' : undefined} onClick={isTV && cut ? () => setBioWindow(true) : undefined}><BioText text={p.bio} /></div> : null}
           {!isTV && p.bio && (cut || bio) ? (
             <div class="card__buttons" data-line>
               <Button autofocus onClick={() => setBio((x) => !x)}>{bio ? 'Свернуть' : 'Читать дальше'}</Button>
@@ -324,7 +340,10 @@ export function Person({ id, active }: { id: number | string; active: boolean })
       {bioWindow && p.bio ? (
         <Modal title={p.name} wide onClose={() => setBioWindow(false)}>
           <div class="bio-full">
-            {p.bio.split(/\n\s*\n/).filter((x) => x.trim()).map((x, i) => <p key={i} class="bio-full__p" data-f tabIndex={-1}>{x.trim()}</p>)}
+            {p.bio.split(/\n\s*\n/).filter((x) => x.trim()).map((x, i) => {
+              const h = bioHead(x.trim())
+              return <p key={i} class="bio-full__p" data-f tabIndex={-1}>{h ? <><span class="bio__head">{h[0]}</span>{'\n' + h[1]}</> : x.trim()}</p>
+            })}
           </div>
         </Modal>
       ) : null}

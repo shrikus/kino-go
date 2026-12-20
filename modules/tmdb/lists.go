@@ -316,7 +316,7 @@ func (m *Module) handlePerson(w http.ResponseWriter, r *http.Request) {
 		d.Place = card.Place
 	}
 	core.WriteJSON(w, 200, map[string]any{
-		"id": d.ID, "name": name, "original": original, "photo": d.Profile, "bio": strings.TrimSpace(d.Bio), "born": d.Birthday,
+		"id": d.ID, "name": name, "original": original, "photo": d.Profile, "bio": personBio(d.Bio), "born": d.Birthday,
 		"died": d.Deathday, "place": d.Place, "gender": d.Gender, "rows": rows, "roles": filmography(d, kworks),
 	})
 }
