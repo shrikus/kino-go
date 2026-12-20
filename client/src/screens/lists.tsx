@@ -173,9 +173,9 @@ function kpLine(x: KPPerson): string[] {
   const out: string[] = []
   if (x.profession) out.push(x.profession)
   if (x.growth) out.push('Рост ' + (x.growth / 100).toFixed(2).replace('.', ',') + ' м')
-  const sp = (x.spouses || []).filter((s) => s.name).map((s) => s.name + (s.divorced ? ' (' + (s.reason || 'развод') + ')' : '') +
+  const sp = (x.spouses || []).filter((s) => s.name).map((s) => s.name + (s.divorced ? ' (' + ((s.reason || '').replace(/^\s*\(+|\)+\s*$/g, '').trim() || 'развод') + ')' : '') +
     (s.children ? ', ' + s.children + ' ' + (s.children === 1 ? 'ребёнок' : s.children < 5 ? 'ребёнка' : 'детей') : ''))
-  if (sp.length) out.push((x.sex === 'FEMALE' ? 'Супруг' : 'Супруга') + (sp.length > 1 ? 'и' : '') + ': ' + sp.join('; '))
+  if (sp.length) out.push((sp.length > 1 ? 'Супруги' : x.sex === 'FEMALE' ? 'Супруг' : 'Супруга') + ': ' + sp.join('; '))
   return out
 }
 
@@ -222,7 +222,17 @@ export function Person({ id, active }: { id: number | string; active: boolean })
       if (!bio) {
         const cs = getComputedStyle(el)
         const max = parseFloat(cs.maxHeight), lh = parseFloat(cs.lineHeight)
-        if (max > 0 && lh > 0) el.style.maxHeight = Math.max(1, Math.floor(max / lh + 0.01)) * lh + 'px'
+        if (max > 0 && lh > 0) {
+          let lines = Math.max(1, Math.floor(max / lh + 0.01))
+          // not cut on a heading («Главные награды» the last line, its text under the cut): cut before it, the blank
+          // line above it too
+          const top = el.getBoundingClientRect().top + parseFloat(cs.paddingTop || '0')
+          for (const h of Array.from(el.querySelectorAll<HTMLElement>('.bio__head'))) {
+            const at = Math.round((h.getBoundingClientRect().top - top) / lh) // the heading's line
+            if (at < lines && at + 2 > lines && at - 1 >= 1) lines = at - 1
+          }
+          el.style.maxHeight = lines * lh + 'px'
+        }
       }
       const isCut = el.scrollHeight > el.clientHeight + 2
       setCut(isCut)
@@ -310,6 +320,8 @@ export function Person({ id, active }: { id: number | string; active: boolean })
             data-f={isTV && cut ? '' : undefined} tabIndex={isTV && cut ? -1 : undefined} data-line={isTV && cut ? '' : undefined}
             data-autofocus={isTV && cut && !p.photo ? '' : undefined}
             data-no-top={isTV && cut ? '' : undefined} onClick={isTV && cut ? () => setBioWindow(true) : undefined}><BioText text={p.bio} /></div> : null}
+          {/* a TV's cut biography: «Далее…» under its right end (OK on it opens it whole) */}
+          {isTV && p.bio && cut && !bio ? <div class="person-page__more">Далее…</div> : null}
           {!isTV && p.bio && (cut || bio) ? (
             <div class="card__buttons" data-line>
               <Button autofocus onClick={() => setBio((x) => !x)}>{bio ? 'Свернуть' : 'Читать дальше'}</Button>

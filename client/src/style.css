@@ -1227,6 +1227,10 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 .bio-full { display: flex; flex-direction: column; gap: 0.2rem; }
 /* a biography's heading (TMDB's «Главные награды», «Главные проекты», «Интересный факт»): bold, in the text's line */
 .bio__head { color: var(--text); font-weight: 700; }
+/* a TV's cut biography: «Далее…» under its right end, lit with it */
+.person-page__more { max-width: 60rem; margin-top: 0.2rem; text-align: right; color: var(--muted); font-size: 0.95rem; }
+.person-page__bio--stop.focused + .person-page__more { color: var(--accent); }
+.mode-desktop .person-page__more { max-width: 75rem; }
 .bio-full__p { margin: 0; padding: 0.5rem 0.8rem; border-radius: 0.6rem; line-height: 1.6; color: var(--soft2); outline: none; white-space: pre-line; }
 .bio-full__p.focused { color: var(--text); background: rgba(255, 255, 255, 0.06); }
 /* «Известные работы» apart from the photo above (the rows' own pull up of -1rem put its title right under it); the photo a
