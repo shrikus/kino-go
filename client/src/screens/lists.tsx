@@ -244,7 +244,7 @@ export function Person({ id, active }: { id: number | string; active: boolean })
         led.current = true
         const a = document.activeElement as HTMLElement | null
         if (!a || a === document.body || (a.hasAttribute('data-autofocus') && a.closest('.person-page') === el.closest('.person-page'))) {
-          requestAnimationFrame(() => focus(el))
+          requestAnimationFrame(() => focus(el.parentElement as HTMLElement))
         }
       }
     }
@@ -307,7 +307,7 @@ export function Person({ id, active }: { id: number | string; active: boolean })
             stop (cut: OK opens it whole), not past it to the facts under the photo */}
         {p.photo ? (
           <button class="person-page__photo" data-f tabIndex={-1} title="Фото" onClick={() => setPhotoOpen(true)}
-            data-autofocus={isTV ? '' : undefined} data-down=".person-page__bio[data-f]">
+            data-autofocus={isTV ? '' : undefined} data-down=".person-page__bio--stop[data-f]">
             <img src={img('w342', p.photo)} alt="" />
           </button>
         ) : null}
@@ -316,12 +316,15 @@ export function Person({ id, active }: { id: number | string; active: boolean })
           {p.original ? <div class="person-page__original">{p.original}</div> : null}
           {life ? <div class="muted">{life}</div> : null}
           {kpp && kpLine(kpp).length ? <div class="muted person-page__kp">{kpLine(kpp).map((x, i) => <div key={i}>{x}</div>)}</div> : null}
-          {p.bio ? <div ref={bioRef} class={'person-page__bio' + (bio ? ' person-page__bio--open' : '') + (isTV && cut ? ' person-page__bio--stop' : '')}
+          {/* the biography in its box: on a TV, cut, the box is the stop (lit round the text and its «Далее…» under the
+              right end; OK opens it whole). The text's element stays the same whether cut or not (its measured height) */}
+          {p.bio ? <div class={'person-page__biobox' + (isTV && cut ? ' person-page__bio--stop' : '')}
             data-f={isTV && cut ? '' : undefined} tabIndex={isTV && cut ? -1 : undefined} data-line={isTV && cut ? '' : undefined}
             data-autofocus={isTV && cut && !p.photo ? '' : undefined}
-            data-no-top={isTV && cut ? '' : undefined} onClick={isTV && cut ? () => setBioWindow(true) : undefined}><BioText text={p.bio} /></div> : null}
-          {/* a TV's cut biography: «Далее…» under its right end (OK on it opens it whole) */}
-          {isTV && p.bio && cut && !bio ? <div class="person-page__more">Далее…</div> : null}
+            data-no-top={isTV && cut ? '' : undefined} onClick={isTV && cut ? () => setBioWindow(true) : undefined}>
+            <div ref={bioRef} class={'person-page__bio' + (bio ? ' person-page__bio--open' : '')}><BioText text={p.bio} /></div>
+            {isTV && cut && !bio ? <div class="person-page__more">Далее…</div> : null}
+          </div> : null}
           {!isTV && p.bio && (cut || bio) ? (
             <div class="card__buttons" data-line>
               <Button autofocus onClick={() => setBio((x) => !x)}>{bio ? 'Свернуть' : 'Читать дальше'}</Button>
