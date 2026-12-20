@@ -7,7 +7,7 @@ import { Button, Modal, Row, Spinner } from '../ui/parts'
 import { ErrorView } from '../ui/errors'
 import { go } from '../router'
 import { resumeOf } from './card'
-import { caughtUp } from '../ui/seen'
+import { caughtUp, markSeen } from '../ui/seen'
 
 // Home is the home screen, or a catalog section (cat): rows of posters over the background gradient
 
@@ -220,7 +220,7 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
         {menuOf ? (
           <Modal title={menuOf.title} onClose={() => setMenuOf(null)}>
             <Button autofocus onClick={() => { history.hide(menuOf); setMenuOf(null) }}>Убрать из «Продолжить просмотр»</Button>
-            <Button onClick={() => { history.seen(menuOf); setMenuOf(null) }}>Отметить просмотренным</Button>
+            <Button onClick={() => { history.seen(menuOf); markSeen(menuOf, true); setMenuOf(null) }}>Отметить просмотренным</Button>
             <Button onClick={() => { history.remove(menuOf); setMenuOf(null) }}>Удалить из истории</Button>
           </Modal>
         ) : null}

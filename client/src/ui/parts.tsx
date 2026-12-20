@@ -6,9 +6,8 @@ import { enterModal, ensureFocus, focus, focused, pushBack } from '../nav'
 import { isTV } from '../platform'
 import { go } from '../router'
 import { Layered } from './layer'
-import { isSeen, useSeen } from './seen'
+import { isSeen, markSeen, useSeen } from './seen'
 import { Check } from './watched'
-import { seenMarks } from '../store'
 
 // onMenu: what a long OK, a right click or a long touch opens for this poster (a row's own actions)
 // late: past what a screen shows of its row — loaded now too, after the ones in sight
@@ -56,7 +55,7 @@ export function Poster({ item, onFocus, wide, note, onMenu, late, autofocus }: {
 export function SeenButton({ item, autofocus, onDone }: { item: Item; autofocus?: boolean; onDone: () => void }) {
   const on = isSeen(item)
   return (
-    <Button autofocus={autofocus} icon={on ? undefined : '✓'} onClick={() => { seenMarks.set(item, !on); onDone() }}>
+    <Button autofocus={autofocus} icon={on ? undefined : '✓'} onClick={() => { markSeen(item, !on); onDone() }}>
       {on ? 'Снять отметку «просмотрено»' : 'Отметить просмотренным'}
     </Button>
   )

@@ -95,14 +95,29 @@ function index(): Set<string> {
 
 window.addEventListener('kg-seen', () => { made = null })
 
-// isSeen: the viewer's own mark first (unless the title was started again after it), else what the history says
+// isSeen: the viewer's own mark first (unless the title was started again after it, or — a series marked watched —
+// its next episode is out since), else what the history says
 export function isSeen(i: Item): boolean {
   const m = seenMarks.get(i)
   if (m) {
     const w = history.last(i)
-    if (!w || w.at < m.at) return m.on
+    const aired = m.on && !!m.until && new Date().toISOString().slice(0, 10) >= m.until
+    if ((!w || w.at < m.at) && !aired) return m.on
   }
   return index().has(key(i))
+}
+
+// markSeen: the viewer marks a title watched or takes the mark off; a series marked watched keeps the mark until its
+// next episode airs (KinoDB's schedule asked now: an ended series, or none known — for good)
+export function markSeen(i: Item, on: boolean) {
+  seenMarks.set(i, on)
+  const id = i.id
+  if (!on || i.type !== 'tv' || !((typeof id === 'number' && id > 0) || String(id).startsWith('kp-'))) return
+  const at = seenMarks.get(i)!.at
+  api.nextEpisodes([id]).then((r) => {
+    const n = r[String(id)]
+    if (n && n.date) seenMarks.until(i, at, n.date)
+  }, () => {})
 }
 
 // useSeen: whether a poster's title is marked watched; redrawn when the series' answers come
