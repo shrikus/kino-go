@@ -74,7 +74,7 @@ func pageCard(kind string, id int, p kinodb.TitlePage) keptCard {
 	}
 	c := Card{Item: it, Overview: first(p.AboutRu, p.AboutEn), Tagline: p.TaglineRu, Genres: p.Genres,
 		Countries: p.Countries, Runtime: p.Runtime, Votes: p.TMDBVotes, IMDB: p.IMDb, Status: p.Status,
-		Logo: kinodb.TMDBPath(p.Logo)}
+		Logo: logoPath(p.Logo)}
 	for _, t := range p.Trailers {
 		c.Trailers = append(c.Trailers, Trailer{t.Key, t.Name, t.Lang})
 	}
@@ -204,4 +204,12 @@ func (m *Module) handleKPSeason(w http.ResponseWriter, r *http.Request) {
 		eps = append(eps, Episode{e.N, first(e.NameRu, e.NameEn), first(e.AboutRu, e.AboutEn), e.Still, e.AirDate, e.Runtime, round1(e.Rating)})
 	}
 	core.WriteJSON(w, 200, map[string]any{"n": n, "name": name, "episodes": eps})
+}
+
+// logoPath: a title's logo for the card — TMDB's path, or Kinopoisk's Yandex picture through this server
+func logoPath(short string) string {
+	if p := kinodb.TMDBPath(short); p != "" {
+		return p
+	}
+	return yaPicture(short, "")
 }

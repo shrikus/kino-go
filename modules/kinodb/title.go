@@ -72,6 +72,7 @@ type apiTitle struct {
 		Backdrop  string   `json:"backdrop"`
 		Cover     string   `json:"cover"`
 		Logo      string   `json:"logo"`
+		TMDBLogo  string   `json:"tmdbLogo"`
 		Posters   []string `json:"posters"`
 		Backdrops []string `json:"backdrops"`
 		Kinopoisk struct {
@@ -278,7 +279,8 @@ func (t *apiTitle) card() Card {
 	c.KPAge = max(c.KPAge, 0)
 	c.GenreIDs, c.Adult = genreIDsOf(t.Genres), adultOf(t.Genres)
 	im := t.Images
-	c.Poster, c.Backdrop, c.Logo = img(im.Poster), img(im.Backdrop), img(im.Logo)
+	// Kinopoisk's logo first; else TMDB's, which kinoapi keeps (the card then does not wait on TMDB for it)
+	c.Poster, c.Backdrop, c.Logo = img(im.Poster), img(im.Backdrop), img(first(im.Logo, im.TMDBLogo))
 	c.Cover = img(first(im.Cover, im.Kinopoisk.Cover))
 	c.KPPoster, c.KPLogo = img(im.Kinopoisk.Poster), img(im.Kinopoisk.Logo)
 	for _, p := range im.Posters {
