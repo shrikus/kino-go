@@ -398,14 +398,11 @@ func (m *Module) handleKPCollection(w http.ResponseWriter, r *http.Request) {
 			}
 			if x.ID.TMDB > 0 {
 				it["id"] = x.ID.TMDB
-				if p := kinodb.Pictures(r.Context(), x.Type, []int{x.ID.TMDB}, false)[x.ID.TMDB]; p.Poster != "" {
-					it["poster"], it["backdrop"] = p.Poster, p.Backdrop
-				}
 			} else {
 				it["id"] = "kp-" + strconv.Itoa(x.ID.KP)
 			}
-			if it["poster"] == nil && x.ID.KP > 0 {
-				it["poster"] = "/m/ratings/kp/poster/" + strconv.Itoa(x.ID.KP)
+			if x.ID.KP > 0 {
+				it["kp"] = x.ID.KP // the poster's fallback (below), taken out before the answer
 			}
 			items = append(items, it)
 			if len(items) >= limit {
@@ -415,6 +412,30 @@ func (m *Module) handleKPCollection(w http.ResponseWriter, r *http.Request) {
 		if page >= res.Meta.TotalPages {
 			break
 		}
+	}
+	// the card's pictures (TMDB's, the card shows the same), Kinopoisk's poster only where there are none: the ones
+	// the server does not hold yet are asked of the master now (a row's poster changed to TMDB's once somebody opened
+	// the card)
+	ids := map[string][]int{}
+	for _, it := range items {
+		if id, ok := it["id"].(int); ok {
+			ids[it["type"].(string)] = append(ids[it["type"].(string)], id)
+		}
+	}
+	pics := map[string]map[int]kinodb.Picture{}
+	for kind, list := range ids {
+		pics[kind] = kinodb.PicturesFetch(r.Context(), kind, list)
+	}
+	for _, it := range items {
+		if id, ok := it["id"].(int); ok {
+			if p := pics[it["type"].(string)][id]; p.Poster != "" {
+				it["poster"], it["backdrop"] = p.Poster, p.Backdrop
+			}
+		}
+		if kp, ok := it["kp"].(int); ok && it["poster"] == nil {
+			it["poster"] = "/m/ratings/kp/poster/" + strconv.Itoa(kp)
+		}
+		delete(it, "kp")
 	}
 	out["items"], out["total"] = items, total
 	core.WriteJSON(w, 200, out)

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"kino-go/modules/kinoapi/api"
@@ -815,6 +816,54 @@ func Pictures(ctx context.Context, kind string, ids []int, tmdbCard bool) map[in
 			out[id] = Picture{Poster: p, Backdrop: TMDBPath(img(t.Images.Backdrop))}
 		}
 	}
+	return out
+}
+
+// PicturesFetch: Pictures, the titles the server does not hold yet asked of the master (8 at a time, for 3 s at most)
+// — a list shows the card's picture from its first showing, not Kinopoisk's until somebody opens the card
+func PicturesFetch(ctx context.Context, kind string, ids []int) map[int]Picture {
+	out := Pictures(ctx, kind, ids, false)
+	if out == nil {
+		return nil
+	}
+	var miss []int
+	seen := map[int]bool{}
+	for _, id := range ids {
+		if _, ok := out[id]; !ok && id > 0 && !seen[id] {
+			seen[id] = true
+			miss = append(miss, id)
+		}
+	}
+	if len(miss) == 0 {
+		return out
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 8)
+	for _, id := range miss {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			defer func() { <-sem }()
+			t, ok := title(ctx, ref{kind: kind, tmdb: id})
+			if !ok || t.Type != kind {
+				return
+			}
+			if p := TMDBPath(img(t.Images.Poster)); p != "" {
+				mu.Lock()
+				out[id] = Picture{Poster: p, Backdrop: TMDBPath(img(t.Images.Backdrop))}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
 	return out
 }
 
