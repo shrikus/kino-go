@@ -5,15 +5,18 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
-	"strings"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"kino-go/core"
 )
 
 // The server's browser passes a real Cloudflare check, and the server's own client gets in with what it hands back
 // (a live test, on a server with Chromium: KINO_SOLVE_URL=https://rutracker.net/forum/tracker.php go test -run
-// TestSolveLive ./modules/trackers)
+// TestSolveLive ./modules/trackers; Pornolab's gate: KINO_SOLVE_URL=https://pornolab.cc/forum/challenge.php)
 func TestSolveLive(t *testing.T) {
 	target := os.Getenv("KINO_SOLVE_URL")
 	if target == "" {
@@ -33,19 +36,26 @@ func TestSolveLive(t *testing.T) {
 		names = append(names, c.Name)
 	}
 	t.Logf("solved in %v: cookies %v, ua %q", time.Since(start).Round(time.Millisecond), names, ua)
-	req, _ := http.NewRequest(http.MethodGet, target, nil)
-	req.Header.Set("User-Agent", ua)
-	for _, c := range cookies {
-		req.AddCookie(c)
-	}
-	resp, err := http.DefaultClient.Do(req)
+	// the server's own client (a Session, as the trackers' requests go) with what the browser handed back
+	db, err := core.OpenDB(filepath.Join(t.TempDir(), "kino.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	defer db.Close()
+	u, _ := url.Parse(target)
+	s, err := newSession("solvetest", u.Scheme+"://"+u.Host+"/", "", 1, Account{}, core.NewStore(db, t.TempDir(), "trackers"),
+		20*time.Second, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.useBrowser(context.Background(), ua, cookies)
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, target, nil)
+	resp, body, err := s.do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if isChallenge(resp, body) {
 		t.Fatalf("the server's client still meets the check: %d", resp.StatusCode)
 	}
-	t.Logf("the server's client: %d, %d bytes, check passed: %v", resp.StatusCode, len(body), !strings.Contains(string(body), "Just a moment"))
+	t.Logf("the server's client: %d at %s, %d bytes", resp.StatusCode, resp.Request.URL, len(body))
 }
