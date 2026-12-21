@@ -15,9 +15,11 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"kino-go/core"
@@ -241,6 +243,7 @@ func linkKey(ctx context.Context) string {
 // with more seeders stays; one torrent on several trackers stays on each: the client shows them as one release with
 // its trackers), checks every release against the card and sorts by score.
 func (m *Module) rankItems(items []source.Item, card rank.Card, prefs rank.Prefs, base, key string) []Item {
+	parsed := parseTitles(items)
 	byKey := map[string]int{}
 	var out []Item
 	for _, it := range items {
@@ -263,7 +266,7 @@ func (m *Module) rankItems(items []source.Item, card rank.Card, prefs rank.Prefs
 				}
 			}
 		}
-		f := rank.Parse(it.Title)
+		f := parsed[it.Title]
 		kind := rank.KindOf(t.Categories)
 		match := card.Check(f, kind)
 		sc := rank.Rate(f, match, t.Seeders, t.Size, prefs)
@@ -301,6 +304,37 @@ func (m *Module) rankItems(items []source.Item, card rank.Card, prefs rank.Prefs
 		out = append(out, item)
 	}
 	rank.Sort(out, func(i Item) *rank.Candidate { return &i.cand })
+	return out
+}
+
+// parseTitles: the releases' titles parsed, each once (the Russian and the original title's searches find the same
+// releases), on every core: parsing is most of a search's own time (0.5 ms a title: 1,800 releases of a popular
+// title took 2 s in a row)
+func parseTitles(items []source.Item) map[string]rank.Features {
+	out := map[string]rank.Features{}
+	var titles []string
+	for _, it := range items {
+		if _, ok := out[it.Title]; !ok && it.Torrent != nil {
+			out[it.Title] = rank.Features{}
+			titles = append(titles, it.Title)
+		}
+	}
+	feats := make([]rank.Features, len(titles))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(runtime.NumCPU(), len(titles)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := int(next.Add(1)) - 1; i < len(titles); i = int(next.Add(1)) - 1 {
+				feats[i] = rank.Parse(titles[i])
+			}
+		}()
+	}
+	wg.Wait()
+	for i, t := range titles {
+		out[t] = feats[i]
+	}
 	return out
 }
 
