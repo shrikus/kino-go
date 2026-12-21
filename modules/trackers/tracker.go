@@ -205,6 +205,7 @@ func (t *Tracker) fromIndex(ctx context.Context, text string, cats []int) ([]Rel
 	}
 	rels, err := t.index.Search(ctx, t.info.ID, text, 300)
 	if err != nil {
+		t.log.Warn("index search, searching live", "query", text, "err", err)
 		return nil, false
 	}
 	go func() {

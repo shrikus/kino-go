@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"sync"
@@ -20,6 +21,12 @@ type Index struct {
 	// tracker and title at once (~30), and the ones waiting in SQLite's busy wait held connections of the pool (8),
 	// so the searches' reads queued behind them: 6-15 s a search, "database is locked" past the busy timeout
 	wmu sync.Mutex
+	log *slog.Logger // nil: no log (tests)
+}
+
+// searchTimes: where an index search's time went (a slow one is logged with them)
+type searchTimes struct {
+	master, wait, write, read time.Duration
 }
 
 const indexSchema = `
@@ -151,7 +158,18 @@ func (x *Index) Search(ctx context.Context, tracker, text string, limit int) ([]
 	if q == "" {
 		return nil, nil
 	}
-	x.fromMaster(ctx, tracker, text) // with a master: the master's releases for the text first (master.go)
+	start := time.Now()
+	var tm searchTimes
+	x.fromMaster(ctx, tracker, text, &tm) // with a master: the master's releases for the text first (master.go)
+	read := time.Now()
+	defer func() {
+		tm.read = time.Since(read)
+		if d := time.Since(start); d >= 2*time.Second && x.log != nil {
+			x.log.Warn("slow index search", "tracker", tracker, "text", text, "ms", d.Milliseconds(),
+				"master_ms", tm.master.Milliseconds(), "wait_ms", tm.wait.Milliseconds(), "write_ms", tm.write.Milliseconds(),
+				"read_ms", tm.read.Milliseconds(), "err", ctx.Err())
+		}
+	}()
 	rows, err := x.db.QueryContext(ctx, `SELECT r.ref, r.title, r.details, r.magnet, r.infohash, r.cat, r.size,
 	r.seeders, r.leechers, r.grabs, r.date, r.extra
 FROM trackers_releases_fts f JOIN trackers_releases r ON r.rowid = f.rowid

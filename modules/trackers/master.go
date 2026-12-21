@@ -101,7 +101,7 @@ var asked struct {
 }
 
 // fromMaster: the master's releases of a tracker for text, into the index (once in masterFresh a text)
-func (x *Index) fromMaster(ctx context.Context, tracker, text string) {
+func (x *Index) fromMaster(ctx context.Context, tracker, text string, tm *searchTimes) {
 	r := theMaster()
 	if r == nil || strings.TrimSpace(text) == "" {
 		return
@@ -119,7 +119,9 @@ func (x *Index) fromMaster(ctx context.Context, tracker, text string) {
 	asked.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
+	t0 := time.Now()
 	raw, err := r.Search(ctx, tracker, text, 300)
+	tm.master = time.Since(t0)
 	var rows []syncRow
 	if err == nil {
 		err = json.Unmarshal(raw, &rows)
@@ -128,7 +130,7 @@ func (x *Index) fromMaster(ctx context.Context, tracker, text string) {
 		for i := range rows {
 			rows[i].Tracker = tracker
 		}
-		_, err = x.Import(ctx, rows)
+		_, err = x.importTimed(ctx, rows, tm)
 	}
 	if err != nil {
 		asked.Lock()

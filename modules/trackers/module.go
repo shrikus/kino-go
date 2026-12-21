@@ -87,6 +87,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	if err != nil {
 		return err
 	}
+	index.log = h.Log()
 	if _, err := own.ExecContext(ctx, probeIndex); err != nil { // probecand.go: the tracks walk's order
 		return err
 	}
