@@ -8,7 +8,6 @@ import (
 	"context"
 	"net/url"
 	"strings"
-	"time"
 )
 
 // syncRow: a release as the master database hands it
@@ -49,14 +48,9 @@ func bareMagnet(m string) string {
 // Import: releases from the master database — a new one added, a known one replaced only when the master's is newer.
 // 500 a transaction: a long one would hold the index's writes (a live search's) on a locked database.
 func (x *Index) Import(ctx context.Context, rows []syncRow) (int, error) {
-	return x.importTimed(ctx, rows, nil)
-}
-
-// importTimed: Import, its time waiting for the writes before it and writing added to tm (when given)
-func (x *Index) importTimed(ctx context.Context, rows []syncRow, tm *searchTimes) (int, error) {
 	n := 0
 	for i := 0; i < len(rows); i += 500 {
-		c, err := x.importChunk(ctx, rows[i:min(i+500, len(rows))], tm)
+		c, err := x.importChunk(ctx, rows[i:min(i+500, len(rows))])
 		n += c
 		if err != nil {
 			return n, err
@@ -65,18 +59,12 @@ func (x *Index) importTimed(ctx context.Context, rows []syncRow, tm *searchTimes
 	return n, nil
 }
 
-func (x *Index) importChunk(ctx context.Context, rows []syncRow, tm *searchTimes) (int, error) {
+func (x *Index) importChunk(ctx context.Context, rows []syncRow) (int, error) {
 	if len(rows) == 0 {
 		return 0, nil
 	}
-	t0 := time.Now()
 	x.wmu.Lock() // one write at a time (Index.wmu)
 	defer x.wmu.Unlock()
-	if tm != nil {
-		t1 := time.Now()
-		tm.wait += t1.Sub(t0)
-		defer func() { tm.write += time.Since(t1) }()
-	}
 	tx, err := x.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err

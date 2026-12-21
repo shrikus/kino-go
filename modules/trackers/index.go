@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -26,7 +27,7 @@ type Index struct {
 
 // searchTimes: where an index search's time went (a slow one is logged with them)
 type searchTimes struct {
-	master, wait, write, read time.Duration
+	master, read time.Duration
 }
 
 const indexSchema = `
@@ -160,14 +161,13 @@ func (x *Index) Search(ctx context.Context, tracker, text string, limit int) ([]
 	}
 	start := time.Now()
 	var tm searchTimes
-	x.fromMaster(ctx, tracker, text, &tm) // with a master: the master's releases for the text first (master.go)
+	fresh := x.fromMaster(ctx, tracker, text, &tm) // with a master: the master's releases for the text (master.go)
 	read := time.Now()
 	defer func() {
 		tm.read = time.Since(read)
 		if d := time.Since(start); d >= 2*time.Second && x.log != nil {
 			x.log.Warn("slow index search", "tracker", tracker, "text", text, "ms", d.Milliseconds(),
-				"master_ms", tm.master.Milliseconds(), "wait_ms", tm.wait.Milliseconds(), "write_ms", tm.write.Milliseconds(),
-				"read_ms", tm.read.Milliseconds(), "err", ctx.Err())
+				"master_ms", tm.master.Milliseconds(), "read_ms", tm.read.Milliseconds(), "err", ctx.Err())
 		}
 	}()
 	rows, err := x.db.QueryContext(ctx, `SELECT r.ref, r.title, r.details, r.magnet, r.infohash, r.cat, r.size,
@@ -196,7 +196,43 @@ ORDER BY r.seeders DESC LIMIT ?`, q, tracker, limit)
 		}
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return withMaster(out, fresh, limit), nil
+}
+
+// withMaster: the index's releases and, beside them, the master's ones it does not hold yet (being written behind),
+// most seeded first, limit of them
+func withMaster(local []Release, master []syncRow, limit int) []Release {
+	if len(master) == 0 {
+		return local
+	}
+	have := make(map[string]bool, len(local))
+	for _, r := range local {
+		have[r.Ref] = true
+	}
+	out := local
+	for _, m := range master {
+		if m.Ref == "" || m.Title == "" || have[m.Ref] {
+			continue
+		}
+		have[m.Ref] = true
+		r := Release{Ref: m.Ref, Title: m.Title, Details: m.Details, Magnet: bareMagnet(m.Magnet), InfoHash: m.InfoHash,
+			Cat: m.Cat, Size: m.Size, Seeders: m.Seeders, Leechers: m.Leechers, Grabs: m.Grabs}
+		if m.Date > 0 {
+			r.Date = time.Unix(m.Date, 0).In(msk)
+		}
+		if m.Extra != "" {
+			json.Unmarshal([]byte(m.Extra), &r.Extra)
+		}
+		out = append(out, r)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Seeders > out[j].Seeders })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out
 }
 
 // Count returns how many releases of the tracker are indexed.

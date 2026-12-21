@@ -101,10 +101,10 @@ var asked struct {
 }
 
 // fromMaster: the master's releases of a tracker for text, into the index (once in masterFresh a text)
-func (x *Index) fromMaster(ctx context.Context, tracker, text string, tm *searchTimes) {
+func (x *Index) fromMaster(ctx context.Context, tracker, text string, tm *searchTimes) []syncRow {
 	r := theMaster()
 	if r == nil || strings.TrimSpace(text) == "" {
-		return
+		return nil
 	}
 	key := tracker + "|" + searchText(strings.TrimSpace(text))
 	asked.Lock()
@@ -113,31 +113,42 @@ func (x *Index) fromMaster(ctx context.Context, tracker, text string, tm *search
 	}
 	if time.Now().Before(asked.at[key]) {
 		asked.Unlock()
-		return
+		return nil
 	}
 	asked.at[key] = time.Now().Add(masterFresh)
 	asked.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	t0 := time.Now()
-	raw, err := r.Search(ctx, tracker, text, 300)
-	tm.master = time.Since(t0)
-	var rows []syncRow
-	if err == nil {
-		err = json.Unmarshal(raw, &rows)
-	}
-	if err == nil {
-		for i := range rows {
-			rows[i].Tracker = tracker
-		}
-		_, err = x.importTimed(ctx, rows, tm)
-	}
-	if err != nil {
+	failed := func(rows int, err error) {
 		if x.log != nil {
-			x.log.Warn("master's releases not taken", "tracker", tracker, "text", text, "rows", len(rows), "err", err)
+			x.log.Warn("master's releases not taken", "tracker", tracker, "text", text, "rows", rows, "err", err)
 		}
 		asked.Lock()
 		asked.at[key] = time.Now().Add(masterRetry)
 		asked.Unlock()
 	}
+	mctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	t0 := time.Now()
+	raw, err := r.Search(mctx, tracker, text, 300)
+	tm.master = time.Since(t0)
+	var rows []syncRow
+	if err == nil {
+		err = json.Unmarshal(raw, &rows)
+	}
+	if err != nil {
+		failed(len(rows), err)
+		return nil
+	}
+	for i := range rows {
+		rows[i].Tracker = tracker
+	}
+	// into the index behind the answer: the search answers with these rows at once (Index.Search). Written before
+	// it, ~30 of them in a row (one writer) held a new title's first search 1-3 s.
+	go func() {
+		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		if _, err := x.Import(bg, rows); err != nil {
+			failed(len(rows), err)
+		}
+	}()
+	return rows
 }
