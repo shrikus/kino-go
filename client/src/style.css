@@ -878,6 +878,7 @@ html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-s
   .mode-desktop .row__title, .mode-desktop .row__list { padding-left: 1rem; padding-right: 1rem; }
   .mode-desktop .poster { flex-basis: 7.5rem; }
   .mode-desktop .grid { grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); }
+  .mode-desktop .page.adult > .row { margin-left: -1rem; margin-right: -1rem; }
   .mode-desktop .card__body, .mode-desktop .page, .mode-desktop .watch, .mode-desktop .filmo__head, .mode-desktop .home__section { padding-left: 1rem; padding-right: 1rem; }
   .mode-desktop .card__title { font-size: 2rem; }
   .mode-desktop .card__poster { display: none; }
@@ -1713,6 +1714,8 @@ html.theme-light {
 }
 
 /* «Клубничка» (screens/adult.tsx) */
+/* the rows keep their own side padding (as on the home screen): the page's is not added to it */
+.page.adult > .row { margin-left: -3rem; margin-right: -3rem; }
 .adult__search { display: flex; gap: 0.6em; align-items: center; margin: 0 0 1em; max-width: 40em; }
 .adult__search .search__input { flex: 1; margin: 0; }
 .adult__tags { margin-top: 0.8em; font-size: 0.85em; line-height: 1.5; max-width: 60em; }
