@@ -1423,7 +1423,7 @@ function TrackerAsk({ account, onClose }: { account: TrackerAccount; onClose: (c
       {account.private ? <input class="search__input settings__input" data-f spellcheck={false}
         placeholder={account.cookie_set ? 'Cookie из браузера (задан; пусто — оставить)' : 'Cookie из браузера: ' + (cookieExample[account.id] || 'name=value; name2=value2')}
         value={cookie} onInput={(e) => setCookie((e.target as HTMLInputElement).value)} /> : null}
-      {account.private ? <div class="muted">{account.login ? 'KinoGo войдёт сам. Cookie — если сайт просит капчу.' : 'Этот сайт пускает только по cookie из браузера.'}
+      {account.private ? <div class="muted">{account.login ? 'KinoGo войдёт сам. Cookie — если сайт просит капчу.' : account.browser ? 'Логин и пароль здесь не помогут: сайт просит «Я не робот». Войдите кнопкой «Войти в браузере» ниже или вставьте cookie из браузера.' : 'Этот сайт пускает только по cookie из браузера.'}
         {cookieExample[account.id] ? <> Строка вида <code>{cookieExample[account.id]}</code> — в браузере, где вы вошли на сайт: DevTools (F12) → Application → Cookies, или расширение вроде «Get cookies.txt».</> : null}</div> : null}
       {account.private ? (
         <>

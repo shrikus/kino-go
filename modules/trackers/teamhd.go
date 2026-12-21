@@ -22,13 +22,6 @@ func (teamhd) Info() Info {
 	return Info{ID: "teamhd", Name: "TeamHD", Site: "https://teamhd.org/", Type: "private", Cats: teamhdCats, Freeleech: true, Rev: 1}
 }
 
-// Login: a login and a password alone cannot pass Google's box
-func (teamhd) Login(ctx context.Context, s *Session) error {
-	return errTeamhdLogin
-}
-
-var errTeamhdLogin = errors.New("TeamHD просит «Я не робот»: войдите кнопкой «Войти в браузере» или вставьте cookie браузера")
-
 func teamhdLoggedIn(p *Page) bool {
 	return p.Doc.Find(`a[href*="logout.php"]`).Length() > 0
 }
