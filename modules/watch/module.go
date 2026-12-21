@@ -181,7 +181,11 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 	key := linkKey(r.Context())
 	search(indexFirst)
 	out := m.rankItems(items, card, prefs, base, key)
+	live := false
 	if indexFirst && !anyMatch(out) { // the index knows none of it (a new title): the trackers live
+		m.h.Log().Info("no match in the index, searching live", "titles", texts, "year", card.Year, "serial", card.Serial,
+			"found", len(out), "ms", time.Since(start).Milliseconds())
+		live = true
 		search(false)
 		out = m.rankItems(items, card, prefs, base, key)
 	}
@@ -209,7 +213,7 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	core.WriteJSON(w, 200, map[string]any{
-		"card": card, "prefs": prefs, "took_ms": time.Since(start).Milliseconds(),
+		"card": card, "prefs": prefs, "took_ms": time.Since(start).Milliseconds(), "live": live,
 		"found": len(out), "sources": ss, "items": res,
 	})
 }
