@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -38,45 +38,27 @@ func TestEgressRefusesPrivate(t *testing.T) {
 	}
 }
 
-// the real browser behind it: a page at a home address does not open (needs Chromium)
+// the real browser behind it: a page at a home address does not open (needs Firefox and Xvfb)
 func TestBrowserNoPrivate(t *testing.T) {
-	if chromePath() == "" {
-		t.Skip("no Chromium")
+	ff, ok := serverFirefox()
+	if !ok {
+		t.Skip("no Firefox")
 	}
+	var hit atomic.Bool
 	inside := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit.Store(true)
 		fmt.Fprint(w, "<html><body>secret-inside</body></html>")
 	}))
 	defer inside.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	ch, err := startChrome(ctx, 800, 600)
+	fx, err := startFirefox(ctx, ff.path, ff.ua, 800, 600, inside.URL)
 	if err != nil {
-		t.Skip("Chromium did not start: ", err)
+		t.Skip("Firefox did not start: ", err)
 	}
-	defer ch.stop()
-	ch.c.call(ctx, ch.page, "Page.navigate", map[string]any{"url": inside.URL}, nil)
-	time.Sleep(2 * time.Second)
-	var text string
-	ch.c.eval(ctx, ch.page, `document.body ? document.body.innerText : ''`, &text)
-	if strings.Contains(text, "secret-inside") {
+	defer fx.stop()
+	time.Sleep(8 * time.Second)
+	if hit.Load() {
 		t.Fatal("the browser opened a page of the server's own network")
-	}
-}
-
-// a public site does open through it (KINO_EGRESS_PUBLIC=1: needs the internet)
-func TestBrowserPublic(t *testing.T) {
-	if chromePath() == "" || os.Getenv("KINO_EGRESS_PUBLIC") == "" {
-		t.Skip("no Chromium or no KINO_EGRESS_PUBLIC")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	ch, err := startChrome(ctx, 800, 600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ch.stop()
-	ch.c.call(ctx, ch.page, "Page.navigate", map[string]any{"url": "https://example.com/"}, nil)
-	if !ch.c.waitFor(ctx, ch.page, `document.body && document.title.length > 0 && document.body.innerText.length > 50 && location.host === 'example.com'`, 20*time.Second) {
-		t.Fatal("a public page did not open through the proxy")
 	}
 }

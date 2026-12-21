@@ -15,7 +15,7 @@ import (
 )
 
 // The server's browser passes a real Cloudflare check, and the server's own client gets in with what it hands back
-// (a live test, on a server with Chromium: KINO_SOLVE_URL=https://rutracker.net/forum/tracker.php go test -run
+// (a live test, on a server with Firefox: KINO_SOLVE_URL=https://rutracker.net/forum/tracker.php go test -run
 // TestSolveLive ./modules/trackers; Pornolab's gate: KINO_SOLVE_URL=https://pornolab.cc/forum/challenge.php
 // KINO_SOLVE_CHECK=https://pornolab.cc/forum/tracker.php)
 func TestSolveLive(t *testing.T) {
@@ -25,7 +25,7 @@ func TestSolveLive(t *testing.T) {
 	}
 	cs := newSolver(slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	if cs == nil {
-		t.Fatal("no Chromium")
+		t.Fatal("no Firefox")
 	}
 	start := time.Now()
 	cookies, ua, err := cs.solve(context.Background(), target)

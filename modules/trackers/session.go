@@ -225,7 +225,7 @@ func (s *Session) Do(req *http.Request) (*http.Response, []byte, error) {
 		return resp, body, err
 	}
 	if s.solver == nil {
-		return resp, body, errors.New("Cloudflare challenge, no browser on the server to pass it (Chromium)")
+		return resp, body, errors.New("Cloudflare challenge, no browser on the server to pass it (Firefox)")
 	}
 	if isQuick(req.Context()) {
 		s.solveBehind(req.URL.String())

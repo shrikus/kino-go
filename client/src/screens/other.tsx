@@ -333,7 +333,7 @@ function trackerError(e: string): string {
   if (/connection refused/.test(l)) return 'сайт отказал в соединении'
   if (/session rejected|cookie expired|login|авториз/.test(l)) return 'сайт не принял вход — обновите cookie или пароль в «Настройки → Трекеры»'
   if (/x509|certificate|tls/.test(l)) return 'ошибка сертификата сайта'
-  if (/cloudflare|challenge|chromium/.test(l)) return 'Cloudflare не пропустил браузер сервера'
+  if (/cloudflare|challenge|firefox/.test(l)) return 'Cloudflare не пропустил браузер сервера'
   if (/http 429|too many/.test(l)) return 'сайт просит подождать: слишком много запросов'
   if (/http 403|forbidden/.test(l)) return 'сайт закрыл доступ (403)'
   if (/http 5\d\d/.test(l)) return 'ошибка на стороне сайта'

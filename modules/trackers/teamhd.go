@@ -11,9 +11,9 @@ import (
 	"github.com/PuerkitoBio/goquery"
 )
 
-// TeamHD: its login form wants Google's «Я не робот», so a login and a password log in through a real browser on the
-// server (its Chromium, browser.go), which keeps the session and its own User-Agent; else a browser's cookie
-// bound to that browser's User-Agent (both set in Settings or the config).
+// TeamHD: its login form wants Google's «Я не робот», which no request passes: the account logs in by a person
+// in the server's browser («Войти в браузере», remote.go), whose cookies and User-Agent stay; else a browser's
+// cookie bound to that browser's User-Agent (both set in Settings or the config).
 type teamhd struct{}
 
 func init() { registerDriver(func() Driver { return teamhd{} }) }
@@ -22,16 +22,12 @@ func (teamhd) Info() Info {
 	return Info{ID: "teamhd", Name: "TeamHD", Site: "https://teamhd.org/", Type: "private", Cats: teamhdCats, Freeleech: true, Rev: 1}
 }
 
-// Login: through the server's browser — it ticks Google's box, the site lets it in, its cookies and User-Agent stay
+// Login: a login and a password alone cannot pass Google's box
 func (teamhd) Login(ctx context.Context, s *Session) error {
-	cookies, ua, err := browserLogin(ctx, browserForm{URL: s.URL("login.php"), User: `input[name="username"]`,
-		Pass: `input[name="password"]`, LoggedIn: `a[href*="logout.php"]`}, s.Account.Username, s.Account.Password)
-	if err != nil {
-		return err
-	}
-	s.useBrowser(ctx, ua, cookies)
-	return nil
+	return errTeamhdLogin
 }
+
+var errTeamhdLogin = errors.New("TeamHD просит «Я не робот»: войдите кнопкой «Войти в браузере» или вставьте cookie браузера")
 
 func teamhdLoggedIn(p *Page) bool {
 	return p.Doc.Find(`a[href*="logout.php"]`).Length() > 0

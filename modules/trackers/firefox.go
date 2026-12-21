@@ -12,6 +12,8 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -25,6 +27,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -48,20 +51,43 @@ type firefoxSolver struct {
 	log  *slog.Logger
 }
 
-// newSolver: the server's solver of the checks in front of the sites — Firefox on a virtual screen; Chromium's
-// (solver.go) when the server has no Firefox; nil when it has neither (the checks then stay unsolved)
-func newSolver(log *slog.Logger) challengeSolver {
-	if p := firefoxPath(); p != "" {
-		if _, err := exec.LookPath("Xvfb"); err == nil {
-			if ua, err := firefoxUA(p); err == nil {
-				return &firefoxSolver{path: p, ua: ua, log: log}
-			} else {
-				log.Warn("Firefox found, its version not", "path", p, "err", err)
-			}
-		}
+// serverFirefox: the server's Firefox and its User-Agent, looked up once; ok false when it has no Firefox or no Xvfb
+var serverFirefox = sync.OnceValues(func() (firefoxInfo, bool) {
+	p := firefoxPath()
+	if p == "" {
+		return firefoxInfo{}, false
 	}
-	return newChromeSolver(log)
+	if _, err := exec.LookPath("Xvfb"); err != nil {
+		return firefoxInfo{}, false
+	}
+	ua, err := firefoxUA(p)
+	if err != nil {
+		slog.Warn("Firefox found, its version not", "path", p, "err", err)
+		return firefoxInfo{}, false
+	}
+	return firefoxInfo{path: p, ua: ua}, true
+})
+
+type firefoxInfo struct{ path, ua string }
+
+// hasFirefox: the server can open its browser (to log in by hand, to pass the checks)
+func hasFirefox() bool {
+	_, ok := serverFirefox()
+	return ok
 }
+
+// newSolver: the server's solver of the checks in front of the sites, nil when the server has no Firefox (the checks
+// then stay unsolved)
+func newSolver(log *slog.Logger) challengeSolver {
+	ff, ok := serverFirefox()
+	if !ok {
+		return nil
+	}
+	return &firefoxSolver{path: ff.path, ua: ff.ua, log: log}
+}
+
+// errNoBrowser: what a check or a login in the browser meets on a server without one
+var errNoBrowser = errors.New("нужен браузер на сервере — Firefox и Xvfb (они есть в образе Docker и ставятся install.sh; или укажите путь в KINO_FIREFOX)")
 
 var firefoxVersion = regexp.MustCompile(`Firefox (\d+)\.`)
 
@@ -99,6 +125,7 @@ func firefoxPrefs(proxy, ua string) string {
 		{"network.captive-portal-service.enabled", "false"}, {"network.connectivity-service.enabled", "false"},
 		{"browser.safebrowsing.malware.enabled", "false"}, {"browser.safebrowsing.phishing.enabled", "false"},
 		{"extensions.pocket.enabled", "false"}, {"browser.newtabpage.enabled", "false"},
+		{"browser.sessionstore.interval", "1000"}, {"browser.sessionstore.resume_session_once", "false"},
 	}
 	var b strings.Builder
 	for _, p := range prefs {
@@ -114,10 +141,6 @@ func (fs *firefoxSolver) solve(ctx context.Context, target string) ([]*http.Cook
 	if err != nil {
 		return nil, "", err
 	}
-	proxy := egressAddr()
-	if proxy == "" {
-		return nil, "", errors.New("браузер: нет выхода в сеть")
-	}
 	select {
 	case solving <- struct{}{}:
 	case <-ctx.Done():
@@ -126,36 +149,12 @@ func (fs *firefoxSolver) solve(ctx context.Context, target string) ([]*http.Cook
 	defer func() { <-solving }()
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	dir, err := os.MkdirTemp("", "kino-firefox-")
+	fx, err := startFirefox(ctx, fs.path, fs.ua, 1280, 900, target)
 	if err != nil {
 		return nil, "", err
 	}
-	defer os.RemoveAll(dir)
-	if err := os.WriteFile(filepath.Join(dir, "user.js"), []byte(firefoxPrefs(proxy, fs.ua)), 0o600); err != nil {
-		return nil, "", err
-	}
-	display := startXvfb(ctx, 1280, 900)
-	if display == "" {
-		return nil, "", errors.New("нет виртуального экрана (Xvfb) для браузера")
-	}
-	cmd := exec.Command(fs.path, "--no-remote", "--profile", dir, "--kiosk", target)
-	cmd.Env = append(os.Environ(), "DISPLAY="+display, "HOME="+dir, "XDG_CACHE_HOME="+filepath.Join(dir, "cache"),
-		"MOZ_CRASHREPORTER_DISABLE=1")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // Firefox and its content processes, ended together
-	if err := cmd.Start(); err != nil {
-		return nil, "", fmt.Errorf("Firefox не запустился: %w", err)
-	}
-	exited := make(chan struct{})
-	go func() { cmd.Wait(); close(exited) }()
-	defer func() {
-		syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
-		select {
-		case <-exited:
-		case <-time.After(5 * time.Second):
-			syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			<-exited
-		}
-	}()
+	defer fx.stop()
+	dir, display, exited := fx.dir, fx.display, fx.exited
 	start := time.Now()
 	var clicked time.Time
 	clicks, sawBox := 0, false
@@ -203,6 +202,180 @@ func (fs *firefoxSolver) solve(ctx context.Context, target string) ([]*http.Cook
 		}
 		x.Close()
 	}
+}
+
+// firefox: a Firefox on its own virtual screen with its own profile, nothing driving it
+type firefox struct {
+	dir, display, ua string
+	exited           chan struct{}
+	stop             func() // closes it (its content processes too), its screen and its profile
+}
+
+// startFirefox: Firefox on a new virtual screen of w×h, the page alone on it (kiosk: no bars), at addr; its end with
+// ctx or stop
+func startFirefox(ctx context.Context, path, ua string, w, h int, addr string) (*firefox, error) {
+	proxy := egressAddr()
+	if proxy == "" {
+		return nil, errors.New("браузер: нет выхода в сеть")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	dir, err := os.MkdirTemp("", "kino-firefox-")
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "user.js"), []byte(firefoxPrefs(proxy, ua)), 0o600); err != nil {
+		cancel()
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	display := startXvfb(ctx, w, h)
+	if display == "" {
+		cancel()
+		os.RemoveAll(dir)
+		return nil, errors.New("нет виртуального экрана (Xvfb) для браузера")
+	}
+	cmd := exec.Command(path, "--no-remote", "--profile", dir, "--width", fmt.Sprint(w), "--height", fmt.Sprint(h),
+		"--kiosk", addr)
+	cmd.Env = append(os.Environ(), "DISPLAY="+display, "HOME="+dir, "XDG_CACHE_HOME="+filepath.Join(dir, "cache"),
+		"MOZ_CRASHREPORTER_DISABLE=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // Firefox and its content processes, ended together
+	if err := cmd.Start(); err != nil {
+		cancel()
+		os.RemoveAll(dir)
+		return nil, fmt.Errorf("Firefox не запустился: %w", err)
+	}
+	fx := &firefox{dir: dir, display: display, ua: ua, exited: make(chan struct{})}
+	go func() { cmd.Wait(); close(fx.exited) }()
+	var once sync.Once
+	fx.stop = func() {
+		once.Do(func() {
+			syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+			select {
+			case <-fx.exited:
+			case <-time.After(5 * time.Second):
+				syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				<-fx.exited
+			}
+			cancel() // the screen
+			os.RemoveAll(dir)
+		})
+	}
+	go func() {
+		select {
+		case <-ctx.Done():
+			fx.stop()
+		case <-fx.exited:
+			fx.stop()
+		}
+	}()
+	return fx, nil
+}
+
+// pageURL: the address the page shows now and the tabs open, from the session Firefox keeps of itself (written each
+// second: browser.sessionstore.interval); "" before the first write
+func (fx *firefox) pageURL() (string, int) {
+	b, err := os.ReadFile(filepath.Join(fx.dir, "sessionstore-backups", "recovery.jsonlz4"))
+	if err != nil {
+		return "", 0
+	}
+	data, err := mozLz4(b)
+	if err != nil {
+		return "", 0
+	}
+	var st struct {
+		Windows []struct {
+			Selected int `json:"selected"`
+			Tabs     []struct {
+				Index   int `json:"index"`
+				Entries []struct {
+					URL string `json:"url"`
+				} `json:"entries"`
+			} `json:"tabs"`
+		} `json:"windows"`
+	}
+	if json.Unmarshal(data, &st) != nil || len(st.Windows) == 0 {
+		return "", 0
+	}
+	w := st.Windows[0]
+	tab := max(w.Selected, 1) - 1
+	if tab >= len(w.Tabs) {
+		return "", len(w.Tabs)
+	}
+	t := w.Tabs[tab]
+	if t.Index < 1 || t.Index > len(t.Entries) {
+		return "", len(w.Tabs)
+	}
+	return t.Entries[t.Index-1].URL, len(w.Tabs)
+}
+
+// mozLz4: Firefox's compressed JSON — "mozLz40\0", the size unpacked (4 bytes), one LZ4 block
+func mozLz4(b []byte) ([]byte, error) {
+	if len(b) < 12 || string(b[:8]) != "mozLz40\x00" {
+		return nil, errors.New("not mozlz4")
+	}
+	size := int(binary.LittleEndian.Uint32(b[8:]))
+	if size > 64<<20 {
+		return nil, errors.New("mozlz4: too large")
+	}
+	return lz4Block(b[12:], size)
+}
+
+// lz4Block: one LZ4 block unpacked (literals and back-references, as the format has them)
+func lz4Block(src []byte, size int) ([]byte, error) {
+	dst := make([]byte, 0, size)
+	i := 0
+	for i < len(src) {
+		token := src[i]
+		i++
+		lit := int(token >> 4)
+		if lit == 15 {
+			for i < len(src) {
+				b := src[i]
+				i++
+				lit += int(b)
+				if b != 255 {
+					break
+				}
+			}
+		}
+		if i+lit > len(src) {
+			return nil, errors.New("lz4: literals past the end")
+		}
+		dst = append(dst, src[i:i+lit]...)
+		i += lit
+		if i >= len(src) {
+			break // the last sequence has literals only
+		}
+		if i+2 > len(src) {
+			return nil, errors.New("lz4: no offset")
+		}
+		off := int(src[i]) | int(src[i+1])<<8
+		i += 2
+		if off == 0 || off > len(dst) {
+			return nil, errors.New("lz4: a bad offset")
+		}
+		n := int(token & 15)
+		if n == 15 {
+			for i < len(src) {
+				b := src[i]
+				i++
+				n += int(b)
+				if b != 255 {
+					break
+				}
+			}
+		}
+		n += 4
+		if len(dst)+n > size {
+			return nil, errors.New("lz4: longer than said")
+		}
+		from := len(dst) - off
+		for k := 0; k < n; k++ { // byte by byte: a match may overlap what it writes
+			dst = append(dst, dst[from+k])
+		}
+	}
+	return dst, nil
 }
 
 // profileCookies: a Firefox profile's cookies of a host and its parent domains, read from a copy of its cookie file

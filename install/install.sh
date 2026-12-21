@@ -18,15 +18,12 @@ else
 	URL="https://github.com/$REPO/releases/download/$VERSION/kino-linux-$ARCH"
 fi
 
-echo "== packages (ffmpeg: playback of AC3/DTS in browsers; Firefox and Chromium on a virtual screen: the trackers' checks)"
+echo "== packages (ffmpeg: playback of AC3/DTS in browsers; Firefox on a virtual screen: the trackers' checks)"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq ca-certificates curl ffmpeg >/dev/null
-apt-get install -y -qq --no-install-recommends chromium xvfb xauth >/dev/null ||
-	apt-get install -y -qq --no-install-recommends chromium-browser xvfb xauth >/dev/null ||
-	echo "== no Chromium from apt: the logins behind «Я не робот» stay off (or give a browser's path in KINO_CHROME)"
-apt-get install -y -qq --no-install-recommends firefox-esr fonts-liberation >/dev/null ||
-	echo "== no firefox-esr from apt: the checks in front of trackers go to Chromium (or give Firefox's path in KINO_FIREFOX)"
+apt-get install -y -qq --no-install-recommends firefox-esr fonts-liberation xvfb xauth >/dev/null ||
+	echo "== no firefox-esr from apt: the checks in front of trackers stay unsolved (or give Firefox's path in KINO_FIREFOX)"
 
 echo "== KinoGo from $URL"
 id kino >/dev/null 2>&1 || useradd --system --home-dir /var/lib/kino --shell /usr/sbin/nologin kino

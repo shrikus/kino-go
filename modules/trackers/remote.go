@@ -1,10 +1,12 @@
 package trackers
 
 // A tracker's login done by a person in the server's own browser (Settings → Трекеры → «Войти в браузере»): the
-// server opens the site's login page in its Chromium, the client shows the page as pictures and sends back the
-// person's clicks and typing; they log in themselves — a captcha, Google's pictures — and the session the site gives
-// that browser stays with the server, with the browser's User-Agent: the address and the browser the site let in
-// are the ones that search afterwards. The browser keeps to the tracker's site; it closes after a few idle minutes.
+// server opens the site's login page in its Firefox (firefox.go), the client shows the screen as pictures and sends
+// back the person's clicks and typing — as the X server's own mouse and keyboard (xtest.go), nothing drives the page;
+// they log in themselves — a captcha, Google's pictures — and the session the site gives that browser stays with the
+// server, with the browser's User-Agent: the address and the browser the site let in are the ones that search
+// afterwards. Whether they are in is asked of the site by the server itself, with the browser's cookies, each time
+// they change. The browser keeps to the tracker's site; it closes after a few idle minutes.
 //
 //	POST /m/trackers/{tracker}/browser            -> {"token", "width", "height"}   a browser on the login page
 //	GET  /m/trackers/{tracker}/browser/frame?token=  the page now (JPEG)
@@ -14,14 +16,18 @@ package trackers
 //	POST /m/trackers/{tracker}/browser/close      {"token"}
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/base64"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"image/jpeg"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -37,12 +43,28 @@ const (
 )
 
 type remote struct {
-	ch            *chrome
+	fx            *firefox
+	x             *xScreen // its screen, dialled at the first need
+	a             *acct
 	tracker, user string
 	site          *url.URL
 	login         string
 	seen          time.Time
 	mu            sync.Mutex
+	cookieSig     string // the browser's cookies as last asked about
+	in            bool   // the site's answer then: logged in
+}
+
+// screen: the browser's screen (under x.mu)
+func (x *remote) screen() (*xScreen, error) {
+	if x.x == nil {
+		s, err := dialX(x.fx.display)
+		if err != nil {
+			return nil, err
+		}
+		x.x = s
+	}
+	return x.x, nil
 }
 
 var remotes = struct {
@@ -90,7 +112,12 @@ func closeRemote(token string) {
 	delete(remotes.m, token)
 	remotes.Unlock()
 	if x != nil {
-		x.ch.stop()
+		x.mu.Lock()
+		if x.x != nil {
+			x.x.Close()
+		}
+		x.mu.Unlock()
+		x.fx.stop()
 	}
 }
 
@@ -118,9 +145,7 @@ func reserveRemote(user string) bool {
 	for k, x := range remotes.m {
 		if x.user == user {
 			delete(remotes.m, k)
-			if x.ch != nil {
-				go x.ch.stop()
-			}
+			go x.fx.stop()
 		}
 	}
 	if remotes.starting[user] || len(remotes.m)+len(remotes.starting) >= remoteMax {
@@ -147,52 +172,56 @@ func (m *Module) handleRemoteStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer releaseRemote(a.user)
-	life, cancel := context.WithTimeout(context.Background(), remoteLife)
-	ch, err := startChrome(life, remoteW, remoteH)
-	if err != nil {
-		cancel()
-		core.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+	ff, ok := serverFirefox()
+	if !ok {
+		core.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": errNoBrowser.Error()})
 		return
 	}
-	stop := ch.stop
-	var once sync.Once
-	ch.stop = func() { once.Do(func() { stop(); cancel() }) }
 	site := a.s.Base
 	login := site.String()
 	if p := loginPaths[t.ID()]; p != "" {
 		login = a.s.URL(p)
 	}
-	ctx, done := context.WithTimeout(r.Context(), 30*time.Second)
-	defer done()
-	if err := ch.c.call(ctx, ch.page, "Page.navigate", map[string]any{"url": login}, nil); err != nil {
-		ch.stop()
-		core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": "сайт не открылся: " + err.Error()})
+	life, cancel := context.WithTimeout(context.Background(), remoteLife)
+	fx, err := startFirefox(life, ff.path, ff.ua, remoteW, remoteH, login)
+	if err != nil {
+		cancel()
+		core.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 		return
 	}
-	ch.c.waitFor(ctx, ch.page, `document.readyState === 'complete'`, 15*time.Second)
+	stop := fx.stop
+	var once sync.Once
+	fx.stop = func() { once.Do(func() { stop(); cancel() }) }
 	b := make([]byte, 12)
 	rand.Read(b)
 	token := hex.EncodeToString(b)
 	remotes.Lock()
-	remotes.m[token] = &remote{ch: ch, tracker: t.ID(), user: a.user, site: site, login: login, seen: time.Now()}
+	remotes.m[token] = &remote{fx: fx, a: a, tracker: t.ID(), user: a.user, site: site, login: login, seen: time.Now()}
 	remotes.Unlock()
-	go func() { <-ch.stopped; closeRemote(token) }() // its life ended: gone from the list
+	go func() { <-fx.exited; closeRemote(token) }() // its life ended: gone from the list
 	t.log.Info("a browser for a login opened", "user", a.user)
 	core.WriteJSON(w, 200, map[string]any{"token": token, "width": remoteW, "height": remoteH})
 }
 
-// keepOnSite: the page left the tracker's site (a link elsewhere): back to the login page
-func (x *remote) keepOnSite(ctx context.Context) string {
-	var href string
-	x.ch.c.eval(ctx, x.ch.page, `location.href`, &href)
+// keepOnSite: the page left the tracker's site (a link elsewhere): back (a new tab closed, else the browser's Back)
+// — the address read from the session Firefox keeps of itself (under x.mu)
+func (x *remote) keepOnSite() string {
+	href, tabs := x.fx.pageURL()
 	u, err := url.Parse(href)
-	if err != nil || href == "about:blank" {
+	if err != nil || href == "" || href == "about:blank" {
 		return href
 	}
 	host := strings.TrimPrefix(u.Hostname(), "www.")
 	site := strings.TrimPrefix(x.site.Hostname(), "www.")
-	if host != site && !strings.HasSuffix(host, "."+site) {
-		x.ch.c.call(ctx, x.ch.page, "Page.navigate", map[string]any{"url": x.login}, nil)
+	if host == site || strings.HasSuffix(host, "."+site) {
+		return href
+	}
+	if s, err := x.screen(); err == nil {
+		if tabs > 1 {
+			s.chord(xKeyControl, 'w')
+		} else {
+			s.chord(xKeyAlt, xKeyLeft)
+		}
 	}
 	return href
 }
@@ -207,29 +236,53 @@ func (m *Module) handleRemoteFrame(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "закрыт", http.StatusGone)
 		return
 	}
-	ctx, done := context.WithTimeout(r.Context(), 15*time.Second)
-	defer done()
 	x.mu.Lock()
-	x.keepOnSite(ctx)
-	var shot struct {
-		Data string `json:"data"`
+	x.keepOnSite()
+	var img bytes.Buffer
+	scr, err := x.screen()
+	if err == nil {
+		shot, e := scr.shot()
+		if err = e; err == nil {
+			err = jpeg.Encode(&img, shot, &jpeg.Options{Quality: 70})
+		}
 	}
-	err := x.ch.c.call(ctx, x.ch.page, "Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 70}, &shot)
 	x.mu.Unlock()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	img, _ := base64.StdEncoding.DecodeString(shot.Data)
 	w.Header().Set("Content-Type", "image/jpeg")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Write(img)
+	w.Write(img.Bytes())
 }
 
-// loggedInJS: a page of a logged-in user — a way out of the account on it (a link, or a script's: RuTracker and PornoLab
-// post it from onclick) or the user's name where a guest has none
-const loggedInJS = `!!document.querySelector('a[href*="logout"], a[href*="logoff"], a[href*="exit.php"], a[href*="my_logout"], ` +
-	`a[onclick*="logout"], #logged-in-username')`
+// loggedInHTML: a page of a logged-in user — a way out of the account on it (a link, or a script's: RuTracker and
+// PornoLab post it from onclick) or the user's name where a guest has none
+var loggedInHTML = regexp.MustCompile(`(?i)href="[^"]*(logout|logoff|exit\.php|my_logout)|onclick="[^"]*logout|id="logged-in-username"`)
+
+// loggedIn: whether the browser's session is a logged-in one — asked of the site by the server itself (a session of
+// its own with the browser's cookies and User-Agent), again only when the cookies changed (under x.mu)
+func (x *remote) loggedIn(ctx context.Context) ([]*http.Cookie, bool) {
+	cookies := profileCookies(ctx, x.fx.dir, x.site.Hostname())
+	h := sha256.New()
+	for _, c := range cookies {
+		io.WriteString(h, c.Name+"="+c.Value+";")
+	}
+	sig := hex.EncodeToString(h.Sum(nil))
+	if sig == x.cookieSig || len(cookies) == 0 {
+		return cookies, x.in
+	}
+	x.cookieSig = sig
+	probe := x.a.s.forUser("browser-login", Account{UserAgent: x.fx.ua})
+	probe.jar.SetCookies(x.site, cookies)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, x.site.String(), nil)
+	if err != nil {
+		return cookies, false
+	}
+	_, body, err := probe.do(req)
+	x.in = err == nil && loggedInHTML.Match(body)
+	return cookies, x.in
+}
 
 func (m *Module) handleRemoteState(w http.ResponseWriter, r *http.Request) {
 	t, a, ok := m.remoteSide(w, r)
@@ -241,13 +294,11 @@ func (m *Module) handleRemoteState(w http.ResponseWriter, r *http.Request) {
 		core.WriteJSON(w, http.StatusGone, map[string]string{"error": "браузер закрыт"})
 		return
 	}
-	ctx, done := context.WithTimeout(r.Context(), 10*time.Second)
+	ctx, done := context.WithTimeout(r.Context(), 15*time.Second)
 	defer done()
 	x.mu.Lock()
-	var in bool
-	x.ch.c.eval(ctx, x.ch.page, loggedInJS, &in)
-	var href string
-	x.ch.c.eval(ctx, x.ch.page, `location.href`, &href)
+	_, in := x.loggedIn(ctx)
+	href, _ := x.fx.pageURL()
 	x.mu.Unlock()
 	core.WriteJSON(w, 200, map[string]any{"logged_in": in, "url": href})
 }
@@ -275,49 +326,54 @@ func (m *Module) handleRemoteInput(w http.ResponseWriter, r *http.Request) {
 		core.WriteJSON(w, http.StatusGone, map[string]string{"error": "браузер закрыт"})
 		return
 	}
-	ctx, done := context.WithTimeout(r.Context(), 10*time.Second)
-	defer done()
-	c, p := x.ch.c, x.ch.page
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	scr, err := x.screen()
+	if err != nil {
+		core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
 	switch req.Type {
 	case "click":
-		c.call(ctx, p, "Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": req.X, "y": req.Y}, nil)
-		c.call(ctx, p, "Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": req.X, "y": req.Y, "button": "left", "clickCount": 1}, nil)
-		c.call(ctx, p, "Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": req.X, "y": req.Y, "button": "left", "clickCount": 1}, nil)
+		if req.X < 0 || req.Y < 0 || req.X >= remoteW || req.Y >= remoteH {
+			core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "мимо страницы"})
+			return
+		}
+		err = scr.move(req.X, req.Y)
+		if err == nil {
+			time.Sleep(30 * time.Millisecond)
+			if err = scr.down(); err == nil {
+				time.Sleep(60 * time.Millisecond)
+				err = scr.up()
+			}
+		}
+		if err == nil {
+			err = scr.sync()
+		}
 	case "text":
 		if len(req.Text) > 500 {
 			req.Text = req.Text[:500]
 		}
-		c.call(ctx, p, "Input.insertText", map[string]any{"text": req.Text}, nil)
+		err = scr.typeText(req.Text)
 	case "key":
-		k, ok := remoteKeys[req.Key]
+		ks, ok := xKeys[req.Key]
 		if !ok {
 			core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown key"})
 			return
 		}
-		down := map[string]any{"type": "keyDown", "key": req.Key, "code": k.code, "windowsVirtualKeyCode": k.vk, "nativeVirtualKeyCode": k.vk}
-		if req.Key == "Enter" {
-			down["text"] = "\r"
-		}
-		c.call(ctx, p, "Input.dispatchKeyEvent", down, nil)
-		c.call(ctx, p, "Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": req.Key, "code": k.code, "windowsVirtualKeyCode": k.vk, "nativeVirtualKeyCode": k.vk}, nil)
+		err = scr.typeSym(ks)
 	case "scroll":
-		c.call(ctx, p, "Input.dispatchMouseEvent", map[string]any{"type": "mouseWheel", "x": remoteW / 2, "y": remoteH / 2, "deltaX": 0, "deltaY": req.DY}, nil)
+		n := min(max(int(math.Abs(req.DY))/100, 1), 15)
+		err = scr.wheel(req.DY > 0, n)
 	default:
 		core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "bad type"})
 		return
 	}
+	if err != nil {
+		core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
 	core.WriteJSON(w, 200, map[string]any{})
-}
-
-var remoteKeys = map[string]struct {
-	code string
-	vk   int
-}{
-	"Enter": {"Enter", 13}, "Backspace": {"Backspace", 8}, "Tab": {"Tab", 9}, "Escape": {"Escape", 27},
-	"ArrowLeft": {"ArrowLeft", 37}, "ArrowUp": {"ArrowUp", 38}, "ArrowRight": {"ArrowRight", 39}, "ArrowDown": {"ArrowDown", 40},
-	"Delete": {"Delete", 46},
 }
 
 func (m *Module) handleRemoteDone(w http.ResponseWriter, r *http.Request) {
@@ -338,15 +394,10 @@ func (m *Module) handleRemoteDone(w http.ResponseWriter, r *http.Request) {
 	ctx, done := context.WithTimeout(r.Context(), 20*time.Second)
 	defer done()
 	x.mu.Lock()
-	var in bool
-	x.ch.c.eval(ctx, x.ch.page, loggedInJS, &in)
-	cookies, err := x.ch.cookies(ctx, x.site.String())
-	ua := x.ch.ua
+	x.cookieSig = "" // asked again now, whatever was answered before
+	cookies, in := x.loggedIn(ctx)
+	ua := x.fx.ua
 	x.mu.Unlock()
-	if err != nil {
-		core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-		return
-	}
 	if (!in && !req.Force) || len(cookies) == 0 {
 		core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "сайт ещё не пустил — войдите на странице и нажмите снова"})
 		return

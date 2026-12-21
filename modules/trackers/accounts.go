@@ -90,7 +90,7 @@ func (t *Tracker) accountView(ctx context.Context) accountView {
 	st := t.Status()
 	v := accountView{ID: t.ID(), Name: t.info.Name, Private: t.private(), Login: login,
 		Username: acc.Username, PasswordSet: acc.Password != "", CookieSet: acc.Cookie != "", UserAgent: acc.UserAgent,
-		Freeleech: t.info.Freeleech, FLOnly: t.flOnlyFor(ctx), Browser: t.private() && chromePath() != "", Enabled: t.onFor(ctx),
+		Freeleech: t.info.Freeleech, FLOnly: t.flOnlyFor(ctx), Browser: t.private() && hasFirefox(), Enabled: t.onFor(ctx),
 		Adult: t.Adult(), Healthy: st.Healthy, Error: st.LastError, Own: a != t.own && !t.shared(ctx),
 		Site: t.s.Base.String(), Mirrors: mirrors[t.ID()]}
 	if a == t.own && t.lent(ctx) {
