@@ -416,6 +416,59 @@ func TestKids(t *testing.T) {
 	}
 }
 
+// A children's device: whoever uses it is a children's profile there; out of it takes the PIN (or an admin elsewhere).
+func TestKidsDevice(t *testing.T) {
+	_, h := testAuth(t)
+	const nginx, home, outside = "192.168.1.2", "192.168.1.50", "203.0.113.7"
+	boss := call(h, "POST", "/api/auth/setup", `{"name":"boss","password":"secret-1"}`, nginx, home, nil).Result().Cookies()
+	tab := call(h, "POST", "/api/auth/login", `{"name":"boss","password":"secret-1"}`, nginx, outside, nil).Result().Cookies()
+	call(h, "GET", "/api/auth", "", nginx, outside, tab) // the device is noted
+	id := ""
+	for _, c := range tab {
+		if c.Name == deviceCookie {
+			id = c.Value
+		}
+	}
+	if id == "" {
+		t.Fatal("no device cookie")
+	}
+	if w := call(h, "POST", "/api/devices/"+id, `{"kids":true,"age":6}`, nginx, outside, tab); w.Code != 400 {
+		t.Fatalf("a children's device before the PIN: %d", w.Code)
+	}
+	call(h, "POST", "/api/users/pin", `{"pin":"2468"}`, nginx, home, boss)
+	if w := call(h, "POST", "/api/devices/"+id, `{"kids":true,"age":6}`, nginx, outside, tab); w.Code != 200 {
+		t.Fatalf("on: %d %s", w.Code, w.Body)
+	}
+	state := call(h, "GET", "/api/auth", "", nginx, outside, tab).Body.String()
+	if !strings.Contains(state, `"kids":true`) || !strings.Contains(state, `"kids_device":true`) || !strings.Contains(state, `"age":6`) ||
+		!strings.Contains(state, `"admin":false`) {
+		t.Fatalf("on the children's device: %s", state)
+	}
+	if w := call(h, "GET", "/api/auth", "", nginx, home, boss); strings.Contains(w.Body.String(), `"kids":true`) {
+		t.Fatalf("the same account elsewhere: %s", w.Body)
+	}
+	if w := call(h, "POST", "/api/devices/"+id, `{"age":12}`, nginx, outside, tab); w.Code != 403 {
+		t.Fatalf("a looser limit without the PIN: %d", w.Code)
+	}
+	if w := call(h, "POST", "/api/devices/"+id, `{"age":0}`, nginx, outside, tab); w.Code != 200 {
+		t.Fatalf("a stricter limit: %d", w.Code)
+	}
+	if w := call(h, "POST", "/api/devices/"+id, `{"kids":false,"pin":"1111"}`, nginx, outside, tab); w.Code != 403 {
+		t.Fatalf("off with a wrong PIN: %d", w.Code)
+	}
+	if w := call(h, "POST", "/api/devices/"+id, `{"kids":false,"pin":"2468"}`, nginx, outside, tab); w.Code != 200 {
+		t.Fatalf("off with the PIN: %d %s", w.Code, w.Body)
+	}
+	if w := call(h, "GET", "/api/auth", "", nginx, outside, tab); strings.Contains(w.Body.String(), `"kids":true`) {
+		t.Fatalf("off: %s", w.Body)
+	}
+	// an admin on another device turns it off without the PIN
+	call(h, "POST", "/api/devices/"+id, `{"kids":true}`, nginx, outside, tab)
+	if w := call(h, "POST", "/api/devices/"+id, `{"kids":false}`, nginx, home, boss); w.Code != 200 {
+		t.Fatalf("off by an admin elsewhere: %d %s", w.Code, w.Body)
+	}
+}
+
 // TestTicketPath: a module's ticketed path is open to a request with a ticket only — its handler checks it
 func TestTicketPath(t *testing.T) {
 	TicketPath("/m/test-ticket/")

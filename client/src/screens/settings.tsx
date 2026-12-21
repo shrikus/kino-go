@@ -1074,6 +1074,12 @@ export function Settings({ section, active = true }: { section?: SettingsSection
               onClick={() => api.authLogout().then(() => location.reload())} />
           ) : null}
           {toAdmin('users', 'Все пользователи, их трекеры и устройства; заявки через Telegram')}
+          {auth.user.kids_device ? (
+            <Param name={'Детское устройство · до ' + (auth.user.age ?? 12) + '+'} descr="Выключить — нужен родительский PIN"
+              onClick={() => setAsk({ kind: 'pin', hint: 'Выключить детский режим этого устройства',
+                then: (pin) => api.thisDevice().then((d) => api.setDevice(d.id, { kids: false, pin })).then(() => { location.reload(); return '' },
+                  (e) => String(e.message || e)) })} />
+          ) : null}
 
         </div>
       ) : <Spinner />}

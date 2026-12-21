@@ -1431,6 +1431,7 @@ html.theme-light {
 .dev__tags { flex: none; display: flex; gap: 0.35rem; flex-wrap: wrap; justify-content: flex-end; max-width: 50%; }
 .dev__tag { font-size: 0.75rem; font-weight: 700; padding: 0.15rem 0.5rem; border-radius: 0.35rem; background: var(--surface2); color: var(--muted); white-space: nowrap; }
 .dev__tag--off { background: rgba(242, 194, 48, 0.18); color: var(--accent-text); }
+.dev__tag--kids { background: #66bb6a; color: #0e1014; }
 .devw { display: flex; flex-direction: column; gap: 0.7rem; width: 100%; }
 .devw__row { display: flex; align-items: center; gap: 1rem; padding: 0.5rem 0; border-top: 1px solid var(--surface2); }
 .devw__label { width: 7rem; flex: none; color: var(--muted); font-size: 0.85rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }

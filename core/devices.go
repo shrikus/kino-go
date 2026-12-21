@@ -7,6 +7,10 @@ package core
 // client keeps them as one JSON document (the server does not read it), so a user can set a box up from a laptop,
 // and a new device can take over another's.
 //
+// A device can be a children's one: whoever uses it (a parent's account, the home network's pass, a guest) is a
+// children's profile there — the device, not the account, is the child's (a tablet, a box in the nursery). Turning it
+// off takes the parents' PIN (or an admin elsewhere).
+//
 // A device's users see it in their list and can rename it, change its settings, copy another device's settings onto
 // it, or unlink it: its session ends, it asks for a name and a password again (at home too: the home network's pass
 // stops for it until somebody logs in there).
@@ -15,7 +19,10 @@ package core
 //	PUT  /api/device                 {"settings"}  this device's settings (up to 256 KB)
 //	GET  /api/devices[?all=1]        [{id, name, auto, ip, seen, users, current, settings}]  the user's devices
 //	                                 (all=1: everybody's, for admins — they set up anybody's: a parent's box)
-//	POST /api/devices/{id}           {"name"?, "settings"?, "copy_from"?}  change one of the user's devices
+//	POST /api/devices/{id}           {"name"?, "settings"?, "copy_from"?, "kids"?, "age"?, "pin"?}  change one of the
+//	                                 user's devices; kids: a children's device (anybody on it sees what a children's
+//	                                 profile of that age sees) — turning it off or changing its age takes an admin
+//	                                 (not on a children's device) or the parents' PIN
 //	POST /api/devices/{id}/unlink    {"user"?, "pin"?}  log the user (an admin: any user) out of the device (from a
 //	                                 children's profile: with the parents' PIN)
 
@@ -45,8 +52,10 @@ type Device struct {
 	IP       string           `json:"ip"`
 	Created  int64            `json:"created"`
 	Seen     int64            `json:"seen"`
-	Users    map[string]int64 `json:"users"`             // who uses it: when they were last seen on it
-	NoHome   bool             `json:"no_home,omitempty"` // unlinked: the home network's pass does not apply to it
+	Users    map[string]int64 `json:"users"`              // who uses it: when they were last seen on it
+	NoHome   bool             `json:"no_home,omitempty"`  // unlinked: the home network's pass does not apply to it
+	Kids     bool             `json:"kids,omitempty"`     // a children's device: whoever uses it sees children's things only
+	KidsAge  int              `json:"kids_age,omitempty"` // its age limit, as User.KidsAge: -1 (0+), 6, 12, 16 (none set: 12)
 	Settings json.RawMessage  `json:"settings,omitempty"`
 }
 
@@ -155,7 +164,7 @@ func (a *Auth) loadDevices(ctx context.Context) {
 		var d Device
 		if json.Unmarshal(b, &d) == nil && d.ID != "" {
 			// a one-off client (a script, a health check): one visit, nothing of its own — forgotten after a day
-			if d.Name == "" && d.Settings == nil && d.Seen-d.Created < 60 && time.Since(time.Unix(d.Seen, 0)) > 24*time.Hour {
+			if d.Name == "" && d.Settings == nil && !d.Kids && d.Seen-d.Created < 60 && time.Since(time.Unix(d.Seen, 0)) > 24*time.Hour {
 				a.store.DeleteKV(ctx, "device/"+d.ID)
 				continue
 			}
@@ -309,11 +318,14 @@ type deviceView struct {
 	Seen     int64           `json:"seen"`
 	Users    []string        `json:"users"`
 	Current  bool            `json:"current"`
+	Kids     bool            `json:"kids,omitempty"`
+	Age      int             `json:"age,omitempty"` // a children's device's age limit (0 — 0+)
 	Settings json.RawMessage `json:"settings,omitempty"`
 }
 
 func viewDevice(d Device, current string, settings bool) deviceView {
-	v := deviceView{ID: d.ID, Name: d.Name, Auto: d.Auto, Kind: d.Kind, IP: d.IP, Seen: d.Seen, Current: d.ID == current, Users: []string{}}
+	v := deviceView{ID: d.ID, Name: d.Name, Auto: d.Auto, Kind: d.Kind, IP: d.IP, Seen: d.Seen, Current: d.ID == current, Users: []string{},
+		Kids: d.Kids, Age: kidsAgeOf(d.KidsAge)}
 	if v.Name == "" {
 		v.Name = d.Auto
 	}
@@ -358,6 +370,7 @@ func (a *Auth) deviceRoutes(mux *http.ServeMux) {
 		if d := a.device(id); d != nil {
 			v := viewDevice(*d, id, true)
 			out["name"], out["auto"], out["settings"] = v.Name, v.Auto, d.Settings
+			out["kids"], out["age"] = v.Kids, v.Age
 			// a guest keeps settings on the device itself (they cannot be saved here): what a user left on the box
 			// is not handed back to overwrite them
 			if who, _ := ViewerOf(r.Context()); who.Name == "" || who.Guest {
@@ -424,10 +437,45 @@ func (a *Auth) deviceRoutes(mux *http.ServeMux) {
 			Name     *string
 			Settings json.RawMessage
 			CopyFrom string `json:"copy_from"`
+			Kids     *bool
+			Age      *int
+			Pin      string
 		}
 		if json.NewDecoder(io.LimitReader(r.Body, 300<<10)).Decode(&req) != nil {
 			WriteJSON(w, 400, map[string]string{"error": "bad request"})
 			return
+		}
+		kids, age := d.Kids, d.KidsAge
+		if req.Kids != nil || req.Age != nil {
+			if v.Guest {
+				WriteJSON(w, 403, map[string]string{"error": "войдите своим именем"})
+				return
+			}
+			if req.Kids != nil {
+				kids = *req.Kids
+			}
+			if req.Age != nil {
+				switch *req.Age {
+				case 0:
+					age = -1 // 0+, as opposed to "not chosen"
+				case 6, 12, 16:
+					age = *req.Age
+				default:
+					WriteJSON(w, 400, map[string]string{"error": "возраст — 0, 6, 12 или 16"})
+					return
+				}
+			}
+			if kids && !a.pinSet(r.Context()) {
+				WriteJSON(w, 400, map[string]string{"error": "сначала задайте родительский PIN (Администрирование → Пользователи)"})
+				return
+			}
+			// making a device a children's one needs nothing; out of it, or a looser limit, is leaving it: an admin
+			// (not on a children's device: there the viewer is no admin) or the parents' PIN
+			loosened := d.Kids && (!kids || kidsAgeOf(age) > kidsAgeOf(d.KidsAge))
+			if loosened && !v.Admin && !a.pinOK(r, req.Pin) {
+				WriteJSON(w, 403, map[string]string{"error": "нужен родительский PIN"})
+				return
+			}
 		}
 		var settings json.RawMessage
 		switch {
@@ -455,7 +503,14 @@ func (a *Auth) deviceRoutes(mux *http.ServeMux) {
 			if settings != nil {
 				d.Settings = settings
 			}
+			d.Kids, d.KidsAge = kids, age
+			if !kids {
+				d.KidsAge = 0
+			}
 		})
+		if req.Kids != nil && *req.Kids != d.Kids {
+			a.log.Info("auth: children's device", "device", d.ID, "on", *req.Kids, "by", v.Name)
+		}
 		WriteJSON(w, 200, viewDevice(*nd, deviceOf(r), true))
 	})
 	mux.HandleFunc("POST /api/devices/{id}/unlink", func(w http.ResponseWriter, r *http.Request) {

@@ -142,6 +142,8 @@ type Viewer struct {
 	Guest bool // the guest login (no password, no account of its own: public trackers only, nothing saved)
 	Kids  bool // a children's profile: modules show children's things only
 	Age   int  // a children's profile's age limit (0, 6, 12, 16): films rated above it are not shown
+	// KidsDevice: a children's profile because the device is a children's one (the account itself may be any)
+	KidsDevice bool
 }
 
 // GuestName is the guest login's user name (no real user may take it).
@@ -287,14 +289,37 @@ func (a *Auth) UserByKey(key string) (Viewer, bool) {
 }
 
 func viewer(u *User) Viewer {
-	age := u.KidsAge
+	return Viewer{Name: u.Name, Admin: u.Admin, Key: u.Key, Guest: u.Name == GuestName, Kids: u.Kids, Age: kidsAgeOf(u.KidsAge)}
+}
+
+// kidsAgeOf: an age limit as kept (-1: 0+, 0: not chosen — 12) as modules take it
+func kidsAgeOf(age int) int {
 	switch {
 	case age < 0:
-		age = 0 // 0+
+		return 0
 	case age == 0:
-		age = 12 // not chosen
+		return 12
 	}
-	return Viewer{Name: u.Name, Admin: u.Admin, Key: u.Key, Guest: u.Name == GuestName, Kids: u.Kids, Age: age}
+	return age
+}
+
+// onDevice: the viewer as the request's device makes them — on a children's device a children's profile of the
+// device's age (a children's account keeps its own limit if that is stricter), never an admin
+func (a *Auth) onDevice(r *http.Request, v Viewer) Viewer {
+	id := deviceOf(r)
+	if id == "" {
+		return v
+	}
+	d := a.device(id)
+	if d == nil || !d.Kids {
+		return v
+	}
+	age := kidsAgeOf(d.KidsAge)
+	if !v.Kids || age < v.Age {
+		v.Age = age
+	}
+	v.Kids, v.KidsDevice, v.Admin = true, true, false
+	return v
 }
 
 // pinSet: the parents' PIN is set (an admin sets it; leaving a children's profile takes it)
@@ -474,6 +499,7 @@ func (a *Auth) wrap(next http.Handler) http.Handler {
 			r = r.WithContext(context.WithValue(r.Context(), deviceCtxKey{}, id))
 		}
 		if v, ok := a.who(r); ok {
+			v = a.onDevice(r, v)
 			r = r.WithContext(WithViewer(r.Context(), v))
 			if dev != "" && !v.Guest && strings.HasPrefix(r.URL.Path, "/api/") {
 				a.touch(r, dev, v.Name)
@@ -1097,7 +1123,8 @@ func (a *Auth) routes(mux *http.ServeMux) {
 			if u := a.sessionUser(r); u != nil && u.Name == v.Name {
 				key = v.Key
 			}
-			out["user"] = map[string]any{"name": v.Name, "admin": v.Admin, "key": key, "guest": v.Guest, "avatar": avatar, "kids": v.Kids, "age": v.Age}
+			out["user"] = map[string]any{"name": v.Name, "admin": v.Admin, "key": key, "guest": v.Guest, "avatar": avatar, "kids": v.Kids, "age": v.Age,
+				"kids_device": v.KidsDevice}
 			out["pin"] = a.pinSet(r.Context())
 			out["avatars"] = a.avatars(append(accounts, v.Name))
 		}

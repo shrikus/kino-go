@@ -473,7 +473,7 @@ export interface AuthState {
   hosts?: string[] // the server's names an admin listed (an admin's session only)
   guest: boolean // the guest login is on
   accounts: string[] // the users logged in on this device: switching needs no password
-  user?: { name: string; admin: boolean; key: string /* "" when let in by the home pass (no session of their own) */; guest: boolean; avatar?: string; kids?: boolean; age?: number } // who this device is now
+  user?: { name: string; admin: boolean; key: string /* "" when let in by the home pass (no session of their own) */; guest: boolean; avatar?: string; kids?: boolean; age?: number; kids_device?: boolean /* kids because the device is a children's one */ } // who this device is now
   pin?: boolean // the parents' PIN is set (leaving a children's profile takes it)
   avatars?: Record<string, string> // the pictures of the users above ("style:seed")
 }
@@ -534,6 +534,8 @@ export interface DeviceInfo {
   seen: number
   users: string[]
   current: boolean
+  kids?: boolean // a children's device: whoever uses it sees children's things only
+  age?: number // its age limit (0 — 0+)
   settings?: Record<string, any> | null
 }
 
@@ -565,7 +567,9 @@ export interface TvProg {
 export const api = {
   auth: () => request<AuthState>('/api/auth'),
   devices: (all = false) => get<DeviceInfo[]>('/api/devices' + (all ? '?all=1' : ''), false),
-  setDevice: (id: string, body: { name?: string; settings?: Record<string, any>; copy_from?: string }) => post<DeviceInfo>('/api/devices/' + id, body),
+  setDevice: (id: string, body: { name?: string; settings?: Record<string, any>; copy_from?: string; kids?: boolean; age?: number; pin?: string }) =>
+    post<DeviceInfo>('/api/devices/' + id, body),
+  thisDevice: () => get<{ id: string; kids?: boolean; age?: number }>('/api/device', false),
   unlinkDevice: (id: string, user?: string, pin?: string) => post<{}>(`/api/devices/${id}/unlink`, { user, pin }),
   pairStart: (pin?: string) => post<{ code: string; token: string; expires: number }>('/api/auth/pair', pin ? { pin } : {}),
   pairPoll: (token: string) => get<{ state: 'wait' | 'ok' | 'gone' }>('/api/auth/pair/' + token, false),

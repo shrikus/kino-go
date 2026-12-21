@@ -73,6 +73,7 @@ export function Devices({ me, of, flash }: { me: string; of?: string; flash: (t:
                   <span class="dev__meta">{[d.name !== d.auto ? d.auto : '', ago(d.seen), d.ip, others.length ? 'ещё: ' + others.join(', ') : ''].filter(Boolean).join(' · ')}</span>
                 </span>
                 <span class="dev__tags">
+                  {d.kids ? <span class="dev__tag dev__tag--kids">детское {d.age ?? 12}+</span> : null}
                   {!syncs(d) ? <span class="dev__tag dev__tag--off">без синхронизации</span> : null}
                   {ts ? <span class="dev__tag">свой TorrServer</span> : null}
                   {pls.length ? <span class="dev__tag">ТВ: {pls.length}</span> : null}
@@ -108,6 +109,17 @@ function DeviceWindow({ d, all, of, flash, onChanged, onClose }: {
     onChanged()
     onClose()
   }
+  // a children's device: on (any age) at once; off or a looser age — the server asks for the PIN (an admin
+  // elsewhere: none). This device's catalog changes with it: the page starts over.
+  const [kidsPin, setKidsPin] = useState<{ kids: boolean; age?: number } | null>(null)
+  const setKids = async (kids: boolean, age?: number, pin?: string) => {
+    await api.setDevice(d.id, { kids, age, pin })
+    if (d.current) return location.reload()
+    flash(kids ? 'Детское устройство: до ' + (age ?? d.age ?? 12) + '+' : 'Устройство больше не детское')
+    onChanged()
+  }
+  const kidsTo = (kids: boolean, age?: number) => setKids(kids, age).catch((e) => (needsPin(e) ? setKidsPin({ kids, age }) : fail(e)))
+
   // each step takes the focus (the remote's)
   useEffect(() => {
     const t = setTimeout(() => {
@@ -152,6 +164,20 @@ function DeviceWindow({ d, all, of, flash, onChanged, onClose }: {
             <button class={'chip' + (!sync ? ' chip--on' : '')} data-f tabIndex={-1} onClick={() => sync && save((x) => { x.device_sync = 'off' })}>
               Выкл — остаются на устройстве</button>
           </div>
+          <div class="ucard__label">Детское устройство</div>
+          <div class="ucard__chips">
+            <button class={'chip' + (!d.kids ? ' chip--on' : '')} data-f tabIndex={-1} onClick={() => d.kids && kidsTo(false)}>Нет</button>
+            {[0, 6, 12, 16].map((age) => (
+              <button key={age} class={'chip' + (d.kids && d.age === age ? ' chip--on' : '')} data-f tabIndex={-1}
+                onClick={() => !(d.kids && d.age === age) && kidsTo(true, age)}>{age}+</button>
+            ))}
+          </div>
+          <div class="muted">{d.kids ? 'Кто бы ни вошёл здесь — только мультфильмы и семейное, фильмы до ' + (d.age ?? 12) + '+; выключить — родительский PIN'
+            : 'Любой аккаунт на этом устройстве станет детским профилем: только мультфильмы и семейное'}</div>
+          {kidsPin ? (
+            <PinAsk hint={kidsPin.kids ? 'Поднять возрастное ограничение устройства' : 'Выключить детский режим устройства'} onClose={() => setKidsPin(null)}
+              onPin={(pin) => setKids(kidsPin.kids, kidsPin.age, pin).then(() => '', (e) => String(e.message || e))} />
+          ) : null}
           <div class="devw__row">
             <span class="devw__label">TorrServer</span>
             <span class="devw__value">{ts ? 'Свой: ' + ts : 'Как у пользователя (Настройки → TorrServer)'}</span>
