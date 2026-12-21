@@ -315,9 +315,15 @@ function App({ user }: { user?: AuthState['user'] }) {
           <button class="topbar__icon topbar__mouse topbar__menu" onClick={enterSide} title="Меню"><IconMenu /></button>
           {stack.length > 1 ? <button class="topbar__icon topbar__mouse" onClick={back} title="Назад"><IconArrowBack /></button> : null}
         </div>
-        {/* search over the stack (Back returns); Up from a screen's first line comes here, as in Lampa */}
-        <button class={'topbar__icon topbar__search' + (top.route.name === 'search' ? ' topbar__icon--on' : '')} data-f tabIndex={-1}
-          onClick={() => (top.route.name === 'search' ? null : go({ name: 'search' }))} title="Поиск">
+        {/* search over the stack (Back returns); Up from a screen's first line comes here, as in Lampa. In «Клубничка»
+            (its screens, and a watch screen opened from it) it is the section's own search */}
+        <button class={'topbar__icon topbar__search' + (top.route.name === 'search' || top.route.name === 'adultSearch' ? ' topbar__icon--on' : '')} data-f tabIndex={-1}
+          onClick={() => {
+            const r = top.route
+            const adult = r.name === 'adult' || r.name === 'adultList' || r.name === 'adultCard' || (r.name === 'watch' && !!r.item.adult)
+            if (r.name === 'search' || r.name === 'adultSearch') return
+            go(adult ? { name: 'adultSearch' } : { name: 'search' })
+          }} title={top.route.name.startsWith('adult') ? 'Поиск по «Клубничке»' : 'Поиск'}>
           <IconSearch />
         </button>
         {/* over the stack, as the avatar: Back returns to where the viewer was; next to the search (one step from it) */}

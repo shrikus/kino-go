@@ -9,7 +9,6 @@ import { useAmbient } from '../ui/ambient'
 import { Behind } from '../ui/layer'
 import { Button, Modal, MoreTile, Spinner, Strip } from '../ui/parts'
 import { ErrorView } from '../ui/errors'
-import { IconSearch } from '../ui/icons'
 
 const kindTitle: Record<string, string> = { fresh: 'Свежее на PornoLab', scenes: 'Сцены', jav: 'JAV', movies: 'Фильмы' }
 
@@ -36,7 +35,7 @@ export function AdultTile({ x, onFocus, autofocus }: { x: AdultItem; onFocus?: (
   )
 }
 
-// AdultHome: the section's rows — the tracker's fresh releases ThePornDB knows, then ThePornDB's newest
+// AdultHome: the section's rows (its search is the top bar's magnifier here) — the tracker's fresh releases ThePornDB knows, then ThePornDB's newest
 export function AdultHome({ active }: { active: boolean }) {
   const glow = useAmbient(active)
   const [rows, setRows] = useState<{ id: string; title: string; items: AdultItem[] }[] | null>(null)
@@ -46,10 +45,7 @@ export function AdultHome({ active }: { active: boolean }) {
   }, [])
   return (
     <div class="page adult">
-      <div class="adult__head" data-line>
-        <h1 class="page__title">Клубничка</h1>
-        <Button icon={<IconSearch />} onClick={() => go({ name: 'adultSearch' })}>Поиск</Button>
-      </div>
+      <h1 class="page__title">Клубничка</h1>
       {error ? <ErrorView e={error} /> : !rows ? <Spinner /> : rows.map((r, i) => (
         <Strip key={r.id} title={r.title}>
           {r.items.map((x, n) => <AdultTile key={x.kind + x.id} x={x} autofocus={i === 0 && n === 0} onFocus={(x) => glow(asItem(x))} />)}

@@ -1716,8 +1716,6 @@ html.theme-light {
 /* «Клубничка» (screens/adult.tsx) */
 /* the rows keep their own side padding (as on the home screen): the page's is not added to it */
 .page.adult > .row { margin-left: -3rem; margin-right: -3rem; }
-.adult__head { display: flex; align-items: center; gap: 1.2rem; margin-bottom: 1rem; }
-.adult__head .page__title { margin: 0; }
 .page.adult > .search__input { margin-bottom: 1.2rem; }
 /* a studio found: its logo on a light plate (most are dark on transparent), its name under */
 .adult__studio { flex: 0 0 11rem; display: flex; flex-direction: column; gap: 0.4rem; cursor: pointer; border-radius: 0.6rem; outline: none; }
