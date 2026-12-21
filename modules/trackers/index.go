@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -15,6 +16,10 @@ import (
 // tracker is down; live search stays on top of it for the freshest seeders.
 type Index struct {
 	db *sql.DB
+	// wmu: one write at a time, queued here. SQLite takes one writer; a search writes the master's releases for every
+	// tracker and title at once (~30), and the ones waiting in SQLite's busy wait held connections of the pool (8),
+	// so the searches' reads queued behind them: 6-15 s a search, "database is locked" past the busy timeout
+	wmu sync.Mutex
 }
 
 const indexSchema = `
@@ -72,6 +77,8 @@ func (x *Index) Upsert(ctx context.Context, tracker string, rels []Release) erro
 	if len(rels) == 0 {
 		return nil
 	}
+	x.wmu.Lock()
+	defer x.wmu.Unlock()
 	tx, err := x.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -177,6 +184,8 @@ ORDER BY r.seeders DESC LIMIT ?`, q, tracker, limit)
 // Count returns how many releases of the tracker are indexed.
 // Clear drops every release (the full-text table follows by its trigger), then gives the space back.
 func (x *Index) Clear(ctx context.Context) error {
+	x.wmu.Lock()
+	defer x.wmu.Unlock()
 	if _, err := x.db.ExecContext(ctx, `DELETE FROM trackers_releases`); err != nil {
 		return err
 	}

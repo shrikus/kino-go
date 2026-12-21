@@ -63,6 +63,8 @@ func (x *Index) importChunk(ctx context.Context, rows []syncRow) (int, error) {
 	if len(rows) == 0 {
 		return 0, nil
 	}
+	x.wmu.Lock() // one write at a time (Index.wmu)
+	defer x.wmu.Unlock()
 	tx, err := x.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
