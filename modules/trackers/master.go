@@ -133,6 +133,9 @@ func (x *Index) fromMaster(ctx context.Context, tracker, text string, tm *search
 		_, err = x.importTimed(ctx, rows, tm)
 	}
 	if err != nil {
+		if x.log != nil {
+			x.log.Warn("master's releases not taken", "tracker", tracker, "text", text, "rows", len(rows), "err", err)
+		}
 		asked.Lock()
 		asked.at[key] = time.Now().Add(masterRetry)
 		asked.Unlock()
