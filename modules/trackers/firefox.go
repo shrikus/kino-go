@@ -126,7 +126,8 @@ func firefoxPrefs(proxy, ua string) string {
 		{"browser.safebrowsing.malware.enabled", "false"}, {"browser.safebrowsing.phishing.enabled", "false"},
 		{"extensions.pocket.enabled", "false"}, {"browser.newtabpage.enabled", "false"},
 		{"browser.sessionstore.interval", "1000"},
-		{"browser.tabs.closeWindowWithLastTab", "false"}, // a Ctrl+W on the last tab never ends the browser {"browser.sessionstore.resume_session_once", "false"},
+		{"browser.sessionstore.resume_session_once", "false"},
+		{"browser.tabs.closeWindowWithLastTab", "false"}, // a Ctrl+W on the last tab never ends the browser
 	}
 	var b strings.Builder
 	for _, p := range prefs {

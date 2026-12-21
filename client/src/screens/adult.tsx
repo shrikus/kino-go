@@ -45,7 +45,6 @@ export function AdultHome({ active }: { active: boolean }) {
   }, [])
   return (
     <div class="page adult">
-      <h1 class="page__title">Клубничка</h1>
       {error ? <ErrorView e={error} /> : !rows ? <Spinner /> : rows.map((r, i) => (
         <Strip key={r.id} title={r.title}>
           {r.items.map((x, n) => <AdultTile key={x.kind + x.id} x={x} autofocus={i === 0 && n === 0} onFocus={(x) => glow(asItem(x))} />)}
