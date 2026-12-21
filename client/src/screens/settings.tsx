@@ -985,8 +985,8 @@ export function Settings({ section, active = true }: { section?: SettingsSection
           {accounts.map((a) => (
             <div key={a.id} class="param-row">
               <Param name={a.name}
-                value={!a.enabled ? 'выключен' : a.private && !a.lent && !a.username && !a.cookie_set ? 'нужен вход' : a.healthy ? 'работает' : 'сбоит'}
-                descr={[a.adult ? '18+' : '', !a.private ? 'аккаунт не нужен' : a.lent ? 'аккаунт сервера' : a.username ? 'аккаунт ' + a.username : a.cookie_set ? 'вход по cookie из браузера' : 'аккаунт не задан',
+                value={!a.enabled ? 'выключен' : a.private && !a.lent && !a.username && !a.cookie_set && !a.user_agent ? 'нужен вход' : a.healthy ? 'работает' : 'сбоит'}
+                descr={[a.adult ? '18+' : '', !a.private ? 'аккаунт не нужен' : a.lent ? 'аккаунт сервера' : a.username ? 'аккаунт ' + a.username : a.cookie_set ? 'вход по cookie из браузера' : a.user_agent ? 'вход через браузер сервера' : 'аккаунт не задан',
                   a.own ? 'свой: живой поиск, без общего кеша' : '',
                   a.enabled && !a.healthy && a.error ? a.error : ''].filter(Boolean).join(' · ')}
                 onClick={() => setAsk({ kind: 'tracker', account: a })} />

@@ -47,7 +47,7 @@ export function BrowserLogin({ account, onClose }: { account: TrackerAccount; on
     const t = setInterval(() => {
       if (!token.current || document.hidden) return
       api.remoteState(id, token.current).then((s) => { if (s.logged_in) finish(true) }, (e) => {
-        if ((e as any).status === 410) { token.current = ''; setError('Браузер закрылся (долго без дела) — откройте снова') }
+        if ((e as any).status === 410) { token.current = ''; setError('Браузер сервера закрылся — откройте снова') }
       })
     }, 2000)
     return () => clearInterval(t)

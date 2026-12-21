@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"image/jpeg"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
@@ -36,8 +37,8 @@ import (
 )
 
 const (
-	remoteW, remoteH = 1100, 760
-	remoteIdle       = 5 * time.Minute  // no frame asked for so long: closed
+	remoteW, remoteH = 1280, 720        // a wide screen's shape: on a laptop the page shrinks least
+	remoteIdle       = 10 * time.Minute // no frame asked for so long: closed
 	remoteLife       = 15 * time.Minute // at most
 	remoteMax        = 2                // browsers at once on the server
 )
@@ -51,8 +52,9 @@ type remote struct {
 	login         string
 	seen          time.Time
 	mu            sync.Mutex
-	cookieSig     string // the browser's cookies as last asked about
-	in            bool   // the site's answer then: logged in
+	cookieSig     string    // the browser's cookies as last asked about
+	in            bool      // the site's answer then: logged in
+	backAt        time.Time // when keepOnSite last sent the page back: the session file is a second late
 }
 
 // screen: the browser's screen (under x.mu)
@@ -121,12 +123,15 @@ func closeRemote(token string) {
 	}
 }
 
+var reaping sync.Once // the idle ones closed each minute, from the first browser on
+
 // reapRemotes: the idle and the old ones close
 func reapRemotes() {
 	remotes.Lock()
 	var gone []string
 	for k, x := range remotes.m {
 		if time.Since(x.seen) > remoteIdle {
+			slog.Info("the login browser closed", "module", "trackers", "tracker", x.tracker, "user", x.user, "why", "idle")
 			gone = append(gone, k)
 		}
 	}
@@ -167,6 +172,13 @@ func (m *Module) handleRemoteStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reapRemotes()
+	reaping.Do(func() {
+		go func() {
+			for range time.Tick(time.Minute) {
+				reapRemotes()
+			}
+		}()
+	})
 	if !reserveRemote(a.user) {
 		core.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "браузер сервера сейчас занят — попробуйте через пару минут"})
 		return
@@ -198,7 +210,20 @@ func (m *Module) handleRemoteStart(w http.ResponseWriter, r *http.Request) {
 	remotes.Lock()
 	remotes.m[token] = &remote{fx: fx, a: a, tracker: t.ID(), user: a.user, site: site, login: login, seen: time.Now()}
 	remotes.Unlock()
-	go func() { <-fx.exited; closeRemote(token) }() // its life ended: gone from the list
+	go func() { // its life ended: gone from the list
+		<-fx.exited
+		remotes.Lock()
+		_, open := remotes.m[token]
+		remotes.Unlock()
+		if open { // not closed by us: Firefox went away by itself, or its time ran out
+			why := "Firefox exited"
+			if life.Err() != nil {
+				why = "its time ran out"
+			}
+			t.log.Info("the login browser closed", "user", a.user, "why", why)
+		}
+		closeRemote(token)
+	}()
 	t.log.Info("a browser for a login opened", "user", a.user)
 	core.WriteJSON(w, 200, map[string]any{"token": token, "width": remoteW, "height": remoteH})
 }
@@ -213,9 +238,10 @@ func (x *remote) keepOnSite() string {
 	}
 	host := strings.TrimPrefix(u.Hostname(), "www.")
 	site := strings.TrimPrefix(x.site.Hostname(), "www.")
-	if host == site || strings.HasSuffix(host, "."+site) {
+	if host == site || strings.HasSuffix(host, "."+site) || time.Since(x.backAt) < 3*time.Second {
 		return href
 	}
+	x.backAt = time.Now()
 	if s, err := x.screen(); err == nil {
 		if tabs > 1 {
 			s.chord(xKeyControl, 'w')
