@@ -136,7 +136,7 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 			card.Year = n.Year
 		}
 	}
-	indexFirst := q.Get("from") != "live"
+	indexFirst := q.Get("from") != "live" // from=index: the index's answer alone, no live search after it
 	var sources []source.Source
 	for _, s := range m.h.Sources().All() {
 		if s.Kind() == source.Torrent && !source.HasTag(s, "adult") {
@@ -182,7 +182,7 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 	search(indexFirst)
 	out := m.rankItems(items, card, prefs, base, key)
 	live := false
-	if indexFirst && !anyMatch(out) { // the index knows none of it (a new title): the trackers live
+	if indexFirst && !anyMatch(out) && q.Get("from") != "index" { // the index knows none of it (a new title): the trackers live
 		m.h.Log().Info("no match in the index, searching live", "titles", texts, "year", card.Year, "serial", card.Serial,
 			"found", len(out), "ms", time.Since(start).Milliseconds())
 		live = true
