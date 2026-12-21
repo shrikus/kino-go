@@ -879,10 +879,13 @@ html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-s
   .mode-desktop .card__title { font-size: 2rem; }
   .mode-desktop .card__poster { display: none; }
   .mode-desktop .card__top--poster .card__badge--age { display: inline-block; }
-  /* the marks run in the line with the year and the genres, which wraps under them as text (a flex row put the marks
-     on a line of their own and the text, wrapped, under it) */
-  .mode-desktop .card__meta { display: block; line-height: 1.6; }
-  .mode-desktop .card__meta > .card__badge { margin-right: 0.45rem; vertical-align: 0.08em; }
+  /* the marks apart: a row of their own, each on a dark plate of its own (as the ratings), and the year, the genres
+     and the rest on their plate under it (one plate held the marks on a line and the text wrapped under them) */
+  .mode-desktop .card__meta { padding: 0; background: none; gap: 0.4rem; }
+  .mode-desktop .card__meta > .card__badge { padding: 0.15rem 0.5rem; border-color: rgba(255, 255, 255, 0.55);
+    background: rgba(0, 0, 0, 0.45); opacity: 1; }
+  .mode-desktop .card__meta > span:not(.card__badge) { flex-basis: 100%; width: fit-content; max-width: fit-content;
+    box-sizing: border-box; padding: 0.2rem 0.6rem; border-radius: 0.45rem; background: rgba(0, 0, 0, 0.45); }
   .mode-desktop .seasons { padding: 0 1rem; }
   /* narrow: quality with the numbers under it in one column at the left, the rest beside it */
   .mode-desktop .release { grid-template-columns: 5.4rem minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 0.5rem 0.9rem; padding: 0.8rem 0.9rem; align-items: start; }
