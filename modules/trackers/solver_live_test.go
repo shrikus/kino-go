@@ -16,13 +16,14 @@ import (
 
 // The server's browser passes a real Cloudflare check, and the server's own client gets in with what it hands back
 // (a live test, on a server with Chromium: KINO_SOLVE_URL=https://rutracker.net/forum/tracker.php go test -run
-// TestSolveLive ./modules/trackers; Pornolab's gate: KINO_SOLVE_URL=https://pornolab.cc/forum/challenge.php)
+// TestSolveLive ./modules/trackers; Pornolab's gate: KINO_SOLVE_URL=https://pornolab.cc/forum/challenge.php
+// KINO_SOLVE_CHECK=https://pornolab.cc/forum/tracker.php)
 func TestSolveLive(t *testing.T) {
 	target := os.Getenv("KINO_SOLVE_URL")
 	if target == "" {
 		t.Skip("KINO_SOLVE_URL not set")
 	}
-	cs := newChromeSolver(slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	cs := newSolver(slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	if cs == nil {
 		t.Fatal("no Chromium")
 	}
@@ -49,7 +50,11 @@ func TestSolveLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.useBrowser(context.Background(), ua, cookies)
-	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, target, nil)
+	check := target // KINO_SOLVE_CHECK: a page to check with instead (a gate's own page shows the gate always)
+	if c := os.Getenv("KINO_SOLVE_CHECK"); c != "" {
+		check = c
+	}
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, check, nil)
 	resp, body, err := s.do(req)
 	if err != nil {
 		t.Fatal(err)

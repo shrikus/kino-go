@@ -104,7 +104,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	solver := newChromeSolver(h.Log()) // Cloudflare's checks passed in the server's own browser (solver.go)
+	solver := newSolver(h.Log()) // the checks in front of sites passed in the server's own browser (firefox.go)
 	for id := range m.cfg.Trackers {
 		if _, ok := drivers[id]; !ok {
 			h.Log().Warn("no driver for tracker", "tracker", id)

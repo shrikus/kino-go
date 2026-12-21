@@ -1,5 +1,6 @@
-# KinoGo in one image: the server (Go, static, the web client built in), Chromium on a virtual screen (the trackers
-# behind Cloudflare, the logins behind «Я не робот») and ffmpeg for browsers that cannot play AC3/DTS.
+# KinoGo in one image: the server (Go, static, the web client built in), Firefox on a virtual screen (the checks in
+# front of trackers: Cloudflare's, Pornolab's gate), Chromium (the logins behind «Я не робот») and ffmpeg for
+# browsers that cannot play AC3/DTS.
 #   docker build -t kino-go .        (or use install/docker-compose.yml)
 # Config /etc/kino/kino.json (install/kino.docker.json by default), data in the /data volume.
 #
@@ -35,14 +36,15 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X kino-go/core.Version=${V
 
 FROM debian:trixie-slim
 WORKDIR /app
-# Out of what Chromium pulls: Mesa's GPU drivers with the LLVM they need (~195 MB; Chromium runs with --disable-gpu)
+# Out of what the browsers pull: Mesa's GPU drivers with the LLVM they need (~195 MB; Chromium runs with --disable-gpu,
+# Firefox draws without them and passes Turnstile so)
 # and GNOME's icons; they go out with --force-depends (Mesa's libraries want its own exact version: a dummy package
 # would need one every Debian update), so apt in the image sees them missing — the image is never updated inside.
-# Chromium and a virtual screen, ffmpeg (the remux), dumb-init (reaps Chromium's processes); the user uid 1000 as the
+# Firefox, Chromium and a virtual screen, ffmpeg (the remux), dumb-init (reaps the browsers' processes); the user uid 1000 as the
 # earlier images' (a /data volume made by them stays writable)
 RUN apt-get update -qq \
- && apt-get install -y -qq --no-install-recommends chromium chromium-common xvfb xauth dumb-init procps \
-      curl ffmpeg ca-certificates tzdata >/dev/null \
+ && apt-get install -y -qq --no-install-recommends firefox-esr chromium chromium-common xvfb xauth dumb-init \
+      procps curl ffmpeg ca-certificates tzdata fonts-liberation >/dev/null \
  && dpkg --purge --force-depends mesa-libgallium adwaita-icon-theme $(dpkg-query -W -f='${Package} ' 'libllvm*' 'libz3-*') >/dev/null \
  && rm -rf /var/lib/apt/lists/* /usr/lib/*-linux-gnu/libmfxhw* /usr/lib/*-linux-gnu/mfx \
  && useradd -u 1000 --home-dir /app --shell /bin/sh kino \

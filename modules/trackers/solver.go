@@ -133,9 +133,14 @@ func (cs *chromeSolver) solve(ctx context.Context, target string) ([]*http.Cooki
 	}
 }
 
+// gateCookie: the cookie Pornolab's own gate (challenge.php, Turnstile) lets a browser in with, ~2 h; gateLeftover: the
+// mark an expired one leaves, which keeps the gate up whatever gate cookie comes after it
+const gateCookie, gateLeftover = "pl_gate", "plg_no"
+
+// hasClearance: the cookie a passed check leaves — Cloudflare's, or a site gate's
 func hasClearance(cs []*http.Cookie) bool {
 	for _, c := range cs {
-		if c.Name == "cf_clearance" {
+		if c.Name == "cf_clearance" || c.Name == gateCookie {
 			return true
 		}
 	}

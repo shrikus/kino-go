@@ -246,6 +246,9 @@ func (s *Session) Do(req *http.Request) (*http.Response, []byte, error) {
 }
 
 func isChallenge(resp *http.Response, body []byte) bool {
+	if resp.StatusCode == 429 { // a site's own gate with Turnstile (Pornolab's challenge.php: too many pages an hour)
+		return bytes.Contains(body, []byte("challenges.cloudflare.com/turnstile"))
+	}
 	if resp.StatusCode != 403 && resp.StatusCode != 503 {
 		return false
 	}
@@ -272,6 +275,11 @@ func (s *Session) solve(ctx context.Context, u string) error {
 	}
 	target, _ := url.Parse(u)
 	s.jar.SetCookies(target, cookies)
+	for _, c := range cookies {
+		if c.Name == gateCookie {
+			s.dropCookie(gateLeftover)
+		}
+	}
 	s.mu.Lock()
 	s.ua = ua
 	s.mu.Unlock()
@@ -447,11 +455,29 @@ func (s *Session) loadCookies(ctx context.Context) {
 	s.mu.Unlock()
 }
 
-// clearCookies drops the session before a login; Cloudflare clearance cookies are kept.
+// dropCookie: one cookie out of the jar, whatever its domain
+func (s *Session) dropCookie(name string) {
+	var keep []*http.Cookie
+	found := false
+	for _, c := range s.jar.Cookies(s.Base) {
+		if c.Name == name {
+			found = true
+			continue
+		}
+		keep = append(keep, &http.Cookie{Name: c.Name, Value: c.Value, Path: "/"})
+	}
+	if found {
+		s.jar.reset()
+		s.jar.SetCookies(s.Base, keep)
+	}
+}
+
+// clearCookies drops the session before a login; Cloudflare's clearance and a site gate's cookie are kept (without the
+// gate's, the login's POST meets the gate).
 func (s *Session) clearCookies(ctx context.Context) {
 	var keep []*http.Cookie
 	for _, c := range s.jar.Cookies(s.Base) {
-		if strings.HasPrefix(c.Name, "cf_") || strings.HasPrefix(c.Name, "__cf") {
+		if strings.HasPrefix(c.Name, "cf_") || strings.HasPrefix(c.Name, "__cf") || c.Name == gateCookie {
 			keep = append(keep, &http.Cookie{Name: c.Name, Value: c.Value, Path: "/"})
 		}
 	}
