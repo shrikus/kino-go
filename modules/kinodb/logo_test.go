@@ -5,10 +5,11 @@ import (
 	"testing"
 )
 
-// the card's logo: Kinopoisk's when there is one, else the TMDB logo kinoapi keeps
+// the card's logo: the TMDB logo kinoapi keeps when there is one, else Kinopoisk's
 func TestCardLogo(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
-		{`{"logo":"https://avatars.mds.yandex.net/get-ott/1/2/orig","tmdbLogo":"https://image.tmdb.org/t/p/original/l.png"}`, "ya:get-ott/1/2/orig"},
+		{`{"logo":"https://avatars.mds.yandex.net/get-ott/1/2/orig","tmdbLogo":"https://image.tmdb.org/t/p/original/l.png"}`, "/l.png"},
+		{`{"logo":"https://avatars.mds.yandex.net/get-ott/1/2/orig"}`, "ya:get-ott/1/2/orig"},
 		{`{"tmdbLogo":"https://image.tmdb.org/t/p/original/l.png"}`, "/l.png"},
 		{`{}`, ""},
 	} {

@@ -279,8 +279,9 @@ func (t *apiTitle) card() Card {
 	c.KPAge = max(c.KPAge, 0)
 	c.GenreIDs, c.Adult = genreIDsOf(t.Genres), adultOf(t.Genres)
 	im := t.Images
-	// Kinopoisk's logo first; else TMDB's, which kinoapi keeps (the card then does not wait on TMDB for it)
-	c.Poster, c.Backdrop, c.Logo = img(im.Poster), img(im.Backdrop), img(first(im.Logo, im.TMDBLogo))
+	// TMDB's logo first (kinoapi keeps it: the card does not wait on TMDB for it), in its colours as people put it up;
+	// Kinopoisk's, white and all alike, only for a title TMDB has none of
+	c.Poster, c.Backdrop, c.Logo = img(im.Poster), img(im.Backdrop), img(first(im.TMDBLogo, im.Logo))
 	c.Cover = img(first(im.Cover, im.Kinopoisk.Cover))
 	c.KPPoster, c.KPLogo = img(im.Kinopoisk.Poster), img(im.Kinopoisk.Logo)
 	for _, p := range im.Posters {
