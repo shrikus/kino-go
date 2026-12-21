@@ -12,6 +12,8 @@
 //	GET /m/adult/home                         {"rows": [{id, title, items}]}
 //	GET /m/adult/list?kind=&q=&performer=&site=&page=   {"items", "page", "pages"}; kind: scenes, movies, jav, fresh
 //	GET /m/adult/item/{kind}/{id}             a scene's, a film's or a JAV title's card
+//	GET /m/adult/search?q=                    {"scenes", "movies", "jav": items; "performers": [{id, name, photo}];
+//	                                          "sites": [{id, name, logo}]} — the first page of each, asked at once
 //	GET /m/adult/performer/{id}               a performer: name, photo, bio lines
 //	GET /m/adult/img/{key}                    a picture handed out by this module
 package adult
@@ -29,6 +31,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"kino-go/core"
@@ -76,6 +79,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	r.HandleFunc("GET /home", m.only(m.handleHome))
 	r.HandleFunc("GET /list", m.only(m.handleList))
 	r.HandleFunc("GET /item/{kind}/{id}", m.only(m.handleItem))
+	r.HandleFunc("GET /search", m.only(m.handleSearch))
 	r.HandleFunc("GET /performer/{id}", m.only(m.handlePerformer))
 	r.HandleFunc("GET /img/{key}", m.only(m.handleImg))
 	return nil
@@ -584,4 +588,102 @@ func (m *Module) handleImg(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", http.DetectContentType(data))
 	w.Header().Set("Cache-Control", "private, max-age=2592000")
 	w.Write(data)
+}
+
+// Studio: a studio (ThePornDB's site) found by a search
+type Studio struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+	Logo string `json:"logo,omitempty"`
+}
+
+// searchRow: how many of each kind a search shows (the rest a «Ещё» away)
+const searchRow = 20
+
+// handleSearch: a search across the section — scenes, films, JAV, performers and studios at once; a kind that fails
+// is only empty
+func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
+	t := strings.TrimSpace(r.URL.Query().Get("q"))
+	if t == "" {
+		core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "q"})
+		return
+	}
+	if len(t) > 200 {
+		t = t[:200]
+	}
+	v := url.Values{"q": {t}, "page": {"1"}, "per_page": {strconv.Itoa(searchRow)}}
+	out := map[string]any{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, kind := range []string{"scenes", "movies", "jav"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			items, _, _, err := m.list(r.Context(), kind, v)
+			if err != nil {
+				items = nil
+			}
+			for i := range items {
+				items[i].Kind = kind
+			}
+			mu.Lock()
+			out[kind] = items
+			mu.Unlock()
+		}()
+	}
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		var l struct {
+			Data []tpdbPerson `json:"data"`
+		}
+		people := []Person{}
+		if m.tpdb(r.Context(), "performers", v, listPol, &l) == nil {
+			for _, p := range l.Data {
+				if p.ID == "" || p.Name == "" {
+					continue
+				}
+				photo := p.Face
+				if photo == "" {
+					photo = p.Thumb
+				}
+				if photo == "" {
+					photo = p.Image
+				}
+				people = append(people, Person{ID: p.ID, Name: p.Name, Photo: m.pic(photo)})
+			}
+		}
+		mu.Lock()
+		out["performers"] = people
+		mu.Unlock()
+	}()
+	go func() {
+		defer wg.Done()
+		var l struct {
+			Data []struct {
+				ID      int    `json:"id"`
+				Name    string `json:"name"`
+				Logo    string `json:"logo"`
+				Favicon string `json:"favicon"`
+			} `json:"data"`
+		}
+		sites := []Studio{}
+		if m.tpdb(r.Context(), "sites", v, listPol, &l) == nil {
+			for _, s := range l.Data {
+				if s.ID == 0 || s.Name == "" {
+					continue
+				}
+				logo := s.Logo
+				if logo == "" {
+					logo = s.Favicon
+				}
+				sites = append(sites, Studio{ID: s.ID, Name: s.Name, Logo: m.pic(logo)})
+			}
+		}
+		mu.Lock()
+		out["sites"] = sites
+		mu.Unlock()
+	}()
+	wg.Wait()
+	core.WriteJSON(w, 200, out)
 }

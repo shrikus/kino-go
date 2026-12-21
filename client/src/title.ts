@@ -29,7 +29,7 @@ function screenOf(r: Route): { title: string; path: string } {
     case 'tv': return { title: 'ТВ', path: '/tv' }
     case 'radio': return { title: 'Радио', path: '/radio' }
     // «Клубничка»: no scene, performer or search goes to the tab or the counters, only the section
-    case 'adult': case 'adultList': case 'adultCard': return { title: 'Клубничка', path: '/adult' }
+    case 'adult': case 'adultList': case 'adultCard': case 'adultSearch': return { title: 'Клубничка', path: '/adult' }
     case 'card': return { title: named(r.item.title, r.item.year), path: `/${r.item.type}/${r.item.id}` }
     case 'watch': if (r.item.adult) return { title: 'Клубничка', path: '/adult' }
       return { title: named(r.item.title, r.item.year), path: `/${r.item.type}/${r.item.id}/watch` }

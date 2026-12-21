@@ -35,7 +35,7 @@ import {
 } from './ui/icons'
 import './style.css'
 import { Radio, RadioBar } from './screens/radio'
-import { AdultCardScreen, AdultHome, AdultList } from './screens/adult'
+import { AdultCardScreen, AdultHome, AdultList, AdultSearch } from './screens/adult'
 import { BrandLogo, BrandMark, brand } from './brand'
 import { installTitle } from './title'
 
@@ -61,7 +61,7 @@ const menu: { id: string; title: string; icon: () => JSX.Element; route: Route; 
   { id: 'releases', title: 'Релизы', icon: IconRelease, route: { name: 'releases' }, match: (r) => r.name === 'releases' },
   { id: 'live', title: 'ТВ', kids: true, tv: true, icon: IconLive, route: { name: 'tv' }, match: (r) => r.name === 'tv' },
   { id: 'radio', title: 'Радио', kids: true, icon: IconRadio, route: { name: 'radio' }, match: (r) => r.name === 'radio' },
-  { id: 'adult', title: 'Клубничка', adult: true, icon: IconAdult, route: { name: 'adult' }, match: (r) => r.name === 'adult' || r.name === 'adultList' || r.name === 'adultCard' },
+  { id: 'adult', title: 'Клубничка', adult: true, icon: IconAdult, route: { name: 'adult' }, match: (r) => r.name === 'adult' || r.name === 'adultList' || r.name === 'adultCard' || r.name === 'adultSearch' },
   { id: 'bookmarks', title: 'Закладки', kids: true, icon: IconBookmark, route: { name: 'library', tab: 'bookmarks' }, match: (r) => r.name === 'library' && r.tab === 'bookmarks', group: 1 },
   { id: 'history', title: 'История', kids: true, icon: IconHistory, route: { name: 'library', tab: 'history' }, match: (r) => r.name === 'library' && r.tab === 'history', group: 1 },
   { id: 'torrents', title: 'Торренты', icon: IconTorrent, route: { name: 'torrents' }, match: (r) => r.name === 'torrents', group: 1 },
@@ -162,6 +162,8 @@ function Screen({ route, active }: { route: Route; active: boolean }) {
       return <AdultList active={active} kind={route.kind} title={route.title} q={route.q} performer={route.performer} site={route.site} />
     case 'adultCard':
       return <AdultCardScreen item={route.item} active={active} />
+    case 'adultSearch':
+      return <AdultSearch active={active} />
     case 'radio':
       return <Radio active={active} />
     case 'persons':

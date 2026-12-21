@@ -797,6 +797,8 @@ export const api = {
   adultList: (kind: string, page: number, f: { q?: string; performer?: string; site?: number } = {}) =>
     get<{ items: AdultItem[]; page: number; pages: number }>(`/m/adult/list?kind=${kind}&page=${page}` +
       (f.q ? `&q=${q(f.q)}` : '') + (f.performer ? `&performer=${q(f.performer)}` : '') + (f.site ? `&site=${f.site}` : '')),
+  adultSearch: (text: string) => get<{ scenes: AdultItem[]; movies: AdultItem[]; jav: AdultItem[];
+    performers: { id: string; name: string; photo?: string }[]; sites: { id: number; name: string; logo?: string }[] }>(`/m/adult/search?q=${q(text)}`),
   adultItem: (kind: string, id: string) => get<AdultCard>(`/m/adult/item/${kind}/${q(id)}`),
   adultPerformer: (id: string) => get<{ id: string; name: string; bio?: string; photo?: string; face?: string; facts?: [string, string][] }>(`/m/adult/performer/${q(id)}`),
 

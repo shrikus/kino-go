@@ -25,6 +25,7 @@ export type Route =
   | { name: 'adult' } // «Клубничка»
   | { name: 'adultList'; kind: string; title: string; q?: string; performer?: string; site?: number }
   | { name: 'adultCard'; item: AdultItem }
+  | { name: 'adultSearch' } // «Клубничка»'s own search
   | { name: 'card'; item: Item }
   | { name: 'watch'; item: Item; card?: Card; season?: number; episode?: number }
   | { name: 'player'; launch: Launch }

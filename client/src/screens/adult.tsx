@@ -9,6 +9,7 @@ import { useAmbient } from '../ui/ambient'
 import { Behind } from '../ui/layer'
 import { Button, Modal, MoreTile, Spinner, Strip } from '../ui/parts'
 import { ErrorView } from '../ui/errors'
+import { IconSearch } from '../ui/icons'
 
 const kindTitle: Record<string, string> = { fresh: 'Свежее на PornoLab', scenes: 'Сцены', jav: 'JAV', movies: 'Фильмы' }
 
@@ -40,21 +41,14 @@ export function AdultHome({ active }: { active: boolean }) {
   const glow = useAmbient(active)
   const [rows, setRows] = useState<{ id: string; title: string; items: AdultItem[] }[] | null>(null)
   const [error, setError] = useState<unknown>(null)
-  const [text, setText] = useState('')
   useEffect(() => {
     api.adultHome().then((r) => setRows(r.rows), setError)
   }, [])
-  const search = () => {
-    const t = text.trim()
-    if (t) go({ name: 'adultList', kind: 'scenes', title: 'Поиск: ' + t, q: t })
-  }
   return (
     <div class="page adult">
-      <h1 class="page__title">Клубничка</h1>
-      <div class="adult__search" data-line>
-        <input class="search__input" data-f placeholder="Сцена, актриса, студия" value={text}
-          onInput={(e) => setText((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter') search() }} />
-        <Button onClick={search}>Найти</Button>
+      <div class="adult__head" data-line>
+        <h1 class="page__title">Клубничка</h1>
+        <Button icon={<IconSearch />} onClick={() => go({ name: 'adultSearch' })}>Поиск</Button>
       </div>
       {error ? <ErrorView e={error} /> : !rows ? <Spinner /> : rows.map((r, i) => (
         <Strip key={r.id} title={r.title}>
@@ -165,15 +159,89 @@ export function AdultCardScreen({ item, active }: { item: AdultItem; active: boo
       </div>
       {card && card.cast && card.cast.length ? (
         <Strip title="Актёры" class="card__actors" listClass="card__actors-list">
-          {card.cast.map((p) => (
-            <div key={p.id + p.name} class="person" data-f tabIndex={-1}
-              onClick={() => go({ name: 'adultList', kind: 'scenes', title: p.name, performer: p.id })}>
-              <div class="person__photo"><span class="person__ini">{p.name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}</span>
-                {p.photo ? <img src={p.photo} decoding="async" alt="" onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} /> : null}</div>
-              <div class="person__name">{p.name}</div>
-            </div>
-          ))}
+          {card.cast.map((p) => <AdultPerson key={p.id + p.name} p={p} />)}
         </Strip>
+      ) : null}
+    </div>
+  )
+}
+
+// AdultPerson: a performer's tile — their scenes on a click
+function AdultPerson({ p }: { p: { id: string; name: string; photo?: string } }) {
+  return (
+    <div class="person" data-f tabIndex={-1} onClick={() => go({ name: 'adultList', kind: 'scenes', title: p.name, performer: p.id })}>
+      <div class="person__photo"><span class="person__ini">{p.name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}</span>
+        {p.photo ? <img src={p.photo} decoding="async" alt="" onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} /> : null}</div>
+      <div class="person__name">{p.name}</div>
+    </div>
+  )
+}
+
+type Found = Awaited<ReturnType<typeof api.adultSearch>>
+
+// AdultSearch: the section's own search, a screen of its own — performers, studios, scenes, films and JAV found, a row
+// each. Nothing of it is kept (no «Вы искали»: the section leaves no history)
+export function AdultSearch({ active }: { active: boolean }) {
+  const glow = useAmbient(active, true)
+  const [text, setText] = useState('')
+  const [found, setFound] = useState<Found | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const timer = useRef(0)
+  const seq = useRef(0)
+  const run = (t: string) => {
+    clearTimeout(timer.current)
+    const n = ++seq.current
+    setBusy(true)
+    setError('')
+    api.adultSearch(t).then((r) => { if (n === seq.current) { setFound(r); setBusy(false) } },
+      (e) => { if (n === seq.current) { setFound(null); setBusy(false); setError(String(e.message || e)) } })
+  }
+  // typing waits 1.5 s after the last letter (ThePornDB is asked five times a search); Enter searches at once
+  useEffect(() => {
+    clearTimeout(timer.current)
+    const t = text.trim()
+    if (!t) {
+      seq.current++
+      setFound(null)
+      setBusy(false)
+      return
+    }
+    timer.current = window.setTimeout(() => run(t), 1500)
+  }, [text])
+  const t = text.trim()
+  const more = (kind: string, title: string) => go({ name: 'adultList', kind, title: title + ': ' + t, q: t })
+  const rows: [string, string, AdultItem[]][] = found ? [['scenes', 'Сцены', found.scenes], ['movies', 'Фильмы', found.movies], ['jav', 'JAV', found.jav]] : []
+  const empty = found && !found.performers.length && !found.sites.length && rows.every(([, , l]) => !l.length)
+  return (
+    <div class="page adult">
+      <input class="search__input" data-f data-autofocus placeholder="Сцена, актриса, студия, код JAV" value={text}
+        onInput={(e) => setText((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter' && t) run(t) }} />
+      {busy ? <Spinner /> : null}
+      {error ? <div class="error">Поиск не удался: {error}</div> : null}
+      {empty && !busy ? <div class="muted">Ничего не нашлось</div> : null}
+      {found && !busy ? (
+        <>
+          {found.performers.length ? (
+            <Strip title="Актрисы и актёры">{found.performers.map((p) => <AdultPerson key={p.id} p={p} />)}</Strip>
+          ) : null}
+          {found.sites.length ? (
+            <Strip title="Студии">
+              {found.sites.map((s) => (
+                <div key={s.id} class="adult__studio" data-f tabIndex={-1} onClick={() => go({ name: 'adultList', kind: 'scenes', title: s.name, site: s.id })}>
+                  <div class="adult__studio-logo">{s.logo ? <img src={s.logo} decoding="async" alt="" onError={(e) => { e.currentTarget.style.display = 'none' }} /> : null}</div>
+                  <div class="person__name">{s.name}</div>
+                </div>
+              ))}
+            </Strip>
+          ) : null}
+          {rows.map(([kind, title, items]) => items.length ? (
+            <Strip key={kind} title={title}>
+              {items.map((x) => <AdultTile key={x.kind + x.id} x={x} onFocus={(x) => glow(asItem(x))} />)}
+              {items.length >= 20 ? <MoreTile onClick={() => more(kind, title)} /> : null}
+            </Strip>
+          ) : null)}
+        </>
       ) : null}
     </div>
   )
