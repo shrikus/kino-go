@@ -1,0 +1,587 @@
+// Package adult: «Клубничка» — ThePornDB's catalog (scenes, films, JAV, performers, studios) and the adult trackers'
+// releases of it. ThePornDB is asked only through the master (kinoapi's /api/v1/kinogo/tpdb passthrough: its key, its
+// cache shared by every KinoGo); the master also matches its adult tracker's fresh releases to ThePornDB (rpc
+// adult_fresh). The pictures are fetched by this server itself and kept in its cache; a picture's address is one this
+// module handed out (no open proxy). The releases of a card are the watch module's search over the adult trackers
+// (/m/watch/search?adult=1).
+//
+// The section is a user's only when an adult tracker is switched on for them (their own account at PornoLab, or one an
+// admin opened to them); never a children's profile's.
+//
+//	GET /m/adult/access                       {"on"}
+//	GET /m/adult/home                         {"rows": [{id, title, items}]}
+//	GET /m/adult/list?kind=&q=&performer=&site=&page=   {"items", "page", "pages"}; kind: scenes, movies, jav, fresh
+//	GET /m/adult/item/{kind}/{id}             a scene's, a film's or a JAV title's card
+//	GET /m/adult/performer/{id}               a performer: name, photo, bio lines
+//	GET /m/adult/img/{key}                    a picture handed out by this module
+package adult
+
+import (
+	"context"
+	"crypto/sha1"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"kino-go/core"
+	"kino-go/core/cache"
+	"kino-go/core/source"
+	"kino-go/modules/kinoapi/api"
+)
+
+func init() { core.Register("adult", func() core.Module { return &Module{} }) }
+
+const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+var (
+	// the master's answers: a list an hour, an item a day (the master keeps them as long)
+	listPol = cache.Policy{Fresh: time.Hour, Stale: 24 * time.Hour, Keep: 7 * 24 * time.Hour, Negative: time.Minute, Timeout: 25 * time.Second}
+	itemPol = cache.Policy{Fresh: 24 * time.Hour, Stale: 7 * 24 * time.Hour, Keep: 30 * 24 * time.Hour, Negative: time.Minute, Timeout: 25 * time.Second}
+	// the fresh releases with their match: ten minutes
+	freshPol = cache.Policy{Fresh: 10 * time.Minute, Stale: time.Hour, Keep: 24 * time.Hour, Negative: 30 * time.Second, Timeout: 20 * time.Second}
+	imgPol   = cache.Policy{Fresh: 30 * 24 * time.Hour, Keep: 180 * 24 * time.Hour, Negative: time.Hour, Timeout: 20 * time.Second, File: true}
+	urlPol   = cache.Policy{Fresh: 365 * 24 * time.Hour, Keep: 365 * 24 * time.Hour}
+)
+
+const maxPicture = 8 << 20
+
+type Module struct {
+	h     *core.Host
+	lists *cache.Namespace // the fresh releases' answers
+	pics  *cache.Namespace // pictures
+	urls  *cache.Namespace // a picture's key -> its address
+	hc    *http.Client
+}
+
+func (m *Module) Manifest() core.Manifest {
+	return core.Manifest{ID: "adult", Name: "Клубничка", Version: "1"}
+}
+
+func (m *Module) Init(ctx context.Context, h *core.Host) error {
+	m.h = h
+	m.lists = h.Cache("lists")
+	m.pics = h.Cache("img")
+	m.urls = h.Cache("urls")
+	m.hc = core.OutboundFollow(false, 20*time.Second) // public addresses only
+	r := h.HTTP()
+	r.HandleFunc("GET /access", m.handleAccess)
+	r.HandleFunc("GET /home", m.only(m.handleHome))
+	r.HandleFunc("GET /list", m.only(m.handleList))
+	r.HandleFunc("GET /item/{kind}/{id}", m.only(m.handleItem))
+	r.HandleFunc("GET /performer/{id}", m.only(m.handlePerformer))
+	r.HandleFunc("GET /img/{key}", m.only(m.handleImg))
+	return nil
+}
+
+// Allowed: ctx's user has the section — not a children's profile, and an adult tracker is on for them
+func Allowed(ctx context.Context, sources *source.Registry) bool {
+	v, ok := core.ViewerOf(ctx)
+	if !ok || v.Kids {
+		return false
+	}
+	return len(AdultSources(ctx, sources)) > 0
+}
+
+// AdultSources: the adult trackers switched on for ctx's user (none for a children's profile)
+func AdultSources(ctx context.Context, sources *source.Registry) []source.Source {
+	if v, ok := core.ViewerOf(ctx); ok && v.Kids {
+		return nil
+	}
+	var out []source.Source
+	for _, s := range sources.All() {
+		if s.Kind() != source.Torrent || !source.HasTag(s, "adult") {
+			continue
+		}
+		if o, ok := s.(interface{ OnFor(context.Context) bool }); ok && !o.OnFor(ctx) {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func (m *Module) only(f http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !Allowed(r.Context(), m.h.Sources()) {
+			core.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "раздел недоступен: включите PornoLab в Настройки → Трекеры"})
+			return
+		}
+		f(w, r)
+	}
+}
+
+func (m *Module) handleAccess(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	core.WriteJSON(w, 200, map[string]bool{"on": Allowed(r.Context(), m.h.Sources())})
+}
+
+// ---- ThePornDB's shapes (the fields used) ----
+
+type tpdbPerson struct {
+	ID     string          `json:"id"`
+	Name   string          `json:"name"`
+	Image  string          `json:"image"`
+	Thumb  string          `json:"thumbnail"`
+	Face   string          `json:"face"`
+	Bio    string          `json:"bio"`
+	Parent json.RawMessage `json:"parent"`
+	Extras json.RawMessage `json:"extras"`
+}
+
+type tpdbItem struct {
+	ID          string            `json:"id"`
+	Title       string            `json:"title"`
+	Type        string            `json:"type"`
+	Description string            `json:"description"`
+	Date        string            `json:"date"`
+	Duration    int               `json:"duration"`
+	Image       string            `json:"image"`
+	Poster      string            `json:"poster"`
+	Posters     map[string]string `json:"posters"`
+	Background  map[string]string `json:"background"`
+	Trailer     string            `json:"trailer"`
+	ExternalID  string            `json:"external_id"`
+	Site        struct {
+		ID   int    `json:"id"`
+		Name string `json:"name"`
+	} `json:"site"`
+	Performers []tpdbPerson `json:"performers"`
+	Tags       []struct {
+		Name string `json:"name"`
+	} `json:"tags"`
+	Directors []struct {
+		Name string `json:"name"`
+	} `json:"directors"`
+}
+
+type tpdbList struct {
+	Data []tpdbItem `json:"data"`
+	Meta struct {
+		CurrentPage int `json:"current_page"`
+		LastPage    int `json:"last_page"`
+		Total       int `json:"total"`
+	} `json:"meta"`
+}
+
+// Item: a tile of the section (a scene, a film, a JAV title)
+type Item struct {
+	ID         string   `json:"id"`
+	Kind       string   `json:"kind"` // scenes | movies | jav
+	Title      string   `json:"title"`
+	Poster     string   `json:"poster,omitempty"`
+	Backdrop   string   `json:"backdrop,omitempty"`
+	Date       string   `json:"date,omitempty"`
+	Site       string   `json:"site,omitempty"`
+	Performers []string `json:"performers,omitempty"`
+	Duration   int      `json:"duration,omitempty"`
+	Release    string   `json:"release,omitempty"` // fresh row: the tracker's release title it came with
+}
+
+// Card: an item's card
+type Card struct {
+	Item
+	Overview   string   `json:"overview,omitempty"`
+	Tags       []string `json:"tags,omitempty"`
+	Directors  []string `json:"directors,omitempty"`
+	SiteID     int      `json:"site_id,omitempty"`
+	Trailer    string   `json:"trailer,omitempty"`
+	Cast       []Person `json:"cast,omitempty"`
+	Search     []string `json:"search"` // what the trackers are searched by, most sure first
+	Code       string   `json:"code,omitempty"`
+	ExternalID string   `json:"external_id,omitempty"`
+}
+
+type Person struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Photo string `json:"photo,omitempty"`
+}
+
+var kinds = map[string]bool{"scenes": true, "movies": true, "jav": true}
+
+var idRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,80}$`)
+
+// pic: a picture's address as this server's /m/adult/img/{key}, its address kept for the key
+func (m *Module) pic(u string) string {
+	u = strings.TrimSpace(u)
+	if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
+		return ""
+	}
+	sum := sha1.Sum([]byte(u))
+	key := hex.EncodeToString(sum[:12])
+	if _, _, ok := m.urls.Peek(key, urlPol); !ok {
+		m.urls.Put(key, []byte(u), urlPol)
+	}
+	return "/m/adult/img/" + key
+}
+
+func first(m map[string]string, keys ...string) string {
+	for _, k := range keys {
+		if v := m[k]; v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func (m *Module) item(kind string, x tpdbItem) Item {
+	poster := first(x.Posters, "large", "full", "medium")
+	if poster == "" {
+		poster = x.Poster
+	}
+	back := first(x.Background, "large", "full", "medium")
+	if back == "" {
+		back = x.Image
+	}
+	if poster == "" {
+		poster = back
+	}
+	it := Item{ID: x.ID, Kind: kind, Title: strings.TrimSpace(x.Title), Poster: m.pic(poster), Backdrop: m.pic(back), Date: x.Date,
+		Site: x.Site.Name, Duration: x.Duration}
+	for _, p := range x.Performers {
+		if p.Name != "" && len(it.Performers) < 6 {
+			it.Performers = append(it.Performers, p.Name)
+		}
+	}
+	return it
+}
+
+// tpdb: one of ThePornDB's lists or items, through the master
+func (m *Module) tpdb(ctx context.Context, path string, q url.Values, p cache.Policy, out any) error {
+	return api.Get(ctx, "/kinogo/tpdb/"+path, q, p, out)
+}
+
+func (m *Module) list(ctx context.Context, kind string, q url.Values) ([]Item, int, int, error) {
+	var l tpdbList
+	if err := m.tpdb(ctx, kind, q, listPol, &l); err != nil {
+		return nil, 0, 0, err
+	}
+	out := make([]Item, 0, len(l.Data))
+	for _, x := range l.Data {
+		if x.ID != "" {
+			out = append(out, m.item(kind, x))
+		}
+	}
+	return out, l.Meta.CurrentPage, l.Meta.LastPage, nil
+}
+
+// freshRow: the adult tracker's newest releases ThePornDB knows, as tiles (one per item)
+type freshRelease struct {
+	Title string `json:"title"`
+	Kind  string `json:"kind"`
+	Item  *struct {
+		ID         string   `json:"id"`
+		Kind       string   `json:"kind"`
+		Title      string   `json:"title"`
+		Date       string   `json:"date"`
+		Site       string   `json:"site"`
+		Performers []string `json:"performers"`
+		Poster     string   `json:"poster"`
+		Background string   `json:"background"`
+		Duration   int      `json:"duration"`
+	} `json:"item"`
+}
+
+func (m *Module) fresh(ctx context.Context, limit, offset int) ([]Item, error) {
+	key := fmt.Sprintf("fresh/%d/%d", limit, offset)
+	data, _, err := m.lists.Get(ctx, key, freshPol, func(ctx context.Context) ([]byte, error) {
+		var rows json.RawMessage
+		err := api.RPC(ctx, "adult_fresh", map[string]any{"p_tracker": "pornolab", "p_matched": true, "p_limit": limit, "p_offset": offset}, &rows)
+		return rows, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	var rows []freshRelease
+	if err := json.Unmarshal(data, &rows); err != nil {
+		m.lists.Delete(key)
+		return nil, errors.New("мастер-база: непонятный ответ")
+	}
+	seen := map[string]bool{}
+	out := []Item{}
+	for _, r := range rows {
+		x := r.Item
+		if x == nil || x.ID == "" || seen[x.ID] {
+			continue
+		}
+		seen[x.ID] = true
+		kind := map[string]string{"scene": "scenes", "movie": "movies", "jav": "jav"}[x.Kind]
+		if kind == "" {
+			continue
+		}
+		poster := x.Poster
+		if poster == "" {
+			poster = x.Background
+		}
+		out = append(out, Item{ID: x.ID, Kind: kind, Title: x.Title, Poster: m.pic(poster), Backdrop: m.pic(x.Background), Date: x.Date,
+			Site: x.Site, Performers: x.Performers, Duration: x.Duration, Release: r.Title})
+	}
+	return out, nil
+}
+
+type row struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Items []Item `json:"items"`
+}
+
+func (m *Module) handleHome(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	rows := []row{}
+	var errs []string
+	if items, err := m.fresh(ctx, 60, 0); err == nil {
+		rows = append(rows, row{"fresh", "Свежее на PornoLab", items})
+	} else {
+		errs = append(errs, err.Error())
+	}
+	for _, x := range []struct{ kind, title string }{{"scenes", "Новые сцены"}, {"jav", "Новое JAV"}, {"movies", "Новые фильмы"}} {
+		items, _, _, err := m.list(ctx, x.kind, url.Values{"per_page": {"24"}})
+		if err != nil {
+			errs = append(errs, err.Error())
+			continue
+		}
+		rows = append(rows, row{x.kind, x.title, items})
+	}
+	if len(rows) == 0 && len(errs) > 0 {
+		core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": errs[0]})
+		return
+	}
+	core.WriteJSON(w, 200, map[string]any{"rows": rows})
+}
+
+const perPage = 24
+
+func (m *Module) handleList(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	kind := q.Get("kind")
+	page, _ := strconv.Atoi(q.Get("page"))
+	if page < 1 {
+		page = 1
+	}
+	if kind == "fresh" {
+		items, err := m.fresh(r.Context(), 60, (page-1)*60)
+		if err != nil {
+			core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		pages := page
+		if len(items) > 0 && page < 80 {
+			pages = page + 1
+		}
+		core.WriteJSON(w, 200, map[string]any{"items": items, "page": page, "pages": pages})
+		return
+	}
+	if !kinds[kind] {
+		core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "kind: scenes, movies, jav or fresh"})
+		return
+	}
+	path := kind
+	v := url.Values{"page": {strconv.Itoa(page)}, "per_page": {strconv.Itoa(perPage)}}
+	if p := q.Get("performer"); p != "" {
+		if !idRe.MatchString(p) || kind != "scenes" {
+			core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "performer"})
+			return
+		}
+		path = "performers/" + p + "/scenes"
+	}
+	if s := q.Get("site"); s != "" {
+		if _, err := strconv.Atoi(s); err != nil {
+			core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "site"})
+			return
+		}
+		v.Set("site_id", s)
+	}
+	if t := strings.TrimSpace(q.Get("q")); t != "" {
+		if len(t) > 200 {
+			t = t[:200]
+		}
+		v.Set("q", t)
+	}
+	items, cur, last, err := m.list(r.Context(), path, v)
+	if err != nil {
+		core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	for i := range items {
+		items[i].Kind = kind
+	}
+	if cur == 0 {
+		cur = page
+	}
+	core.WriteJSON(w, 200, map[string]any{"items": items, "page": cur, "pages": max(last, cur)})
+}
+
+var codeRe = regexp.MustCompile(`(?i)\b([a-z]{2,8}-\d{2,6}[a-z]{0,2})\b`)
+
+// searches: what an item is looked for by on the trackers — a JAV title by its code; else its title, then the
+// first performer with it (a short or common title)
+func searches(kind string, x tpdbItem) ([]string, string) {
+	title := strings.TrimSpace(x.Title)
+	if kind == "jav" {
+		code := strings.ToUpper(x.ExternalID)
+		if !codeRe.MatchString(code) {
+			code = ""
+			if m := codeRe.FindStringSubmatch(title); m != nil {
+				code = strings.ToUpper(m[1])
+			}
+		}
+		if code != "" {
+			return []string{code}, code
+		}
+	}
+	out := []string{}
+	if title != "" {
+		out = append(out, title)
+	}
+	if len(x.Performers) > 0 && x.Performers[0].Name != "" && title != "" {
+		out = append(out, x.Performers[0].Name+" "+title)
+	}
+	return out, ""
+}
+
+func (m *Module) handleItem(w http.ResponseWriter, r *http.Request) {
+	kind, id := r.PathValue("kind"), r.PathValue("id")
+	if !kinds[kind] || !idRe.MatchString(id) {
+		core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "kind or id"})
+		return
+	}
+	var one struct {
+		Data tpdbItem `json:"data"`
+	}
+	if err := m.tpdb(r.Context(), kind+"/"+id, nil, itemPol, &one); err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, api.ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		core.WriteJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	x := one.Data
+	c := Card{Item: m.item(kind, x), Overview: strings.TrimSpace(x.Description), SiteID: x.Site.ID, Trailer: x.Trailer, ExternalID: x.ExternalID}
+	for _, t := range x.Tags {
+		if t.Name != "" {
+			c.Tags = append(c.Tags, t.Name)
+		}
+	}
+	for _, d := range x.Directors {
+		if d.Name != "" {
+			c.Directors = append(c.Directors, d.Name)
+		}
+	}
+	for _, p := range x.Performers {
+		photo := p.Face
+		if photo == "" {
+			photo = p.Thumb
+		}
+		if photo == "" {
+			photo = p.Image
+		}
+		// a site's performer: its parent is the performer ThePornDB keeps whole (their scenes everywhere)
+		pid := p.ID
+		var parent struct {
+			ID    string `json:"id"`
+			Image string `json:"image"`
+			Face  string `json:"face"`
+		}
+		if len(p.Parent) > 0 && json.Unmarshal(p.Parent, &parent) == nil && parent.ID != "" {
+			pid = parent.ID
+			if photo == "" {
+				photo = parent.Face
+			}
+			if photo == "" {
+				photo = parent.Image
+			}
+		}
+		c.Cast = append(c.Cast, Person{ID: pid, Name: p.Name, Photo: m.pic(photo)})
+	}
+	c.Search, c.Code = searches(kind, x)
+	core.WriteJSON(w, 200, c)
+}
+
+func (m *Module) handlePerformer(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !idRe.MatchString(id) {
+		core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "id"})
+		return
+	}
+	var one struct {
+		Data struct {
+			ID      string `json:"id"`
+			Name    string `json:"name"`
+			Bio     string `json:"bio"`
+			Image   string `json:"image"`
+			Face    string `json:"face"`
+			Posters []struct {
+				URL string `json:"url"`
+			} `json:"posters"`
+			Extras map[string]any `json:"extras"`
+		} `json:"data"`
+	}
+	if err := m.tpdb(r.Context(), "performers/"+id, nil, itemPol, &one); err != nil {
+		core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	d := one.Data
+	photo := d.Image
+	if len(d.Posters) > 0 && d.Posters[0].URL != "" {
+		photo = d.Posters[0].URL
+	}
+	var facts [][2]string
+	for _, f := range []struct{ key, name string }{{"birthday", "Дата рождения"}, {"birthplace", "Место рождения"},
+		{"nationality", "Национальность"}, {"ethnicity", "Этническая принадлежность"}, {"height", "Рост"},
+		{"measurements", "Параметры"}, {"hair_colour", "Волосы"}, {"career_start_year", "Начало карьеры"}} {
+		if v, ok := d.Extras[f.key]; ok && v != nil && fmt.Sprint(v) != "" {
+			facts = append(facts, [2]string{f.name, fmt.Sprint(v)})
+		}
+	}
+	core.WriteJSON(w, 200, map[string]any{"id": d.ID, "name": d.Name, "bio": strings.TrimSpace(d.Bio), "photo": m.pic(photo),
+		"face": m.pic(d.Face), "facts": facts})
+}
+
+func (m *Module) handleImg(w http.ResponseWriter, r *http.Request) {
+	key := r.PathValue("key")
+	raw, _, ok := m.urls.Peek(key, urlPol)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	u := string(raw)
+	data, _, err := m.pics.Get(r.Context(), key, imgPol, func(ctx context.Context) ([]byte, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("User-Agent", ua)
+		resp, err := m.hc.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxPicture+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(body) > maxPicture || !strings.HasPrefix(http.DetectContentType(body), "image/") {
+			return nil, errors.New("not a picture")
+		}
+		return body, nil
+	})
+	if err != nil {
+		http.Error(w, "нет картинки", http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", http.DetectContentType(data))
+	w.Header().Set("Cache-Control", "private, max-age=2592000")
+	w.Write(data)
+}

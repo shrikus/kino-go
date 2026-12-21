@@ -7,6 +7,9 @@
 //	                                       where it has the title's releases, the live search refreshing it behind
 //	                    &tmdb=&kp=&imdb=   the card's ids: KinoDB's names of it (an English one the client lacks)
 //	                                       count as the card's too, its year when the client has none
+//	                    &adult=1           «Клубничка» (modules/adult): the adult trackers switched on for the viewer
+//	                                       only, by the words given (title, original_title); every release found is
+//	                                       the card's (their titles name it in their own way)
 package watch
 
 import (
@@ -24,6 +27,7 @@ import (
 
 	"kino-go/core"
 	"kino-go/core/source"
+	"kino-go/modules/adult"
 	"kino-go/modules/kinodb"
 	"kino-go/modules/rank"
 )
@@ -90,6 +94,11 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 		core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "title or original_title is required"})
 		return
 	}
+	adultMode := r.URL.Query().Get("adult") == "1"
+	if adultMode && !adult.Allowed(r.Context(), m.h.Sources()) {
+		core.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "раздел недоступен"})
+		return
+	}
 	if v, ok := core.ViewerOf(r.Context()); ok && v.Kids {
 		// a children's profile searches for a children's card only (one it was shown), never a title typed by hand
 		q := r.URL.Query()
@@ -109,6 +118,9 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if card.Serial {
 		cats = []int{5000}
 	}
+	if adultMode {
+		cats = []int{6000}
+	}
 	// the Russian and the original title are separate searches: trackers name releases differently
 	var texts []string
 	seen := map[string]bool{}
@@ -127,7 +139,7 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if card.Serial {
 		kind = "tv"
 	}
-	if n, ok := kinodb.Lookup(r.Context(), kind, tmdb, kp, q.Get("imdb")); ok && (n.Kind == "" || n.Kind == kind) {
+	if n, ok := kinodb.Lookup(r.Context(), kind, tmdb, kp, q.Get("imdb")); !adultMode && ok && (n.Kind == "" || n.Kind == kind) {
 		for _, t := range []string{n.Ru, n.En, n.Orig} {
 			if k := rank.Normalize(t); k != "" && !seen[k] {
 				seen[k] = true
@@ -140,9 +152,13 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	indexFirst := q.Get("from") != "live" // from=index: the index's answer alone, no live search after it
 	var sources []source.Source
-	for _, s := range m.h.Sources().All() {
-		if s.Kind() == source.Torrent && !source.HasTag(s, "adult") {
-			sources = append(sources, s)
+	if adultMode {
+		sources = adult.AdultSources(r.Context(), m.h.Sources())
+	} else {
+		for _, s := range m.h.Sources().All() {
+			if s.Kind() == source.Torrent && !source.HasTag(s, "adult") {
+				sources = append(sources, s)
+			}
 		}
 	}
 
@@ -182,14 +198,14 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 	base := core.BaseURL(m.h.PublicURL(), r)
 	key := linkKey(r.Context())
 	search(indexFirst)
-	out := m.rankItems(items, card, prefs, base, key)
+	out := m.rankItems(items, card, prefs, base, key, adultMode)
 	live := false
 	if indexFirst && !anyMatch(out) && q.Get("from") != "index" { // the index knows none of it (a new title): the trackers live
 		m.h.Log().Info("no match in the index, searching live", "titles", texts, "year", card.Year, "serial", card.Serial,
 			"found", len(out), "ms", time.Since(start).Milliseconds())
 		live = true
 		search(false)
-		out = m.rankItems(items, card, prefs, base, key)
+		out = m.rankItems(items, card, prefs, base, key, adultMode)
 	}
 	all := r.URL.Query().Get("all") == "1"
 	var res []Item
@@ -242,7 +258,8 @@ func linkKey(ctx context.Context) string {
 // rankItems de-duplicates (the same release from both searches, the same info hash twice on one tracker — the one
 // with more seeders stays; one torrent on several trackers stays on each: the client shows them as one release with
 // its trackers), checks every release against the card and sorts by score.
-func (m *Module) rankItems(items []source.Item, card rank.Card, prefs rank.Prefs, base, key string) []Item {
+// loose: every release is the card's («Клубничка»: found by the scene's own words, named every studio's way).
+func (m *Module) rankItems(items []source.Item, card rank.Card, prefs rank.Prefs, base, key string, loose bool) []Item {
 	parsed := parseTitles(items)
 	byKey := map[string]int{}
 	var out []Item
@@ -269,6 +286,9 @@ func (m *Module) rankItems(items []source.Item, card rank.Card, prefs rank.Prefs
 		f := parsed[it.Title]
 		kind := rank.KindOf(t.Categories)
 		match := card.Check(f, kind)
+		if loose {
+			match = rank.Match{OK: true}
+		}
 		sc := rank.Rate(f, match, t.Seeders, t.Size, prefs)
 		// freeleech: a little ahead among equals (an exact name is 30), never over a resolution or a swarm
 		switch t.Freeleech {

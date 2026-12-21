@@ -13,6 +13,7 @@ export const menuItems: { id: string; title: string }[] = [
   { id: 'releases', title: 'Релизы' },
   { id: 'live', title: 'ТВ' },
   { id: 'radio', title: 'Радио' },
+  { id: 'adult', title: 'Клубничка' },
   { id: 'bookmarks', title: 'Закладки' },
   { id: 'history', title: 'История' },
   { id: 'torrents', title: 'Торренты' },

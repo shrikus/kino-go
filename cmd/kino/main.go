@@ -14,6 +14,7 @@ import (
 
 	"kino-go/core"
 
+	_ "kino-go/modules/adult"
 	_ "kino-go/modules/iptv"
 	_ "kino-go/modules/kinoapi"
 	_ "kino-go/modules/kinodb"

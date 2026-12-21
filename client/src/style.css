@@ -1708,3 +1708,14 @@ html.theme-light {
   .kdb { grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
   .peerdb { grid-template-columns: repeat(auto-fill, minmax(30rem, 1fr)); }
 }
+
+/* «Клубничка» (screens/adult.tsx) */
+.adult__search { display: flex; gap: 0.6em; align-items: center; margin: 0 0 1em; max-width: 40em; }
+.adult__search .search__input { flex: 1; margin: 0; }
+.adult__tags { margin-top: 0.8em; font-size: 0.85em; line-height: 1.5; max-width: 60em; }
+.adult__release { margin-top: 0.6em; font-size: 0.8em; max-width: 60em; }
+.adult__trailer { width: min(90vw, 160vh); max-height: 90vh; background: #000; display: block; }
+.adult__person { display: flex; gap: 1.2em; align-items: flex-start; margin: 0 0 1.2em; max-width: 70em; }
+.adult__person-photo { width: 10em; border-radius: 0.6em; object-fit: cover; flex: none; }
+.adult__fact { font-size: 0.9em; line-height: 1.6; }
+.adult__bio { font-size: 0.9em; line-height: 1.5; margin: 0.6em 0 0; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }

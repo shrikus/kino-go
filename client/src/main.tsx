@@ -31,10 +31,11 @@ import { Watch } from './screens/watch'
 import { Tv } from './screens/tv'
 import {
   IconAnime, IconArrowBack, IconBookmark, IconCartoon, IconCatalog, IconFull, IconHistory, IconHome, IconLaptop, IconMenu, IconMovie, IconPerson,
-  IconLive, IconPulse, IconRadio, IconRelease, IconSearch, IconSettings, IconTorrent, IconTv,
+  IconAdult, IconLive, IconPulse, IconRadio, IconRelease, IconSearch, IconSettings, IconTorrent, IconTv,
 } from './ui/icons'
 import './style.css'
 import { Radio, RadioBar } from './screens/radio'
+import { AdultCardScreen, AdultHome, AdultList } from './screens/adult'
 import { BrandLogo, BrandMark, brand } from './brand'
 import { installTitle } from './title'
 
@@ -48,7 +49,7 @@ function grouped<T extends { group?: number }>(list: T[]) {
   return list.map((m, i) => ({ m, gap: whole && i > 0 && g(m) !== g(list[i - 1]) }))
 }
 
-const menu: { id: string; title: string; icon: () => JSX.Element; route: Route; match: (r: Route) => boolean; group?: number; kids?: boolean; tv?: boolean }[] = [
+const menu: { id: string; title: string; icon: () => JSX.Element; route: Route; match: (r: Route) => boolean; group?: number; kids?: boolean; tv?: boolean; adult?: boolean }[] = [
   { id: 'search', title: 'Поиск', kids: true, icon: IconSearch, route: { name: 'search' }, match: (r) => r.name === 'search' },
   { id: 'home', title: 'Главная', kids: true, icon: IconHome, route: { name: 'home' }, match: (r) => r.name === 'home' },
   { id: 'movie', title: 'Фильмы', icon: IconMovie, route: { name: 'category', cat: 'movie' }, match: (r) => r.name === 'category' && r.cat === 'movie' },
@@ -60,6 +61,7 @@ const menu: { id: string; title: string; icon: () => JSX.Element; route: Route; 
   { id: 'releases', title: 'Релизы', icon: IconRelease, route: { name: 'releases' }, match: (r) => r.name === 'releases' },
   { id: 'live', title: 'ТВ', kids: true, tv: true, icon: IconLive, route: { name: 'tv' }, match: (r) => r.name === 'tv' },
   { id: 'radio', title: 'Радио', kids: true, icon: IconRadio, route: { name: 'radio' }, match: (r) => r.name === 'radio' },
+  { id: 'adult', title: 'Клубничка', adult: true, icon: IconAdult, route: { name: 'adult' }, match: (r) => r.name === 'adult' || r.name === 'adultList' || r.name === 'adultCard' },
   { id: 'bookmarks', title: 'Закладки', kids: true, icon: IconBookmark, route: { name: 'library', tab: 'bookmarks' }, match: (r) => r.name === 'library' && r.tab === 'bookmarks', group: 1 },
   { id: 'history', title: 'История', kids: true, icon: IconHistory, route: { name: 'library', tab: 'history' }, match: (r) => r.name === 'library' && r.tab === 'history', group: 1 },
   { id: 'torrents', title: 'Торренты', icon: IconTorrent, route: { name: 'torrents' }, match: (r) => r.name === 'torrents', group: 1 },
@@ -84,6 +86,23 @@ function useHasTv() {
     window.addEventListener('kg-tv', check)
     return () => window.removeEventListener('kg-tv', check)
   }, [])
+  return on
+}
+
+// useHasAdult: the server gives this user «Клубничка» (an adult tracker on for them; never a children's profile) —
+// asked again when the user changes and when a setting changes (a tracker switched on in Settings → Трекеры)
+function useHasAdult(user?: string) {
+  const [on, setOn] = useState(false)
+  useEffect(() => {
+    let seq = 0
+    const check = () => {
+      const n = ++seq
+      api.adultAccess().then((r) => { if (n === seq) setOn(!!r.on) }, () => { if (n === seq) setOn(false) })
+    }
+    check()
+    window.addEventListener('kg-settings', check)
+    return () => window.removeEventListener('kg-settings', check)
+  }, [user])
   return on
 }
 
@@ -137,6 +156,12 @@ function Screen({ route, active }: { route: Route; active: boolean }) {
       return <Settings section={route.section} active={active} />
     case 'tv':
       return <Tv active={active} />
+    case 'adult':
+      return <AdultHome active={active} />
+    case 'adultList':
+      return <AdultList active={active} kind={route.kind} title={route.title} q={route.q} performer={route.performer} site={route.site} />
+    case 'adultCard':
+      return <AdultCardScreen item={route.item} active={active} />
     case 'radio':
       return <Radio active={active} />
     case 'persons':
@@ -252,6 +277,7 @@ function App({ user }: { user?: AuthState['user'] }) {
   const top = stack[stack.length - 1]
   const root = stack[0].route
   const hasTv = useHasTv()
+  const hasAdult = useHasAdult(user ? user.name : '')
   const health = useHealth()
   const kidsMode = !!(user && user.kids)
   // the user's menu (Settings → Интерфейс → Меню) changed here, or came from another device
@@ -270,7 +296,7 @@ function App({ user }: { user?: AuthState['user'] }) {
     <div class={'app' + (top.route.name === 'player' ? ' app--player' : '')}>
       <nav class="side">
         <BrandLogo />
-        {grouped(arrange(menu, settings.get()).filter((m) => (!kidsMode || m.kids) && (!m.tv || (hasTv && !(user && user.guest))))).map(({ m, gap }) => (
+        {grouped(arrange(menu, settings.get()).filter((m) => (!kidsMode || m.kids) && (!m.tv || (hasTv && !(user && user.guest))) && (!m.adult || (hasAdult && !kidsMode)))).map(({ m, gap }) => (
           <button key={m.title} class={'side__item' + (m.match(root) ? ' side__item--on' : '') + (gap ? ' side__item--gap' : '')}
             data-f tabIndex={-1} onClick={() => section(m.route)}>
             <span class="side__icon"><m.icon /></span>

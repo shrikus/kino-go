@@ -36,7 +36,7 @@ func TestRankItemsLinks(t *testing.T) {
 		{Source: "d", Title: "Film 2020 720p", Torrent: &source.TorrentInfo{Link: "/dl/d/4?x=1", Seeders: 1}},
 	}
 	m := &Module{}
-	out := m.rankItems(items, rank.Card{Titles: []string{"Film"}, Year: 2020}, rank.Prefs{}, "https://kino", "ka")
+	out := m.rankItems(items, rank.Card{Titles: []string{"Film"}, Year: 2020}, rank.Prefs{}, "https://kino", "ka", false)
 	if len(out) != 4 {
 		t.Fatalf("one release on two trackers: %d items", len(out))
 	}
@@ -51,7 +51,7 @@ func TestRankItemsLinks(t *testing.T) {
 	}
 	// a guest: no key added — a public file's link comes signed from the tracker
 	guest := []source.Item{{Source: "d", Title: "Film 2020", Torrent: &source.TorrentInfo{Link: "/dl/d/4?apikey=pub-x"}}}
-	out = m.rankItems(guest, rank.Card{Titles: []string{"Film"}}, rank.Prefs{}, "https://kino", "")
+	out = m.rankItems(guest, rank.Card{Titles: []string{"Film"}}, rank.Prefs{}, "https://kino", "", false)
 	if out[0].Link != "https://kino/dl/d/4?apikey=pub-x" || strings.Count(out[0].Link, "apikey") != 1 {
 		t.Fatalf("a guest's signed link: %s", out[0].Link)
 	}

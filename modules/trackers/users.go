@@ -152,6 +152,9 @@ func userKey(id, user string) string { return id + "@" + user }
 
 // onFor: the tracker is switched on for ctx's user. The owner: the server's switch (the config, Settings). Others:
 // their own switch, by default on for a public tracker and off for a private one; a guest: public ones only.
+// OnFor: the tracker is switched on for ctx's user (and theirs to use) — other modules ask it (adult: «Клубничка»)
+func (t *Tracker) OnFor(ctx context.Context) bool { return t.onFor(ctx) }
+
 func (t *Tracker) onFor(ctx context.Context) bool {
 	v, owner := ownerOf(ctx)
 	if owner {

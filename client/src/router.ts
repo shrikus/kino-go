@@ -2,7 +2,7 @@
 // focus. Back (a key, the browser's button, the Android app's Back) is nav's backPress: it closes a window, pops
 // the stack or opens the menu.
 import { useEffect, useState } from 'preact/hooks'
-import type { Card, Item, Kind, Release } from './api'
+import type { AdultItem, Card, Item, Kind, Release } from './api'
 import type { Filter } from './screens/filter'
 
 export type Route =
@@ -22,6 +22,9 @@ export type Route =
   | { name: 'status' }
   | { name: 'tv' }
   | { name: 'radio' }
+  | { name: 'adult' } // «Клубничка»
+  | { name: 'adultList'; kind: string; title: string; q?: string; performer?: string; site?: number }
+  | { name: 'adultCard'; item: AdultItem }
   | { name: 'card'; item: Item }
   | { name: 'watch'; item: Item; card?: Card; season?: number; episode?: number }
   | { name: 'player'; launch: Launch }

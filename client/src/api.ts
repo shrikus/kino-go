@@ -18,6 +18,7 @@ export interface Item {
   backdrop?: string
   rating?: number
   role?: string // a person's filmography: whom they played, what they did there
+  adult?: string[] // «Клубничка»: what the adult trackers are searched by (an item with no id: no history, no card)
 }
 
 // ItemId: a title's id — TMDB's a number; another catalog's a string with its prefix ("kp-123": Kinopoisk, a title
@@ -230,6 +231,31 @@ export function mergeLive(shown: WatchResult, live: WatchResult): WatchResult {
   })
   const have = new Set(shown.items.map((r) => r.ref))
   return { ...shown, items: [...items, ...live.items.filter((r) => !have.has(r.ref))], found: Math.max(shown.found, live.found), sources: live.sources }
+}
+
+// AdultItem: a scene, a film or a JAV title of ThePornDB («Клубничка»); its pictures are the server's addresses
+export interface AdultItem {
+  id: string
+  kind: 'scenes' | 'movies' | 'jav'
+  title: string
+  poster?: string
+  backdrop?: string
+  date?: string
+  site?: string
+  performers?: string[]
+  duration?: number
+  release?: string // the fresh row's: the tracker's release it came with
+}
+
+export interface AdultCard extends AdultItem {
+  overview?: string
+  tags?: string[]
+  directors?: string[]
+  site_id?: number
+  trailer?: string // a video file's address (mp4)
+  cast?: { id: string; name: string; photo?: string }[]
+  search: string[]
+  code?: string
 }
 
 export interface WatchResult {
@@ -710,8 +736,8 @@ export const api = {
   markers(item: Item, season?: number, episode?: number, duration?: number) {
     const p = [`kind=${item.type === 'tv' ? 'tv' : 'movie'}`, `season=${season || 0}`, `episode=${episode || 0}`,
       `duration=${Math.round(duration || 0)}`]
-    if (typeof item.id === 'number') p.push(`tmdb=${item.id}`)
-    else if (item.id.startsWith('kp-')) p.push(`kp=${item.id.slice(3)}`)
+    if (typeof item.id === 'number' && item.id) p.push(`tmdb=${item.id}`)
+    else if (typeof item.id === 'string' && item.id.startsWith('kp-')) p.push(`kp=${item.id.slice(3)}`)
     else return Promise.resolve({} as Markers)
     return get<Markers>('/m/kinodb/markers?' + p.join('&'), false)
   },
@@ -744,8 +770,10 @@ export const api = {
   // live: every tracker searched now (fresh seeders, what the index lacks) — the index's answer comes first and this
   // one behind it (mergeLive), unless the viewer chose live searches only (Settings → Где искать раздачи)
   watch(item: Item, season?: number, episode?: number, prefs?: Settings, all = false, live = false) {
-    const p = [`title=${q(item.title)}`, `original_title=${q(item.original || '')}`, `year=${item.year || ''}`,
-      `serial=${item.type === 'tv' ? 1 : 0}`]
+    const p = item.adult
+      ? [`title=${q(item.adult[0] || item.title)}`, `original_title=${q(item.adult[1] || '')}`, 'adult=1', 'serial=0']
+      : [`title=${q(item.title)}`, `original_title=${q(item.original || '')}`, `year=${item.year || ''}`,
+        `serial=${item.type === 'tv' ? 1 : 0}`]
     if (season) p.push(`season=${season}`)
     if (episode) p.push(`episode=${episode}`)
     // the card's ids: KinoDB's names of it count as the card's (a release named in English, say)
@@ -762,6 +790,15 @@ export const api = {
     if (all) p.push('all=1')
     return get<WatchResult>('/m/watch/search?' + p.join('&'), false)
   },
+
+  // «Клубничка» (modules/adult): ThePornDB's catalog through the master, for a viewer with an adult tracker on
+  adultAccess: () => get<{ on: boolean }>('/m/adult/access', false),
+  adultHome: () => get<{ rows: { id: string; title: string; items: AdultItem[] }[] }>('/m/adult/home', false),
+  adultList: (kind: string, page: number, f: { q?: string; performer?: string; site?: number } = {}) =>
+    get<{ items: AdultItem[]; page: number; pages: number }>(`/m/adult/list?kind=${kind}&page=${page}` +
+      (f.q ? `&q=${q(f.q)}` : '') + (f.performer ? `&performer=${q(f.performer)}` : '') + (f.site ? `&site=${f.site}` : '')),
+  adultItem: (kind: string, id: string) => get<AdultCard>(`/m/adult/item/${kind}/${q(id)}`),
+  adultPerformer: (id: string) => get<{ id: string; name: string; bio?: string; photo?: string; face?: string; facts?: [string, string][] }>(`/m/adult/performer/${q(id)}`),
 
   // the shared TorrServer's file remuxed by the server for a browser (hevc: the video is HEVC — the client knows it)
   remuxUrl: (hash: string, file: number, audio: number, t: number, hevc: boolean, backup?: boolean) =>
