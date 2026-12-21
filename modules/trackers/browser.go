@@ -1,10 +1,10 @@
 package trackers
 
-// browserLogin: a site's login done in a real browser — the Chromium that comes with FlareSolverr — for a site whose
+// browserLogin: a site's login done in a real browser — the server's Chromium (solver.go's too) — for a site whose
 // form wants Google's «Я не робот» (TeamHD): the browser fills the form, ticks the box (Google lets a browser at a
 // home address through without pictures, mostly), sends it, and hands back the session's cookies and its own
-// User-Agent; the server then searches with both, so the site sees the same browser it let in. FlareSolverr's API
-// clicks nothing, so the browser is driven directly, over --remote-debugging-pipe (no port opened).
+// User-Agent; the server then searches with both, so the site sees the same browser it let in. The browser is driven
+// directly, over --remote-debugging-pipe (no port opened).
 
 import (
 	"bufio"
@@ -21,9 +21,9 @@ import (
 	"time"
 )
 
-// chromePath: a Chromium on this server — KINO_CHROME, FlareSolverr's own (install.sh), the Docker image's
+// chromePath: a Chromium on this server — KINO_CHROME, the system's (the Docker image's, install.sh's)
 func chromePath() string {
-	for _, p := range []string{os.Getenv("KINO_CHROME"), "/opt/flaresolverr/_internal/chrome/chrome", "/usr/bin/chromium",
+	for _, p := range []string{os.Getenv("KINO_CHROME"), "/usr/bin/chromium",
 		"/usr/bin/chromium-browser", "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable"} {
 		if p == "" {
 			continue
@@ -36,7 +36,7 @@ func chromePath() string {
 }
 
 // startXvfb: a screen of w×h for a browser that is not headless (Cloudflare's and Google's checks see a headless one and
-// never let it through, a person's clicks or not); "" when the server has no Xvfb (FlareSolverr's installs bring it) or
+// never let it through, a person's clicks or not); "" when the server has no Xvfb (the image and install.sh bring it) or
 // KINO_CHROME_HEADLESS=1. Its end with ctx.
 func startXvfb(ctx context.Context, w, h int) string {
 	if os.Getenv("KINO_CHROME_HEADLESS") == "1" {
@@ -77,7 +77,7 @@ func startXvfb(ctx context.Context, w, h int) string {
 	}
 }
 
-var errNoChrome = errors.New("для входа нужен браузер на сервере — он ставится вместе с FlareSolverr (или укажите путь в KINO_CHROME)")
+var errNoChrome = errors.New("нужен браузер на сервере — Chromium (он есть в образе Docker и ставится install.sh; или укажите путь в KINO_CHROME)")
 
 // errCaptchaPictures: Google asked for pictures — a person's work
 var errCaptchaPictures = errors.New("Google попросил выбрать картинки («Я не робот») — войдите позже или задайте cookie из браузера")
@@ -433,7 +433,7 @@ func jsq(s string) string {
 	return string(b)
 }
 
-// useBrowser: a session as a browser got it — its cookies, and its User-Agent from now on (kept like FlareSolverr's)
+// useBrowser: a session as a browser got it — its cookies, and its User-Agent from now on (kept like a solving's)
 func (s *Session) useBrowser(ctx context.Context, ua string, cookies []*http.Cookie) {
 	s.mu.Lock()
 	s.ua = ua

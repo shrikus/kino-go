@@ -12,7 +12,7 @@ import (
 )
 
 // TeamHD: its login form wants Google's «Я не робот», so a login and a password log in through a real browser on the
-// server (FlareSolverr's Chromium, browser.go), which keeps the session and its own User-Agent; else a browser's cookie
+// server (its Chromium, browser.go), which keeps the session and its own User-Agent; else a browser's cookie
 // bound to that browser's User-Agent (both set in Settings or the config).
 type teamhd struct{}
 

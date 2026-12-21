@@ -187,7 +187,7 @@ func contains(list []string, s string) bool {
 }
 
 // failover: the address does not answer — the first known one that does takes its place (a Cloudflare-challenged
-// one only with FlareSolverr configured); asked once in 10 minutes at most
+// one only with a browser on the server to solve it); asked once in 10 minutes at most
 func (t *Tracker) failover(ctx context.Context) {
 	list := mirrors[t.ID()]
 	if len(list) < 2 {

@@ -22,12 +22,10 @@ import (
 func init() { core.Register("trackers", func() core.Module { return &Module{} }) }
 
 type Config struct {
-	// FlareSolverr for Cloudflare challenges (RuTracker): "http://127.0.0.1:8191"; empty = off
-	FlareSolverr string                   `json:"flaresolverr"`
-	Timeout      core.Duration            `json:"timeout"` // one tracker request, default 20s
-	Cache        CacheConfig              `json:"cache"`
-	Index        IndexConfig              `json:"index"`
-	Trackers     map[string]TrackerConfig `json:"trackers"`
+	Timeout  core.Duration            `json:"timeout"` // one tracker request, default 20s
+	Cache    CacheConfig              `json:"cache"`
+	Index    IndexConfig              `json:"index"`
+	Trackers map[string]TrackerConfig `json:"trackers"`
 }
 
 type CacheConfig struct {
@@ -106,10 +104,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	var solver *flareSolverr
-	if m.cfg.FlareSolverr != "" {
-		solver = &flareSolverr{url: m.cfg.FlareSolverr}
-	}
+	solver := newChromeSolver(h.Log()) // Cloudflare's checks passed in the server's own browser (solver.go)
 	for id := range m.cfg.Trackers {
 		if _, ok := drivers[id]; !ok {
 			h.Log().Warn("no driver for tracker", "tracker", id)
@@ -159,7 +154,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 		t.applySite(ctx) // the address an admin chose in Settings
 		// the cookies after the address: they are put on the site's host, and they are the saved address's (loaded on
 		// the config's, rutracker.org's, while the site was rutracker.net, they never went out: every start met
-		// Cloudflare's challenge, ~15 s through FlareSolverr, and logged in again)
+		// Cloudflare's challenge, a browser's ~6 s, and logged in again)
 		s.loadCookies(ctx)
 		if len(t.indexCats) == 0 {
 			t.indexCats = defaultIndexCats

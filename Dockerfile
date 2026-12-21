@@ -1,10 +1,9 @@
-# KinoGo in one image: the server (Go, static, the web client built in), FlareSolverr next to it (the trackers behind
-# Cloudflare: Python, Chromium) and ffmpeg for browsers that cannot play AC3/DTS.
+# KinoGo in one image: the server (Go, static, the web client built in), Chromium on a virtual screen (the trackers
+# behind Cloudflare, the logins behind «Я не робот») and ffmpeg for browsers that cannot play AC3/DTS.
 #   docker build -t kino-go .        (or use install/docker-compose.yml)
 # Config /etc/kino/kino.json (install/kino.docker.json by default), data in the /data volume.
 #
-# The base is Debian 13 with FlareSolverr's own Python (3.11), FlareSolverr set up here as its own image does: its
-# image, the base before, is Debian 12 — ffmpeg 5.1, without the Dolby Vision filter of the browser's remux.
+# The base is Debian 13: ffmpeg 7 has the Dolby Vision filter of the browser's remux.
 
 # FFmpeg's sound decoders the browser lacks (AC-3, E-AC-3, DTS, TrueHD) as WebAssembly for the in-browser
 # transcoding (client/wasm/build.sh: FFmpeg's source at a fixed tag, LGPL parts only), in Emscripten's own image; the
@@ -34,34 +33,24 @@ COPY --from=client /src/client/dist ./client/dist
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X kino-go/core.Version=${VERSION}" -o /kino ./cmd/kino
 
-FROM python:3.11-slim-trixie
-ARG FS_VERSION=v3.5.2
+FROM debian:trixie-slim
 WORKDIR /app
-# Out of what Chromium pulls: Mesa's GPU drivers with the LLVM they need (~195 MB; Chromium under Xvfb draws with its own
-# SwiftShader) and GNOME's icons — FlareSolverr's image leaves them out too, as dummy packages; here they go out with
-# --force-depends (Mesa's libraries want its own exact version: a dummy would need one every Debian update), so apt in
-# the image sees them missing — the image is never updated inside.
-# Chromium with its driver and a virtual screen (FlareSolverr's), ffmpeg (the remux), dumb-init (reaps Chromium's
-# processes); one user for both, uid 1000 as the earlier images' (a /data volume made by them stays writable); FlareSolverr
-# from its release's source, its driver beside it as it wants (the file itself: Debian 13's is a link into
-# /usr/lib, and FlareSolverr patches it in place), its Python packages
+# Out of what Chromium pulls: Mesa's GPU drivers with the LLVM they need (~195 MB; Chromium runs with --disable-gpu)
+# and GNOME's icons; they go out with --force-depends (Mesa's libraries want its own exact version: a dummy package
+# would need one every Debian update), so apt in the image sees them missing — the image is never updated inside.
+# Chromium and a virtual screen, ffmpeg (the remux), dumb-init (reaps Chromium's processes); the user uid 1000 as the
+# earlier images' (a /data volume made by them stays writable)
 RUN apt-get update -qq \
- && apt-get install -y -qq --no-install-recommends chromium chromium-common chromium-driver xvfb xauth dumb-init procps \
+ && apt-get install -y -qq --no-install-recommends chromium chromium-common xvfb xauth dumb-init procps \
       curl ffmpeg ca-certificates tzdata >/dev/null \
  && dpkg --purge --force-depends mesa-libgallium adwaita-icon-theme $(dpkg-query -W -f='${Package} ' 'libllvm*' 'libz3-*') >/dev/null \
  && rm -rf /var/lib/apt/lists/* /usr/lib/*-linux-gnu/libmfxhw* /usr/lib/*-linux-gnu/mfx \
- && useradd -u 1000 --home-dir /app --shell /bin/sh flaresolverr \
- && curl -fsSL "https://github.com/FlareSolverr/FlareSolverr/archive/refs/tags/$FS_VERSION.tar.gz" | tar -xz -C /tmp \
- && cp -r /tmp/FlareSolverr-*/src/. /app/ && cp /tmp/FlareSolverr-*/package.json / \
- && pip install -q --no-cache-dir --root-user-action=ignore -r /tmp/FlareSolverr-*/requirements.txt \
- && rm -rf /tmp/FlareSolverr-* \
- && cp "$(readlink -f /usr/bin/chromedriver)" /app/chromedriver && rm /usr/bin/chromedriver \
- && mkdir -p "/app/.config/chromium/Crash Reports/pending" /config /data \
- && chown -R flaresolverr:flaresolverr /app /config /data
+ && useradd -u 1000 --home-dir /app --shell /bin/sh kino \
+ && mkdir -p /data && chown -R kino:kino /app /data
 COPY --from=server /kino /usr/local/bin/kino
 COPY install/kino.docker.json /etc/kino/kino.json
 COPY --chmod=755 install/docker-start.sh /usr/local/bin/kino-start
-# starts as root only to give /data (a bind mount Docker made) to uid 1000, then runs both as it (docker-start.sh)
+# starts as root only to give /data (a bind mount Docker made) to uid 1000, then runs KinoGo as it (docker-start.sh)
 USER root
 VOLUME /data
 EXPOSE 9118

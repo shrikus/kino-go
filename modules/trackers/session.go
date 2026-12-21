@@ -53,8 +53,8 @@ type Session struct {
 	enc     encoding.Encoding // site charset for request parameters; nil = UTF-8
 	store   *core.Store
 	sem     chan struct{}
-	solver  *flareSolverr // Cloudflare challenges; nil = not configured
-	referer bool          // send the site's own address as Referer (Megapeer answers 403 without it)
+	solver  challengeSolver // Cloudflare challenges (solver.go); nil = none (no browser on the server)
+	referer bool            // send the site's own address as Referer (Megapeer answers 403 without it)
 	// refererURL: the Referer of every request, redirects too ("" none); transport: the site's own (its CA)
 	refererURL string
 	transport  http.RoundTripper
@@ -78,7 +78,7 @@ type Page struct {
 	Doc    *goquery.Document
 }
 
-func newSession(id, site, cs string, parallel int, acc Account, store *core.Store, timeout time.Duration, solver *flareSolverr, log *slog.Logger) (*Session, error) {
+func newSession(id, site, cs string, parallel int, acc Account, store *core.Store, timeout time.Duration, solver challengeSolver, log *slog.Logger) (*Session, error) {
 	base, err := url.Parse(strings.TrimRight(site, "/") + "/")
 	if err != nil {
 		return nil, fmt.Errorf("site %q: %w", site, err)
@@ -215,7 +215,8 @@ func (s *Session) dump(req *http.Request, body []byte) {
 var dumpName = regexp.MustCompile(`[^a-zA-Z0-9.]+`)
 
 // Do performs a request with the session's headers and returns the raw body (max 32 MB).
-// A Cloudflare challenge is solved once via FlareSolverr; its cookies and User-Agent are kept and the request retried.
+// A Cloudflare challenge is solved once in the server's browser (solver.go); its cookies and User-Agent are kept and the
+// request retried.
 // A quick request (a viewer's search: withQuick) does not wait the ~13 s a solving takes: it fails with ErrSolving
 // and the challenge is solved in the background, for the next one.
 func (s *Session) Do(req *http.Request) (*http.Response, []byte, error) {
@@ -224,7 +225,7 @@ func (s *Session) Do(req *http.Request) (*http.Response, []byte, error) {
 		return resp, body, err
 	}
 	if s.solver == nil {
-		return resp, body, errors.New("Cloudflare challenge, flaresolverr is not configured")
+		return resp, body, errors.New("Cloudflare challenge, no browser on the server to pass it (Chromium)")
 	}
 	if isQuick(req.Context()) {
 		s.solveBehind(req.URL.String())

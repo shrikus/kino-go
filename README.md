@@ -74,7 +74,7 @@ KinoGo бесплатен. Каталог (общедоступные данны
 
 ## Быстрый старт
 
-Docker Compose (KinoGo с FlareSolverr внутри; TorrServer — ваш собственный, он в KinoGo не входит):
+Docker Compose (KinoGo с браузером для Cloudflare внутри; TorrServer — ваш собственный, он в KinoGo не входит):
 
 ```sh
 git clone https://github.com/shrikus/kino-go.git

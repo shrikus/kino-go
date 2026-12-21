@@ -14,8 +14,8 @@ import (
 	"kino-go/core"
 )
 
-// challengeSite: a site behind a Cloudflare challenge (passed with the cf_clearance cookie) and a FlareSolverr that
-// takes solveTook to hand out that cookie
+// challengeSite: a site behind a Cloudflare challenge (passed with the cf_clearance cookie) and a solver that takes
+// solveTook to hand out that cookie
 func challengeSite(t *testing.T, solveTook time.Duration) *Session {
 	t.Helper()
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -27,22 +27,29 @@ func challengeSite(t *testing.T, solveTook time.Duration) *Session {
 		w.Write([]byte("<html><body>found</body></html>"))
 	}))
 	t.Cleanup(site.Close)
-	fs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(solveTook)
-		w.Write([]byte(`{"status":"ok","solution":{"status":200,"userAgent":"Mozilla/5.0 test","cookies":[{"name":"cf_clearance","value":"ok","path":"/"}]}}`))
-	}))
-	t.Cleanup(fs.Close)
 	db, err := core.OpenDB(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
 	s, err := newSession("cf", site.URL, "", 2, Account{}, core.NewStore(db, t.TempDir(), "trackers"), 10*time.Second,
-		&flareSolverr{url: fs.URL}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		fakeSolver{took: solveTook}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return s
+}
+
+// fakeSolver: the browser's solving, as long as took
+type fakeSolver struct{ took time.Duration }
+
+func (f fakeSolver) solve(ctx context.Context, _ string) ([]*http.Cookie, string, error) {
+	select {
+	case <-time.After(f.took):
+	case <-ctx.Done():
+		return nil, "", ctx.Err()
+	}
+	return []*http.Cookie{{Name: "cf_clearance", Value: "ok", Path: "/"}}, "Mozilla/5.0 test", nil
 }
 
 func get(ctx context.Context, s *Session) (int, error) {
