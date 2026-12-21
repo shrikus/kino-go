@@ -140,12 +140,14 @@ func (b Brand) public() brandJSON { return brandJSON{Name: b.shownName(), Logo: 
 
 var (
 	titleTag  = regexp.MustCompile(`(?is)<title>.*?</title>`)
-	appTitle  = regexp.MustCompile(`(?i)(<meta\s+name="apple-mobile-web-app-title"\s+content=")[^"]*(")`)
+	appTitle  = regexp.MustCompile(`(?i)(<meta\s+(?:name="apple-mobile-web-app-title"|property="og:(?:title|site_name)")\s+content=")[^"]*(")`)
+	ogImage   = regexp.MustCompile(`(?i)(<meta\s+property="og:image"\s+content=")[^"]*(")`)
 	iconLinks = regexp.MustCompile(`(?i)(<link\s+rel="(?:icon|apple-touch-icon)"[^>]*?)\s*/?>`)
 	hrefAttr  = regexp.MustCompile(`(?i)\s(href|type)="[^"]*"`)
 )
 
-// brandPage: index.html as the brand has it — its title, the home-screen title, the icons, and window.KG_BRAND for
+// brandPage: index.html as the brand has it — its title, the home-screen and preview titles, the icons and the preview's
+// image, and window.KG_BRAND for
 // the client (put before </head>, ahead of the client's own script)
 func brandPage(page []byte, b Brand) []byte {
 	if !b.custom() {
@@ -163,6 +165,10 @@ func brandPage(page []byte, b Brand) []byte {
 			m := iconLinks.FindSubmatch(tag)
 			head := hrefAttr.ReplaceAll(m[1], nil)
 			return []byte(string(head) + ` type="` + b.LogoType + `" href="` + u + `" />`)
+		})
+		page = ogImage.ReplaceAllFunc(page, func(tag []byte) []byte {
+			m := ogImage.FindSubmatch(tag)
+			return []byte(string(m[1]) + u + string(m[2]))
 		})
 	}
 	js, _ := json.Marshal(b.public()) // escapes <, > and & — safe inside <script>

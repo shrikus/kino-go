@@ -24,6 +24,9 @@ const brandTestPage = `<!doctype html><html><head><title>KinoGo</title>
 <link rel="apple-touch-icon" href="/icon-192.png" />
 <link rel="manifest" href="/manifest.webmanifest" />
 <meta name="apple-mobile-web-app-title" content="KinoGo" />
+<meta property="og:site_name" content="KinoGo" />
+<meta property="og:title" content="KinoGo" />
+<meta property="og:image" content="/icon-512.png" />
 </head><body><div id=app></div></body></html>`
 
 const testManifest = `{"name": "KinoGo", "short_name": "KinoGo", "start_url": "/",
@@ -87,18 +90,22 @@ func TestBrandPage(t *testing.T) {
 		`<link rel="icon" type="image/png" href="/brand/logo?v=` + b.Version + `" />`,
 		`<link rel="apple-touch-icon" type="image/png" href="/brand/logo?v=` + b.Version + `" />`,
 		`<link rel="manifest" href="/manifest.webmanifest" />`,
+		`<meta property="og:site_name" content="Kino&lt;M&gt; &amp; &#34;co&#34;" />`,
+		`<meta property="og:title" content="Kino&lt;M&gt; &amp; &#34;co&#34;" />`,
+		`<meta property="og:image" content="/brand/logo?v=` + b.Version + `" />`,
 		"window.KG_BRAND=" + kgBrand(t, b) + "</script></head>",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("page lacks %s\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "favicon.png") || strings.Contains(got, "icon-192.png") {
+	if strings.Contains(got, "favicon.png") || strings.Contains(got, "icon-192.png") || strings.Contains(got, "icon-512.png") {
 		t.Errorf("the built-in icons stayed: %s", got)
 	}
 	// a name only: the built-in icons stay
 	got = string(brandPage([]byte(brandTestPage), Brand{Name: "KinoM"}))
-	if !strings.Contains(got, `href="/favicon.png"`) || !strings.Contains(got, `"logo":""`) || !strings.Contains(got, "<title>KinoM</title>") {
+	if !strings.Contains(got, `href="/favicon.png"`) || !strings.Contains(got, `"logo":""`) || !strings.Contains(got, "<title>KinoM</title>") ||
+		!strings.Contains(got, `<meta property="og:title" content="KinoM" />`) || !strings.Contains(got, `content="/icon-512.png"`) {
 		t.Errorf("name only: %s", got)
 	}
 	// a «$» is the name's own: no regexp group reference expanded
