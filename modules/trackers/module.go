@@ -137,7 +137,6 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 				return fmt.Errorf("tracker %s: %w", id, err)
 			}
 		}
-		s.loadCookies(ctx)
 		t := &Tracker{
 			drv: drv, info: info, s: s, tags: tc.Tags,
 			log:       log,
@@ -158,6 +157,10 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 			t.indexCats = m.cfg.Index.Cats
 		}
 		t.applySite(ctx) // the address an admin chose in Settings
+		// the cookies after the address: they are put on the site's host, and they are the saved address's (loaded on
+		// the config's, rutracker.org's, while the site was rutracker.net, they never went out: every start met
+		// Cloudflare's challenge, ~15 s through FlareSolverr, and logged in again)
+		s.loadCookies(ctx)
 		if len(t.indexCats) == 0 {
 			t.indexCats = defaultIndexCats
 			if t.Adult() {
