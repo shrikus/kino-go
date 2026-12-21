@@ -199,11 +199,11 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
     <div class="uadmin">
       <div class="uadmin__bar">
         <Button primary onClick={() => setEdit({ kind: 'add' })}>Добавить пользователя</Button>
-        <Button icon={<SwitchMark on={!!list.guest} />} onClick={() => api.setGuest(!list.guest).then(load, fail)}>Гостевой вход</Button>
-        {list.guest ? <Button icon={<SwitchMark on={radioTo.guest !== false} />} onClick={() => toggleRadio('guest')}>Радио гостям</Button> : null}
+        <Button onClick={() => api.setGuest(!list.guest).then(load, fail)}><SwitchMark on={!!list.guest} /> Гостевой вход</Button>
+        {list.guest ? <Button onClick={() => toggleRadio('guest')}><SwitchMark on={radioTo.guest !== false} /> Радио гостям</Button> : null}
         <Button onClick={() => setEdit({ kind: 'pin' })}>Родительский PIN: {list.pin ? 'задан' : 'нет'}</Button>
         <Button onClick={() => setDevicesOf({ name: '*' } as UserEntry)}>Все устройства</Button>
-        <Button icon={<SwitchMark on={!!auth.lan_trusted} />} onClick={() => api.authLan(!auth.lan_trusted).then(onAuth, fail)}>Без пароля дома</Button>
+        <Button onClick={() => api.authLan(!auth.lan_trusted).then(onAuth, fail)}><SwitchMark on={!!auth.lan_trusted} /> Без пароля дома</Button>
         {auth.lan_trusted ? <Button onClick={() => setEdit({ kind: 'hosts' })}>Адреса сервера{auth.hosts && auth.hosts.length ? ': ' + auth.hosts.length : ''}</Button> : null}
       </div>
       {auth.lan_trusted && auth.lan_foreign_host ? (

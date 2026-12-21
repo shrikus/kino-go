@@ -1002,8 +1002,7 @@ html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-s
 .switch-mark__knob { position: absolute; top: 0.25rem; left: 0.25rem; width: 1.3rem; height: 1.3rem; border-radius: 50%; background: var(--muted); transition: transform 0.15s, background 0.15s; }
 .switch-mark--on { background: var(--accent); box-shadow: none; }
 .switch-mark--on .switch-mark__knob { transform: translateX(1.4rem); background: #0e1014; }
-.btn__icon:has(> .switch-mark) { width: auto; display: inline-flex; font-size: 1rem; }
-.btn .switch-mark { width: 2.4rem; height: 1.35rem; }
+.btn .switch-mark { width: 2.4rem; height: 1.35rem; margin-right: 0.5rem; }
 .btn .switch-mark__knob { top: 0.2rem; left: 0.2rem; width: 0.95rem; height: 0.95rem; }
 .btn .switch-mark--on .switch-mark__knob { transform: translateX(1.05rem); }
 .menued__item .switch-mark, .ucard__lend .switch-mark { width: 2.4rem; height: 1.35rem; }
