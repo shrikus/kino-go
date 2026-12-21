@@ -464,9 +464,15 @@ export const defaults: Settings = {
   maxRes: 2160, minSeeders: 3, original: false, threeD: false, tvPreviews: false,
 }
 
+// downloadLimit: the trackers that count an account's .torrent downloads per day, and what the limit is
+export const downloadLimit: Record<string, string> = {
+  kinozal: '30 скачиваний в сутки',
+  pornolab: 'скачивания .torrent ограничены в сутки',
+}
+
 // probeDefault: whether «Проверить дорожки» reads a tracker's releases unless the user said otherwise — not where
-// downloads are counted per day
-export const probeDefault = (tracker: string) => tracker !== 'kinozal'
+// downloads are counted per day (each check would spend one)
+export const probeDefault = (tracker: string) => !(tracker in downloadLimit)
 export const probeOn = (tracker: string) => {
   const p = settings.get().probe || {}
   return tracker in p ? !!p[tracker] : probeDefault(tracker)

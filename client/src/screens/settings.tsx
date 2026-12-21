@@ -10,7 +10,7 @@ import { UsersAdmin } from './users'
 import { Devices } from './devices'
 import { Avatar, AvatarPicker, WhoWatches } from '../ui/avatar'
 import { homeIP, local, reset as torrReset, target, torr, tsFetch, withScheme, type TsStatus, httpsTwin, loginOf } from '../torr'
-import { defaults, deviceSaveError, deviceTS, probeOn, settings, trailerDelay, tvPlaylists, type DeviceTS, type Settings as S, type TvPlaylist } from '../store'
+import { defaults, deviceSaveError, deviceTS, downloadLimit, probeOn, settings, trailerDelay, tvPlaylists, type DeviceTS, type Settings as S, type TvPlaylist } from '../store'
 import { openAll, renameChannels } from '../tvlist'
 import { canOpenLinks, externals, openLink } from '../external'
 import { arrange, arrangeBy, FIXED, homeRows, menuItems } from '../menu'
@@ -1003,7 +1003,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
               {accounts.filter((a) => a.private && a.enabled).map((a) => (
                 <div key={a.id} class="param-row">
                   <Param name={a.name} value={probeOn(a.id) ? 'Проверять' : 'Нет'}
-                    descr={'«Проверить дорожки» скачивает .torrent каждой раздачи' + (a.id === 'kinozal' ? ' — у Kinozal 30 скачиваний в сутки' : '') + '; раздачи с magnet-ссылкой проверяются всё равно'}
+                    descr={'«Проверить дорожки» скачивает .torrent каждой раздачи' + (downloadLimit[a.id] ? ' — у ' + a.name + ' ' + downloadLimit[a.id] + ', поэтому по умолчанию выключено' : '') + '; раздачи с magnet-ссылкой проверяются всё равно'}
                     onClick={() => set({ probe: { ...(s.probe || {}), [a.id]: !probeOn(a.id) } })} />
                   <Switch on={probeOn(a.id)} title={probeOn(a.id) ? 'Не проверять' : 'Проверять'}
                     onClick={() => set({ probe: { ...(s.probe || {}), [a.id]: !probeOn(a.id) } })} />
