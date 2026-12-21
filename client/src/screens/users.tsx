@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, type AuthState, type TgAdmin, type TrackerAccess, type TsSettings, type UserEntry } from '../api'
 import { roleName } from '../role'
 import type { Watched } from '../store'
-import { Button, Modal, SecretInput, Spinner } from '../ui/parts'
+import { Button, Modal, SecretInput, Spinner, SwitchMark, Toggle } from '../ui/parts'
 import { Avatar, AvatarPicker } from '../ui/avatar'
 import { Devices } from './devices'
 
@@ -152,7 +152,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
           <>
             <div class="ucard__label">ТВ и радио</div>
             <button class={'ucard__lend' + (tvTo[u.name] ? ' ucard__lend--on' : '')} data-f tabIndex={-1} onClick={() => toggleTv(u.name)}>
-              <span class="ucard__lend-title">Делиться плейлистами ТВ: {tvTo[u.name] ? 'да' : 'нет'}</span>
+              <span class="ucard__lend-title"><SwitchMark on={!!tvTo[u.name]} /> Делиться плейлистами ТВ</span>
               <span class="ucard__lend-note">
                 {tvTo[u.name]
                   ? 'Общие плейлисты (Администрирование → Общие плейлисты ТВ) есть на всех его устройствах. Ссылка на подписку ему не видна: каналы идут через сервер'
@@ -160,7 +160,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
               </span>
             </button>
             <button class={'ucard__lend' + (radioTo[u.name] !== false ? ' ucard__lend--on' : '')} data-f tabIndex={-1} onClick={() => toggleRadio(u.name)}>
-              <span class="ucard__lend-title">Радио: {radioTo[u.name] !== false ? 'да' : 'нет'}</span>
+              <span class="ucard__lend-title"><SwitchMark on={radioTo[u.name] !== false} /> Радио</span>
               <span class="ucard__lend-note">Станции сервера (Администрирование → Радио сервера)</span>
             </button>
           </>
@@ -171,7 +171,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
         <div class="ucard__label">Приватные трекеры</div>
         {!u.kids && !u.admin ? (
           <button class={'ucard__lend' + (lend[u.name] ? ' ucard__lend--on' : '')} data-f tabIndex={-1} onClick={() => toggleLend(u)}>
-            <span class="ucard__lend-title">Делиться аккаунтами сервера: {lend[u.name] ? 'да' : 'нет'}</span>
+            <span class="ucard__lend-title"><SwitchMark on={!!lend[u.name]} /> Делиться аккаунтами сервера</span>
             <span class="ucard__lend-note">
               {lend[u.name]
                 ? 'Отмеченные приватные трекеры работают у него через ваши логины, пока он не впишет свой: его скачивания идут с вашего аккаунта и на ваш рейтинг'
@@ -199,11 +199,11 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
     <div class="uadmin">
       <div class="uadmin__bar">
         <Button primary onClick={() => setEdit({ kind: 'add' })}>Добавить пользователя</Button>
-        <Button onClick={() => api.setGuest(!list.guest).then(load, fail)}>Гостевой вход: {list.guest ? 'да' : 'нет'}</Button>
-        {list.guest ? <Button onClick={() => toggleRadio('guest')}>Радио гостям: {radioTo.guest !== false ? 'да' : 'нет'}</Button> : null}
+        <Button icon={<SwitchMark on={!!list.guest} />} onClick={() => api.setGuest(!list.guest).then(load, fail)}>Гостевой вход</Button>
+        {list.guest ? <Button icon={<SwitchMark on={radioTo.guest !== false} />} onClick={() => toggleRadio('guest')}>Радио гостям</Button> : null}
         <Button onClick={() => setEdit({ kind: 'pin' })}>Родительский PIN: {list.pin ? 'задан' : 'нет'}</Button>
         <Button onClick={() => setDevicesOf({ name: '*' } as UserEntry)}>Все устройства</Button>
-        <Button onClick={() => api.authLan(!auth.lan_trusted).then(onAuth, fail)}>Без пароля дома: {auth.lan_trusted ? 'да' : 'нет'}</Button>
+        <Button icon={<SwitchMark on={!!auth.lan_trusted} />} onClick={() => api.authLan(!auth.lan_trusted).then(onAuth, fail)}>Без пароля дома</Button>
         {auth.lan_trusted ? <Button onClick={() => setEdit({ kind: 'hosts' })}>Адреса сервера{auth.hosts && auth.hosts.length ? ': ' + auth.hosts.length : ''}</Button> : null}
       </div>
       {auth.lan_trusted && auth.lan_foreign_host ? (
@@ -373,14 +373,8 @@ function EditUser({ edit, onClose }: { edit: Edit; onClose: (changed: boolean) =
         : 'Он увидит только мультфильмы и семейное (по возрасту, который вы зададите), без трекеров 18+; выйти из профиля можно только с родительским PIN.'}</div> : null}
       {edit.kind === 'add' ? (
         <>
-          <button class={'login__check' + (admin ? ' on' : '')} data-f tabIndex={-1} onClick={() => { setAdmin(!admin); setKids(false) }}>
-            <span class="login__box-mark">{admin ? '✓' : ''}</span>
-            <span>Администратор — управляет пользователями и общими настройками</span>
-          </button>
-          <button class={'login__check' + (kids ? ' on' : '')} data-f tabIndex={-1} onClick={() => { setKids(!kids); setAdmin(false) }}>
-            <span class="login__box-mark">{kids ? '✓' : ''}</span>
-            <span>Детский профиль — мультфильмы и семейное, выход по родительскому PIN</span>
-          </button>
+          <Toggle name="Администратор" descr="Управляет пользователями и общими настройками" on={admin} onClick={() => { setAdmin(!admin); setKids(false) }} />
+          <Toggle name="Детский профиль" descr="Мультфильмы и семейное, выход по родительскому PIN" on={kids} onClick={() => { setKids(!kids); setAdmin(false) }} />
         </>
       ) : null}
       {error ? <div class="error">{error}</div> : null}

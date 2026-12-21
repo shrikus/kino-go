@@ -987,6 +987,27 @@ html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-s
 .mode-tv.side-glass .side__logo, .mode-tv.side-blur .side__logo { background: none; }
 
 /* settings: parameter rows — name, value on the right, a description under it */
+/* Toggle (ui/parts.tsx): an on/off setting's row, the switch on its right; SwitchMark: the switch alone */
+.toggle { display: flex; align-items: center; gap: 1rem; width: 100%; align-self: stretch; padding: 0.8rem 1.2rem; text-align: left;
+  border-radius: var(--radius); background: var(--surface); transition: background 0.12s; }
+.toggle__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.2rem; }
+.toggle__name { font-size: 1.1rem; }
+.toggle__descr { color: var(--muted); font-size: 0.85rem; line-height: 1.35; }
+.toggle.focused { background: var(--text); color: var(--on-focus); }
+.toggle.focused .toggle__descr { color: var(--on-focus-soft); }
+.mode-desktop .toggle:hover { background: var(--surface2); }
+.mode-desktop.kbd .toggle.focused:hover { background: var(--text); }
+.switch-mark { flex: none; position: relative; display: inline-block; width: 3.2rem; height: 1.8rem; border-radius: 1rem;
+  background: var(--surface2); box-shadow: inset 0 0 0 2px var(--muted); transition: background 0.15s, box-shadow 0.15s; vertical-align: middle; }
+.switch-mark__knob { position: absolute; top: 0.25rem; left: 0.25rem; width: 1.3rem; height: 1.3rem; border-radius: 50%; background: var(--muted); transition: transform 0.15s, background 0.15s; }
+.switch-mark--on { background: var(--accent); box-shadow: none; }
+.switch-mark--on .switch-mark__knob { transform: translateX(1.4rem); background: #0e1014; }
+.btn .switch-mark { width: 2.4rem; height: 1.35rem; }
+.btn .switch-mark__knob { top: 0.2rem; left: 0.2rem; width: 0.95rem; height: 0.95rem; }
+.btn .switch-mark--on .switch-mark__knob { transform: translateX(1.05rem); }
+.menued__item .switch-mark, .ucard__lend .switch-mark { width: 2.4rem; height: 1.35rem; }
+.menued__item .switch-mark__knob, .ucard__lend .switch-mark__knob { top: 0.2rem; left: 0.2rem; width: 0.95rem; height: 0.95rem; }
+.menued__item .switch-mark--on .switch-mark__knob, .ucard__lend .switch-mark--on .switch-mark__knob { transform: translateX(1.05rem); }
 .param-row { display: flex; gap: 0.35rem; align-items: stretch; }
 .param-row .param { flex: 1; min-width: 0; }
 .switch { flex: none; width: 5.2rem; display: flex; align-items: center; justify-content: center; border-radius: var(--radius); background: var(--surface); position: relative; }
@@ -1454,7 +1475,7 @@ html.theme-light {
 .ucard__lend { display: flex; flex-direction: column; gap: 0.2rem; padding: 0.55rem 0.8rem; border-radius: var(--radius); text-align: left;
   background: rgba(239, 83, 80, 0.08); border: 1px solid rgba(239, 83, 80, 0.35); color: var(--bad); }
 .ucard__lend--on { background: rgba(239, 83, 80, 0.2); border-color: var(--bad); }
-.ucard__lend-title { font-weight: 800; font-size: 0.95rem; }
+.ucard__lend-title { font-weight: 800; font-size: 0.95rem; display: flex; align-items: center; gap: 0.5rem; }
 .ucard__lend-note { font-size: 0.8rem; line-height: 1.3; color: var(--soft); }
 /* a user's TorrServer: neutral (the red above is for the owner's accounts lent); none set — the warning colour text */
 .ucard__ts { display: flex; flex-direction: column; gap: 0.2rem; padding: 0.55rem 0.8rem; border-radius: var(--radius); text-align: left;
@@ -1634,7 +1655,6 @@ html.theme-light {
 .menued__row { display: flex; gap: 0.35rem; }
 .menued__item { flex: 1; display: flex; align-items: center; gap: 0.6rem; padding: 0.5rem 0.9rem; border-radius: 0.6rem; background: var(--surface2); text-align: left; }
 .menued__item--off { color: var(--muted); text-decoration: line-through; }
-.menued__check { width: 1.2rem; color: var(--accent-text); font-weight: 700; }
 .menued__arrow { width: 2.6rem; display: flex; align-items: center; justify-content: center; text-align: center; border-radius: 0.6rem; background: var(--surface2); }
 .menued__arrow:disabled, .menued__item:disabled { opacity: 0.4; }
 .menued__item.focused, .menued__arrow.focused, .mode-desktop .menued__item:hover, .mode-desktop .menued__arrow:hover:not(:disabled) { background: var(--text); color: var(--on-focus); }

@@ -310,6 +310,28 @@ export function Modal({ title, onClose, children, bare, wide, settings }: { titl
   )
 }
 
+// SwitchMark: an on/off switch's look (a pill with a knob) inside a button that toggles something
+export function SwitchMark({ on }: { on: boolean }) {
+  return <span class={'switch-mark' + (on ? ' switch-mark--on' : '')} aria-hidden="true"><span class="switch-mark__knob" /></span>
+}
+
+// Toggle: an on/off setting as a row — its name (and what it does) on the left, the switch on the right; the whole
+// row is one button (one step for a remote)
+export function Toggle({ name, descr, on, onClick, autofocus }: {
+  name: ComponentChildren; descr?: ComponentChildren; on: boolean; onClick: () => void; autofocus?: boolean
+}) {
+  return (
+    <button class={'toggle' + (on ? ' toggle--on' : '')} data-f tabIndex={-1} role="switch" aria-checked={on}
+      data-autofocus={autofocus ? '' : undefined} onClick={onClick}>
+      <span class="toggle__text">
+        <span class="toggle__name">{name}</span>
+        {descr ? <span class="toggle__descr">{descr}</span> : null}
+      </span>
+      <SwitchMark on={on} />
+    </button>
+  )
+}
+
 // Button: with no children — a round button of its icon alone, title naming it
 export function Button({ children, onClick, primary, autofocus, icon, title }: {
   children?: ComponentChildren; onClick: () => void; primary?: boolean; autofocus?: boolean; icon?: ComponentChildren; title?: string

@@ -21,7 +21,7 @@ const sideBgs: { label: string; value: 'dark' | 'glass' | 'blur' }[] = [{ label:
 const infoSides: { label: string; value: 'both' | 'left' }[] = [{ label: 'С обеих сторон', value: 'both' }, { label: 'Слева', value: 'left' }]
 import { trackersDot, useHealth } from '../health'
 import { go, type SettingsSection } from '../router'
-import { Button, Measured, Modal, PinAsk, Placeholder, SecretInput, Spinner } from '../ui/parts'
+import { Button, Measured, Modal, PinAsk, Placeholder, SecretInput, Spinner, SwitchMark, Toggle } from '../ui/parts'
 import { BrowserLogin } from '../ui/browserlogin'
 import { TgWait } from '../ui/telegram'
 import { Layered } from '../ui/layer'
@@ -1182,12 +1182,11 @@ export function Settings({ section, active = true }: { section?: SettingsSection
       {section === 'tuning' && admin ? <Tuning flash={flash} ask={setAsk} /> : null}
       {ratingsOpen ? (
         <Modal settings title="Показывать рейтинги" onClose={() => setRatingsOpen(false)}>
-          {ratingSites.map((x) => {
+          {ratingSites.map((x, i) => {
             const off = (s.ratingsHidden || []).includes(x.id)
             return (
-              <Button key={x.id} icon={off ? ' ' : '✓'} onClick={() => set({ ratingsHidden: off ? (s.ratingsHidden || []).filter((k) => k !== x.id) : [...(s.ratingsHidden || []), x.id] })}>
-                {x.label}
-              </Button>
+              <Toggle key={x.id} name={x.label} on={!off} autofocus={i === 0}
+                onClick={() => set({ ratingsHidden: off ? (s.ratingsHidden || []).filter((k) => k !== x.id) : [...(s.ratingsHidden || []), x.id] })} />
             )
           })}
           <div class="muted">В карточке фильма · на этом устройстве</div>
@@ -1386,7 +1385,7 @@ function TrackerAsk({ account, onClose }: { account: TrackerAccount; onClose: (c
   if (browsing) return <BrowserLogin account={account} onClose={(r) => (r ? onClose(r) : setBrowsing(false))} />
   return (
     <Modal settings title={account.name} onClose={() => onClose(changed)}>
-      <Button primary={!on} autofocus onClick={async () => {
+      <Toggle name={'Трекер включён' + (account.adult ? ' (18+)' : '')} on={on} autofocus onClick={async () => {
         try {
           const r = await api.setEnabled(account.id, !on)
           setOn(r.enabled)
@@ -1394,10 +1393,11 @@ function TrackerAsk({ account, onClose }: { account: TrackerAccount; onClose: (c
         } catch (e) {
           setError(String((e as Error).message || e))
         }
-      }}>{on ? 'Выключить' : 'Включить'}{account.adult ? ' (18+)' : ''}</Button>
+      }} />
       {account.freeleech ? (
-        <>
-          <Button icon={flOnly ? '✓' : ' '} onClick={async () => {
+        <Toggle name="Только фрилич" on={flOnly}
+          descr="Брать с этого трекера только раздачи, скачивание которых не идёт в рейтинг (золото, серебро — наполовину). Они и так помечены в списке уголком FL."
+          onClick={async () => {
             try {
               const r = await api.setFLOnly(account.id, !flOnly)
               setFLOnly(!!r.fl_only)
@@ -1405,9 +1405,7 @@ function TrackerAsk({ account, onClose }: { account: TrackerAccount; onClose: (c
             } catch (e) {
               setError(String((e as Error).message || e))
             }
-          }}>Только фрилич</Button>
-          <div class="muted">Брать с этого трекера только раздачи, скачивание которых не идёт в рейтинг (золото, серебро — наполовину). Они и так помечены в списке уголком FL.</div>
-        </>
+          }} />
       ) : null}
       {!account.private ? <div class="muted">Открытый трекер — аккаунт не нужен.</div> : null}
       {account.lent ? <div class="muted">Работает через аккаунт сервера, его дал администратор. Впишите свой — дальше будет через ваш.</div> : null}
@@ -1776,7 +1774,7 @@ const sources: { mark: string; cls: string; text: string; note?: string }[] = [
 // MenuEditor: the side menu's sections — shown or hidden, moved up and down (the user's settings; menu.ts)
 function MenuEditor({ onClose, onChange }: { onClose: () => void; onChange: (p: { menuOrder: string[]; menuHidden: string[] }) => void }) {
   return (
-    <OrderEditor title="Меню" note="✓ — показывать; стрелки — выше и ниже. «Настройки» остаются всегда." items={menuItems} keep={FIXED}
+    <OrderEditor title="Меню" note="Переключатель — показывать; стрелки — выше и ниже. «Настройки» остаются всегда." items={menuItems} keep={FIXED}
       order={arrange(menuItems, settings.get(), true).map((x) => x.id)} hidden={settings.get().menuHidden || []} onClose={onClose}
       onChange={(o, h) => {
         onChange({ menuOrder: o, menuHidden: h })
@@ -1789,7 +1787,7 @@ function MenuEditor({ onClose, onChange }: { onClose: () => void; onChange: (p: 
 function HomeEditor({ onClose, onChange }: { onClose: () => void; onChange: (p: { homeOrder: string[]; homeHidden: string[] }) => void }) {
   const s = settings.get()
   return (
-    <OrderEditor title="Главная" note="✓ — показывать; стрелки — выше и ниже. «Подборки» — бесконечные ряды в конце." items={homeRows}
+    <OrderEditor title="Главная" note="Переключатель — показывать; стрелки — выше и ниже. «Подборки» — бесконечные ряды в конце." items={homeRows}
       order={arrangeBy(homeRows, s.homeOrder, s.homeHidden, true).map((x) => x.id)} hidden={s.homeHidden || []} onClose={onClose}
       onChange={(o, h) => onChange({ homeOrder: o, homeHidden: h })} />
   )
@@ -1827,7 +1825,7 @@ function OrderEditor({ title, note, items, keep, order: order0, hidden: hidden0,
             <button class={'menued__item' + (hidden.includes(id) ? ' menued__item--off' : '')} data-f tabIndex={-1}
               data-autofocus={i === 0 ? '' : undefined} disabled={id === FIXED}
               onClick={() => save(order, hidden.includes(id) ? hidden.filter((x) => x !== id) : [...hidden, id])}>
-              <span class="menued__check">{hidden.includes(id) ? '' : '✓'}</span>{nameOf(id)}
+              <SwitchMark on={!hidden.includes(id)} />{nameOf(id)}
             </button>
             <button class="menued__arrow" data-f tabIndex={-1} title="Выше" disabled={i === 0} onClick={() => move(id, -1)}>↑</button>
             <button class="menued__arrow" data-f tabIndex={-1} title="Ниже" disabled={i === order.length - 1} onClick={() => move(id, 1)}>↓</button>

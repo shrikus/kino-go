@@ -6,7 +6,7 @@
 // Telegram» — a known Telegram logs in at once, a new one becomes a request an admin lets in.
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, needsPin, type AuthState } from '../api'
-import { Button, PinAsk, SecretInput } from '../ui/parts'
+import { Button, PinAsk, SecretInput, Toggle } from '../ui/parts'
 import { PairShow } from '../ui/pair'
 import { TgWait } from '../ui/telegram'
 import { BrandLogo } from '../brand'
@@ -90,10 +90,7 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
               {field('Имя', name, setName)}
               {field('Пароль (от 6 символов)', pw, setPw, 'password', true)}
               {field('Ещё раз', pw2, setPw2, 'password')}
-              <button class={'login__check' + (guest ? ' on' : '')} data-f tabIndex={-1} onClick={() => setGuest(!guest)}>
-                <span class="login__box-mark">{guest ? '✓' : ''}</span>
-                <span>Гостевой вход — без пароля, только публичные трекеры</span>
-              </button>
+              <Toggle name="Гостевой вход" descr="Без пароля, только публичные трекеры" on={guest} onClick={() => setGuest(!guest)} />
               {error ? <div class="error">{error}</div> : null}
               <Button primary onClick={submit}>{busy ? '…' : 'Готово'}</Button>
             </>
