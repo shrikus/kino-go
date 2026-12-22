@@ -668,7 +668,7 @@ type payment struct {
 // payments: the last ones, and the Stars of the last 30 days without what was given back
 func (m *Module) payments(ctx context.Context) (list []payment, month int, err error) {
 	list = []payment{}
-	rows, err := m.db.QueryContext(ctx, `SELECT charge, user, days, stars, name, at, refunded FROM rent_payments ORDER BY at DESC LIMIT 50`)
+	rows, err := m.db.QueryContext(ctx, `SELECT charge, user, days, stars, name, at, refunded FROM rent_payments ORDER BY max(at, refunded) DESC LIMIT 50`)
 	if err != nil {
 		return nil, 0, err
 	}

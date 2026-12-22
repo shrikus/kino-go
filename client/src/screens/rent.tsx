@@ -253,6 +253,9 @@ export function RentAdminPage({ ask, flash }: Props) {
       try { await api.rentSale({ plans: list.map((x) => ({ days: Number(x![1]), stars: Number(x![2]) })) }); await load() } catch (e) { return said(e) }
     },
   })
+  // the payments and the refunds as they happened, each a line of its own, the last one first
+  const deeds = a.payments.flatMap((p) => [{ p, back: false, at: p.at }, ...(p.refunded ? [{ p, back: true, at: p.refunded }] : [])])
+    .sort((x, y) => y.at - x.at || Number(y.back) - Number(x.back))
   const payment = (p: RentPayment) => {
     if (p.refunded) return
     sure('Вернуть ' + p.stars + ' ⭐?', 'Вернуть', p.user + ', ' + period(p.days) + '. Звёзды вернутся тому, кто платил (' + p.name + '), а дни снимутся с аренды', () =>
@@ -307,9 +310,10 @@ export function RentAdminPage({ ask, flash }: Props) {
         onClick={() => number('Рублей за звезду', sale.rub, '0 — рубли не показывать', (n) => ({ rub: n }))} />
       <div class="params__title">Оплаты</div>
       <div class="uadmin__hint muted">За 30 дней: {a.month} ⭐. {a.payments.length ? 'Нажмите на оплату, чтобы вернуть звёзды' : 'Оплат пока нет'}</div>
-      {a.payments.map((p) => (
-        <Param key={p.charge} name={p.user} value={p.refunded ? 'возвращено' : p.stars + ' ⭐'}
-          descr={period(p.days) + ' · ' + new Date(p.at * 1000).toLocaleString('ru-RU') + (p.name ? ' · платил ' + p.name : '')} onClick={() => payment(p)} />
+      {deeds.map(({ p, back, at }) => (
+        <Param key={p.charge + back} name={p.user} value={(back ? '−' : '+') + p.stars + ' ⭐'} tone={back ? 'full' : 'ok'}
+          descr={new Date(at * 1000).toLocaleString('ru-RU') + (back ? ' · возврат, снято: ' : ' · оплата, добавлено: ') + period(p.days)
+            + (p.name ? ' · ' + (back ? 'вернули ' : 'платил ') + p.name : '') + (!back && p.refunded ? ' · позже возвращена' : '')} onClick={() => payment(p)} />
       ))}
       <div class="params__title">У кого аренда</div>
       {!a.terms.length ? <div class="uadmin__hint muted">Пока ни у кого</div> : a.terms.map((t) => {
