@@ -36,8 +36,10 @@ export function AdultTile({ x, onFocus, autofocus }: { x: AdultItem; onFocus?: (
 }
 
 // FilterBar: the section of the adult tracker and ThePornDB's tag, each a button that opens the list of what there is
-// (how many of it beside the name). Nothing to choose from (a master that does not know the filters) — no bar
-function FilterBar({ f, set }: { f: AdultFilter; set: (f: AdultFilter) => void }) {
+// (how many of it beside the name, of the other one chosen); the rows change on «Показать», as in the catalog. Nothing
+// to choose from (a master that does not know the filters) — no bar
+function FilterBar({ shown, show }: { shown: AdultFilter; show: (f: AdultFilter) => void }) {
+  const [f, set] = useState<AdultFilter>(shown) // what is chosen, not shown yet
   const [has, setHas] = useState<{ cats: AdultChoice[]; tags: AdultChoice[] } | null>(null)
   const [ask, setAsk] = useState<'cat' | 'tag' | null>(null)
   const catTitle = useRef('') // the chosen section's name: it may have nothing of the tag chosen after it
@@ -66,6 +68,7 @@ function FilterBar({ f, set }: { f: AdultFilter; set: (f: AdultFilter) => void }
       <div class="fbar adult__filters" data-line>
         {has.cats.length || f.cat ? chip('cat', 'Категория', f.cat ? catTitle.current || f.cat : '', 'Все') : null}
         {has.tags.length || f.tag ? chip('tag', 'Тег', f.tag || '', 'Любой') : null}
+        <Button primary onClick={() => show(f)}>Показать</Button>
       </div>
       {ask ? (
         <Modal settings wide title={ask === 'cat' ? 'Категория PornoLab' : 'Тег'} onClose={() => setAsk(null)}>
@@ -101,7 +104,7 @@ export function AdultHome({ active, tag }: { active: boolean; tag?: string }) {
   const by = f.cat || f.tag ? f : undefined
   return (
     <div class="page adult">
-      <FilterBar f={f} set={setF} />
+      <FilterBar shown={f} show={setF} />
       {error ? <ErrorView e={error} /> : !rows ? <Spinner /> : rows.map((r, i) => (
         <Strip key={r.id} title={r.title}>
           {r.items.map((x, n) => <AdultTile key={x.kind + x.id} x={x} autofocus={i === 0 && n === 0} onFocus={(x) => glow(asItem(x))} />)}
