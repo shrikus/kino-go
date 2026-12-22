@@ -2,6 +2,7 @@
 //
 //	KINO_URL  KinoGo's address       KINO_KEY  this server's key (Настройки → Администрирование → Аренда TorrServer)
 //	TS_URL    the TorrServer         TS_SETTINGS  its settings kept on it, JSON
+//	TS_AUTH   TorrServer's own login, "name:password" (none: it has none)
 //	LISTEN    ":8080"                DATA_DIR  "/data"
 package main
 
@@ -26,7 +27,7 @@ func env(k, def string) string {
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	cfg := gate.Config{Listen: env("LISTEN", ":8080"), Upstream: env("TS_URL", "http://torrserver:8090"),
-		Kino: env("KINO_URL", ""), Key: env("KINO_KEY", ""), Dir: env("DATA_DIR", "/data")}
+		Kino: env("KINO_URL", ""), Key: env("KINO_KEY", ""), Auth: env("TS_AUTH", ""), Dir: env("DATA_DIR", "/data")}
 	if cfg.Kino == "" || cfg.Key == "" {
 		log.Error("KINO_URL and KINO_KEY are required")
 		os.Exit(2)

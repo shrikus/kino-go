@@ -364,3 +364,85 @@ func TestSync(t *testing.T) {
 	want(t, do(again, "eve", "GET", "/echo", ""), 200) // kept over a restart
 	want(t, do(again, "ann", "GET", "/echo", ""), 401)
 }
+
+// What a torrent names is not called unless it is a tracker: TorrServer has no such check, and it may be told to call itself.
+func TestTrackers(t *testing.T) {
+	for tr, want := range map[string]bool{
+		"udp://opentor.net:6969": true, "http://bt2.t-ru.org/ann?magnet": true, "http://bt02.nnm-club.info:2710/announce": true,
+		"http://127.0.0.1:8090/shutdown": false, "http://torrserver.:8090/shutdown": false, "http://127.0.0.1.nip.io/shutdown": false,
+		"http://evil.example/big": false, "http://t-ru.org.evil.example/": false, "http://xt-ru.org/": false, "udp://10.0.0.1:80": false,
+		"udp://torrserver.:80": false, "http://bt.t-ru.org:8090/shutdown": false, "file:///etc/passwd": false,
+	} {
+		if goodTracker(tr) != want {
+			t.Errorf("%s: %v", tr, !want)
+		}
+	}
+	str := func(s string) string { return fmt.Sprintf("%d:%s", len(s), s) }
+	good, bad := str("udp://opentor.net:6969"), str("http://127.0.0.1:8090/shutdown")
+	info := "d6:lengthi5e4:name1:xe"
+	in := "d8:announce" + bad + "13:announce-listll" + bad + good + "el" + good + "ee4:info" + info + "5:nodesll4:hosti1eee8:url-list" + str("http://10.0.0.1/") + "e"
+	if err := checkTorrent([]byte(in)); err != nil {
+		t.Fatal(err)
+	}
+	out := string(cleanTorrent([]byte(in)))
+	if want := "d8:announce" + good + "13:announce-listll" + good + "ee4:info" + info + "e"; out != want {
+		t.Fatalf("%s\nwant %s", out, want)
+	}
+	if out := string(cleanTorrent([]byte("d8:announce" + bad + "4:info" + info + "e"))); out != "d4:info"+info+"e" {
+		t.Fatal(out)
+	}
+}
+
+// One renter's torrents do not break another's list, stay on the server for good, or hold everybody's memory.
+func TestListOfMany(t *testing.T) {
+	g, ts := setup(t)
+	add(t, g, "bob", hashB, "Bob's")
+	add(t, g, "ann", hashA, strings.Repeat("я", 5000))
+	if n := len(g.own.of("ann")[hashA].Title); n > maxTitle {
+		t.Fatalf("a title of %d bytes kept", n)
+	}
+	ts.mu.Lock()
+	ts.list[hashF] = strings.Repeat("x", 40<<20)
+	ts.mu.Unlock()
+	w := do(g, "bob", "POST", "/torrents", `{"action":"list"}`)
+	want(t, w, 200)
+	if !strings.Contains(w.Body.String(), "Bob's") || w.Body.Len() > 1000 {
+		t.Fatalf("bob's list: %d bytes", w.Body.Len())
+	}
+	g.setAccounts([]Account{acc("bob")}) // ann's term is over
+	for range 100 {
+		ts.mu.Lock()
+		_, still := ts.list[hashA]
+		ts.mu.Unlock()
+		if !still {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("ann's torrent stays on TorrServer")
+}
+
+// A film in parts through the subtitles' path would be watching without a place.
+func TestSubOfFilm(t *testing.T) {
+	part := func(total string) *http.Response {
+		return &http.Response{StatusCode: 206, ContentLength: 100, Header: http.Header{"Content-Range": {"bytes 0-99/" + total}}}
+	}
+	if small(part("1000000000")) || small(part("*")) || !small(part("90000")) || small(&http.Response{StatusCode: 200, ContentLength: 1 << 30}) {
+		t.Fatal("small")
+	}
+	var s slots
+	done, ok := s.take("x", 1)
+	if _, again := s.take("x", 1); !ok || again {
+		t.Fatal("slots")
+	}
+	done()
+	if _, ok := s.take("x", 1); !ok {
+		t.Fatal("a slot is not given back")
+	}
+}
+
+func TestOthersKeys(t *testing.T) {
+	if x := mine(map[string]any{"hash": hashA, "name": "n", "torrs_hash": "packed"}, owned{}); x["torrs_hash"] != nil {
+		t.Fatal("another's trackers are shown")
+	}
+}

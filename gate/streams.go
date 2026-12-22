@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -52,6 +53,9 @@ func (s *streams) open(v video, a Account, cancel context.CancelFunc) (done func
 		}
 		x = &watching{cancel: map[int]context.CancelFunc{}}
 		s.m[v] = x
+	}
+	if x.n >= maxConns {
+		return nil, "слишком много соединений на одно видео"
 	}
 	s.next++
 	id := s.next
@@ -102,6 +106,50 @@ func (s *streams) watched(hash string) bool {
 	return false
 }
 
+// small: the whole file is one of subtitles by its size, whatever part of it was asked for: parts of a film, one after
+// another, would be watching without a place
+func small(res *http.Response) bool {
+	if res.StatusCode == http.StatusPartialContent {
+		_, total, _ := strings.Cut(res.Header.Get("Content-Range"), "/")
+		n, err := strconv.ParseInt(total, 10, 64)
+		return err == nil && n <= subLimit
+	}
+	return res.ContentLength <= subLimit
+}
+
+// what one account may have going at once besides its videos
+const (
+	maxConns = 16 // connections to one video
+	maxSub   = 6  // subtitle files, HEADs
+	maxFfp   = 4  // ffprobe runs, each a process on the server for up to a minute
+	maxAdd   = 3  // torrents being added, each up to maxTorrent in memory a few times over
+)
+
+// slots: how many of a kind go on now
+type slots struct {
+	mu sync.Mutex
+	m  map[string]int
+}
+
+func (s *slots) take(kind string, most int) (done func(), ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.m == nil {
+		s.m = map[string]int{}
+	}
+	if s.m[kind] >= most {
+		return nil, false
+	}
+	s.m[kind]++
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.m[kind]--; s.m[kind] <= 0 {
+			delete(s.m, kind)
+		}
+	}, true
+}
+
 // stream: /stream/<name>?link=<hash>&index=<n>&play|preload|stat — of a torrent the account added; a magnet or an
 // address in link would add one past the checks (torrents add does it)
 func (g *Gate) stream(w http.ResponseWriter, r *http.Request, a Account, ip string) {
@@ -129,6 +177,9 @@ func (g *Gate) stream(w http.ResponseWriter, r *http.Request, a Account, ip stri
 		return
 	}
 	for _, k := range []string{"play", "preload"} {
+		if k == "preload" && (r.Method == http.MethodHead || r.URL.Path == "/stream/sub") {
+			continue // it takes no place, and preloading downloads
+		}
 		if in.Has(k) {
 			q.Set(k, "")
 		}
@@ -152,6 +203,13 @@ func (g *Gate) play(w http.ResponseWriter, r *http.Request, a Account, ip, hash,
 			return
 		}
 		defer done()
+	} else {
+		done, ok := g.busy.take(a.Login+" sub", maxSub)
+		if !ok {
+			fail(w, http.StatusTooManyRequests, "слишком много запросов сразу")
+			return
+		}
+		defer done()
 	}
 	res, err := g.send(r.WithContext(ctx), r.Method, path, q, "", nil)
 	if err != nil {
@@ -159,7 +217,7 @@ func (g *Gate) play(w http.ResponseWriter, r *http.Request, a Account, ip, hash,
 		return
 	}
 	defer res.Body.Close()
-	if sub && res.ContentLength > subLimit {
+	if sub && !small(res) {
 		fail(w, http.StatusForbidden, "файл слишком большой для субтитров")
 		return
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -67,7 +68,22 @@ func (o *owners) save() error {
 	return nil
 }
 
-func (o *owners) add(login, hash, title, poster string) {
+// a title and a poster's address longer than these are cut: they are kept in memory and in the file for everybody
+const (
+	maxTitle  = 500
+	maxPoster = 2000
+)
+
+func cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:n], "")
+}
+
+// add notes a torrent as the account's; gone: those pushed out of its list that nobody else has
+func (o *owners) add(login, hash, title, poster string) (gone []string) {
+	title, poster = cut(title, maxTitle), cut(poster, maxPoster)
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	l := o.m[login]
@@ -84,8 +100,12 @@ func (o *owners) add(login, hash, title, poster string) {
 			}
 		}
 		delete(l, oldest)
+		if !o.sharedLocked(login, oldest) {
+			gone = append(gone, oldest)
+		}
 	}
 	o.dirty = true
+	return gone
 }
 
 // has: the account added it (and uses it now)
@@ -115,7 +135,7 @@ func (o *owners) set(login, hash, title, poster string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if x, ok := o.m[login][hash]; ok {
-		x.Title, x.Poster = title, poster
+		x.Title, x.Poster = cut(title, maxTitle), cut(poster, maxPoster)
 		o.m[login][hash] = x
 		o.dirty = true
 	}
@@ -148,14 +168,24 @@ func (o *owners) sharedLocked(login, hash string) bool {
 	return false
 }
 
-// keep: the accounts that are gone take their lists with them
-func (o *owners) keep(login func(string) bool) {
+// keep: the accounts that are gone take their lists with them; gone: the torrents nobody has now
+func (o *owners) keep(login func(string) bool) (gone []string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	for l := range o.m {
+	left := map[string]bool{}
+	for l, hs := range o.m {
 		if !login(l) {
 			delete(o.m, l)
 			o.dirty = true
+			for h := range hs {
+				left[h] = true
+			}
 		}
 	}
+	for h := range left {
+		if !o.sharedLocked("", h) {
+			gone = append(gone, h)
+		}
+	}
+	return gone
 }

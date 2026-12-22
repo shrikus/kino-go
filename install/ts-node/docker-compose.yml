@@ -1,7 +1,8 @@
 # Сервер аренды TorrServer для KinoGo: TorrServer, шлюз перед ним и Caddy (https, сертификат получает сам).
 # Как поставить — docs/rent.md. Значения — в файле .env рядом (.env.example).
 #
-# TorrServer без пароля и наружу не выходит: у него открыт только порт для пиров. Не публикуйте его порт 8090.
+# TorrServer наружу не выходит: у него открыт только порт для пиров. Не публикуйте его порт 8090. Пароль (TS_PASS) знает
+# только шлюз: без него раздача с хитрым адресом трекера могла бы заставить TorrServer выключить самого себя.
 name: ts-node
 services:
   torrserver:
@@ -11,10 +12,15 @@ services:
       TS_CONF_PATH: /opt/ts/config
       TS_TORR_DIR: /opt/ts/torrents
       TS_TORR_ADDR: ":${PEERS_PORT:-32000}"
+      TS_HTTPAUTH: "1"
       GOMEMLIMIT: ${TS_MEM_MB:-1024}MiB # Go сам старается держаться под ним
     volumes:
       - ts-config:/opt/ts/config
       - ts-cache:/opt/ts/cache
+    configs:
+      - source: ts-accounts
+        target: /opt/ts/config/accs.db
+    mem_limit: ${TS_MEM_LIMIT:-1536m} # один TorrServer не должен занять всю память сервера
     networks: [inside]
     ports:
       - "${PEERS_PORT:-32000}:${PEERS_PORT:-32000}/tcp"
@@ -30,17 +36,21 @@ services:
       KINO_URL: ${KINO_URL:?}
       KINO_KEY: ${KINO_KEY:?}
       TS_URL: http://torrserver:8090
+      TS_AUTH: gate:${TS_PASS:?задайте в .env}
       # кеш — на диске, на каждую раздачу, которую смотрят; после просмотра TorrServer его удаляет
       TS_SETTINGS: '{"CacheSize": ${CACHE_MB:-512}000000, "UseDisk": true, "TorrentsSavePath": "/opt/ts/cache", "RemoveCacheOnDrop": true, "PreloadCache": 10, "ReaderReadAHead": 95, "ConnectionsLimit": 50, "DisableUTP": false, "TorrentDisconnectTimeout": 60, "ResponsiveMode": false, "EnableDLNA": false, "DisableUPNP": true, "EnableIPv6": ${IPV6:-false}}'
     volumes:
       - gate-data:/data
+    mem_limit: 512m
     networks: [inside]
     depends_on: [torrserver]
 
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
-    command: caddy reverse-proxy --from ${DOMAIN:?} --to gate:8080
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
     ports:
       - "80:80"
       - "443:443"
@@ -52,6 +62,25 @@ services:
 networks:
   inside:
     enable_ipv6: ${IPV6:-false} # без него зрители по IPv6 приходят к шлюзу под одним адресом: не давайте тогда имени AAAA
+
+configs:
+  ts-accounts:
+    content: '{"gate": "${TS_PASS:?задайте в .env}"}'
+  # логин зрителя в адресе видео (?auth=) в журнал не попадает
+  caddyfile:
+    content: |
+      {
+        log {
+          format filter {
+            request>uri query {
+              delete auth
+            }
+          }
+        }
+      }
+      ${DOMAIN:?} {
+        reverse_proxy gate:8080
+      }
 
 volumes:
   ts-config:

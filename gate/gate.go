@@ -36,6 +36,7 @@ import (
 type Config struct {
 	Listen   string         // ":8080"
 	Upstream string         // the TorrServer: http://torrserver:8090
+	Auth     string         // TorrServer's own login, "name:password": without it anything that makes TorrServer call itself may stop it
 	Kino     string         // KinoGo's address: https://kino.example.com
 	Key      string         // this server's key, from KinoGo
 	Dir      string         // where the accounts and the owners are kept over a restart
@@ -62,6 +63,7 @@ type Gate struct {
 	live   *streams
 	upOK   bool // TorrServer answered at the last sync
 	fails  *throttle
+	busy   slots
 	synced time.Time
 }
 
@@ -156,6 +158,7 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	r.Header.Del("X-Real-IP") // Caddy says who it is in X-Forwarded-For; this one is whatever the client wrote
 	ip := place(core.ClientIP(r))
 	a, ok := g.account(r)
 	if !ok {
@@ -205,7 +208,16 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.pass(w, r, p, nil)
 	case strings.HasPrefix(p, "/ffp/") && get:
 		if hash, id, ok := hashAndID(strings.TrimPrefix(p, "/ffp/")); ok && g.own.has(a.Login, hash) {
-			g.pass(w, r, "/ffp/"+hash+"/"+id, nil)
+			done, ok := g.busy.take(a.Login+" ffp", maxFfp)
+			if !ok {
+				fail(w, http.StatusTooManyRequests, "сервер ещё читает дорожки других раздач")
+				return
+			}
+			defer done()
+			// TorrServer's ffprobe goes on for its minute though nobody waits: the slot is held as long
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 70*time.Second)
+			defer cancel()
+			g.pass(w, r.WithContext(ctx), "/ffp/"+hash+"/"+id, nil)
 			return
 		}
 		fail(w, http.StatusNotFound, "нет такой раздачи")
@@ -233,6 +245,12 @@ func hashAndID(s string) (hash, id string, ok bool) {
 	return hash, id, reHash.MatchString(hash) && reID.MatchString(id)
 }
 
+func (g *Gate) authorize(req *http.Request) {
+	if name, pass, ok := strings.Cut(g.cfg.Auth, ":"); ok {
+		req.SetBasicAuth(name, pass)
+	}
+}
+
 // send: a request to TorrServer, without the viewer's login; path and query are the gate's own
 func (g *Gate) send(r *http.Request, method, path string, q url.Values, ctype string, body io.Reader) (*http.Response, error) {
 	u, err := url.Parse(g.cfg.Upstream)
@@ -244,6 +262,7 @@ func (g *Gate) send(r *http.Request, method, path string, q url.Values, ctype st
 	if err != nil {
 		return nil, err
 	}
+	g.authorize(req)
 	for _, k := range []string{"Range", "If-Range"} {
 		if v := r.Header.Get(k); v != "" {
 			req.Header.Set(k, v)
@@ -319,6 +338,14 @@ func (g *Gate) cache(w http.ResponseWriter, r *http.Request, a Account) {
 	code, b, err := g.ask(r, "/cache", map[string]any{"action": "get", "hash": req.Hash})
 	if err != nil {
 		g.down(w, r, err)
+		return
+	}
+	var c map[string]any
+	if code == 200 && json.Unmarshal(b, &c) == nil {
+		if t, ok := c["Torrent"].(map[string]any); ok {
+			c["Torrent"] = mine(t, g.own.of(a.Login)[req.Hash])
+		}
+		core.WriteJSON(w, 200, c)
 		return
 	}
 	reply(w, code, b)

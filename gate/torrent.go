@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -65,6 +66,92 @@ func magnetHash(link string) string {
 	return ""
 }
 
+const maxTrackers = 50
+
+// httpTrackers: the http trackers TorrServer may call (with their subdomains). It calls whatever a torrent names, its
+// own network too, and reads the answer whole into memory; a name says nothing of where it leads. A udp one gets no
+// request anything would act on, and answers in one packet.
+var httpTrackers = []string{"t-ru.org", "rutracker.org", "rutracker.cc", "rutracker.net", "nnm-club.info", "nnm-club.me",
+	"nnm-club.cc", "nnm-club.ws", "nnmclub.to", "torrent4me.com", "tor4me.info", "tor2me.info", "tapochek.net", "megapeer.vip", "megapeer.ru",
+	"rutor.info", "rutor.is", "opentor.net", "opentor.org", "torrent.by", "bitru.org", "tracktor.site", "tracktor.in", "lostfilm.tv",
+	"selezen.org", "ultradox.org", "opentrackr.org", "openbittorrent.com", "gbitt.info", "tamersunion.org"}
+
+func goodTracker(tr string) bool {
+	t, err := url.Parse(tr)
+	if err != nil || len(tr) > 500 {
+		return false
+	}
+	h := strings.ToLower(t.Hostname())
+	switch t.Scheme {
+	case "udp":
+		return net.ParseIP(h) == nil && strings.Contains(strings.Trim(h, "."), ".")
+	case "http", "https":
+		if p := t.Port(); p == "8090" { // TorrServer's own
+			return false
+		}
+		for _, x := range httpTrackers {
+			if h == x || strings.HasSuffix(h, "."+x) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// cleanTorrent: the .torrent with only what is needed — its info and good trackers
+func cleanTorrent(b []byte) []byte {
+	root := bdict{b: b}
+	info, _ := root.find("info")
+	var trs []string
+	add := func(raw []byte) {
+		if s, e, ok := bstring(raw, 0); ok && e == len(raw) && len(trs) < maxTrackers {
+			if tr := string(raw[s:e]); goodTracker(tr) && !slices.Contains(trs, tr) {
+				trs = append(trs, tr)
+			}
+		}
+	}
+	if x, ok := root.find("announce"); ok {
+		add(x)
+	}
+	if x, ok := root.find("announce-list"); ok {
+		for _, tier := range blist(x) {
+			for _, tr := range blist(tier) {
+				add(tr)
+			}
+		}
+	}
+	str := func(s string) string { return strconv.Itoa(len(s)) + ":" + s }
+	var out bytes.Buffer
+	out.WriteByte('d')
+	if len(trs) > 0 {
+		out.WriteString(str("announce") + str(trs[0]) + str("announce-list") + "l")
+		for _, tr := range trs {
+			out.WriteString("l" + str(tr) + "e")
+		}
+		out.WriteByte('e')
+	}
+	out.WriteString(str("info"))
+	out.Write(info)
+	out.WriteByte('e')
+	return out.Bytes()
+}
+
+// blist: the raw values of a bencoded list (none: not a list)
+func blist(b []byte) (out [][]byte) {
+	if len(b) == 0 || b[0] != 'l' {
+		return nil
+	}
+	for i := 1; i < len(b) && b[i] != 'e'; {
+		end := bskip(b, i, 0)
+		if end < 0 {
+			return out
+		}
+		out = append(out, b[i:end])
+		i = end
+	}
+	return out
+}
+
 // cleanMagnet: the magnet with only what is needed — its hash, name and trackers at public names; web seeds and
 // sources are addresses TorrServer would call
 func cleanMagnet(link string) (clean, hash string) {
@@ -79,11 +166,7 @@ func cleanMagnet(link string) (clean, hash string) {
 		out.Set("dn", dn)
 	}
 	for i, tr := range in["tr"] {
-		t, err := url.Parse(tr)
-		if err != nil || i >= 50 || (t.Scheme != "udp" && t.Scheme != "http" && t.Scheme != "https") {
-			continue
-		}
-		if h := t.Hostname(); net.ParseIP(h) == nil && strings.Contains(h, ".") {
+		if i < maxTrackers && goodTracker(tr) {
 			out.Add("tr", tr)
 		}
 	}
@@ -166,6 +249,12 @@ func (g *Gate) torrents(w http.ResponseWriter, r *http.Request, a Account) {
 		w.WriteHeader(200)
 		return
 	case "add":
+		done, ok := g.busy.take(a.Login+" add", maxAdd)
+		if !ok {
+			fail(w, http.StatusTooManyRequests, "слишком много раздач сразу")
+			return
+		}
+		defer done()
 		file, magnet, err := g.load(r, q.Link)
 		if err != nil {
 			fail(w, http.StatusBadRequest, err.Error())
@@ -217,6 +306,7 @@ func (g *Gate) add(w http.ResponseWriter, r *http.Request, a Account, file []byt
 	var code int
 	var b []byte
 	var err error
+	title = cut(title, maxTitle)
 	if magnet != "" {
 		code, b, err = g.ask(r, "/torrents", map[string]any{"action": "add", "link": magnet, "title": title, "save_to_db": save})
 	} else {
@@ -227,7 +317,7 @@ func (g *Gate) add(w http.ResponseWriter, r *http.Request, a Account, file []byt
 		var body bytes.Buffer
 		mw := multipart.NewWriter(&body)
 		fw, _ := mw.CreateFormFile("file", "a.torrent")
-		fw.Write(file)
+		fw.Write(cleanTorrent(file))
 		mw.WriteField("title", title)
 		if save {
 			mw.WriteField("save", "true")
@@ -255,11 +345,17 @@ func (g *Gate) add(w http.ResponseWriter, r *http.Request, a Account, file []byt
 		fail(w, http.StatusBadRequest, "TorrServer не принял раздачу")
 		return
 	}
-	g.own.add(a.Login, strings.ToLower(got.Hash), title, poster)
+	g.drop(r.Context(), g.own.add(a.Login, strings.ToLower(got.Hash), title, poster))
 	g.replyTorrent(w, code, b, a)
 }
 
 func (g *Gate) upload(w http.ResponseWriter, r *http.Request, a Account) {
+	done, ok := g.busy.take(a.Login+" add", maxAdd)
+	if !ok {
+		fail(w, http.StatusTooManyRequests, "слишком много раздач сразу")
+		return
+	}
+	defer done()
 	r.Body = http.MaxBytesReader(w, r.Body, maxTorrent+1<<20)
 	if err := r.ParseMultipartForm(maxTorrent); err != nil {
 		fail(w, http.StatusBadRequest, "bad request")
@@ -294,6 +390,7 @@ func mine(t map[string]any, x owned) map[string]any {
 	t["poster"] = x.Poster
 	delete(t, "data")
 	delete(t, "category")
+	delete(t, "torrs_hash") // packs the trackers of whoever added it first, their key among them
 	return t
 }
 
@@ -308,22 +405,28 @@ func (g *Gate) replyTorrent(w http.ResponseWriter, code int, b []byte, a Account
 }
 
 func (g *Gate) list(w http.ResponseWriter, r *http.Request, a Account) {
-	code, b, err := g.ask(r, "/torrents", map[string]any{"action": "list"})
+	res, err := g.send(r, http.MethodPost, "/torrents", nil, "application/json", strings.NewReader(`{"action":"list"}`))
 	if err != nil {
 		g.down(w, r, err)
 		return
 	}
-	var all []map[string]any
-	if code != 200 || json.Unmarshal(b, &all) != nil {
-		fail(w, http.StatusBadGateway, "TorrServer на сервере не отдал список")
-		return
-	}
-	own, out := g.own.of(a.Login), []map[string]any{}
-	for _, t := range all {
+	defer res.Body.Close()
+	// everybody's, one by one: only the account's own are kept, however long the others make the list
+	dec, own, out := json.NewDecoder(res.Body), g.own.of(a.Login), []map[string]any{}
+	_, err = dec.Token()
+	for err == nil && dec.More() {
+		var t map[string]any
+		if err = dec.Decode(&t); err != nil {
+			break
+		}
 		h, _ := t["hash"].(string)
 		if x, ok := own[strings.ToLower(h)]; ok {
 			out = append(out, mine(t, x))
 		}
+	}
+	if err != nil || res.StatusCode != 200 {
+		fail(w, http.StatusBadGateway, "TorrServer на сервере не отдал список")
+		return
 	}
 	core.WriteJSON(w, 200, out)
 }

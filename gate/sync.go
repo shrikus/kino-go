@@ -55,9 +55,22 @@ func (g *Gate) setAccounts(list []Account) (changed bool) {
 	g.mu.Unlock()
 	if changed {
 		g.live.stop(func(l string) bool { a, ok := next[l]; return ok && a.Pass == old[l].Pass })
-		g.own.keep(func(l string) bool { _, ok := next[l]; return ok })
+		gone := g.own.keep(func(l string) bool { _, ok := next[l]; return ok })
+		if len(gone) > 0 {
+			go g.drop(context.Background(), gone)
+		}
 	}
 	return changed
+}
+
+// drop: torrents nobody has any more go off TorrServer: it would keep them, and list them, for good
+func (g *Gate) drop(ctx context.Context, hashes []string) {
+	r := (&http.Request{Header: http.Header{}}).WithContext(ctx)
+	for _, h := range hashes {
+		if !g.live.watched(h) && !g.own.shared("", h) {
+			g.ask(r, "/torrents", map[string]any{"action": "rem", "hash": h})
+		}
+	}
 }
 
 func (g *Gate) syncLoop(ctx context.Context) {
@@ -130,6 +143,7 @@ func (g *Gate) ping(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
+	g.authorize(req)
 	res, err := g.up.Do(req)
 	if err != nil {
 		return false
