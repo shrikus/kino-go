@@ -391,7 +391,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
     return () => io.disconnect()
   }, [shown, list.length, listKey])
   const failed = res ? (res.sources || []).filter((s) => s.error && !s.results) : []
-  const failedText = failed.map((s) => (trackerNames[s.id] || s.id) + ': ' + s.error)
+  const failedText = failed.map((s) => (trackerNames[s.id] || s.id) + whyNot(s.error || ''))
 
   const unread = toRead(list).length // what «Проверить дорожки» would read: none — no button
 
@@ -425,7 +425,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
           <div class="watch__sub">{[item.year, where].filter(Boolean).join(' · ')}</div>
           {res ? <div class="watch__stat">Найдено {rows.length} подходящих из {res.found} за {(res.took_ms / 1000).toFixed(1)} с
             {live === 'asking' ? <span class="muted"> · обновляю сиды на трекерах…</span> : live === 'done' ? <span class="muted"> · сиды свежие</span> : null}</div> : null}
-          {res && failed.length && res.items.length ? <div class="watch__stat muted">Не ответили: {failedText.join(' · ')}</div> : null}
+          {res && failed.length && res.items.length ? <div class="watch__stat muted">{failedText.join(' · ')}</div> : null}
         </div>
       </div>
       {base.length ? (
@@ -469,7 +469,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
           ) : failed.length === res.sources.length ? (
             <div class="muted">Ни один трекер не ответил:<br />{failedText.map((t) => <div key={t}>{t}</div>)}</div>
           ) : (
-            <div class="muted">Ни один трекер ничего не нашёл по названию.{failed.length ? <><br />Не ответили: {failedText.join(' · ')}</> : null}</div>
+            <div class="muted">Ни один трекер ничего не нашёл по названию.{failed.length ? <><br />{failedText.join(' · ')}</> : null}</div>
           )}
           {!res.found ? <Button autofocus onClick={() => go({ name: 'settings', section: 'trackers' })}>Настройки → Трекеры</Button> : null}
         </div>
@@ -725,4 +725,14 @@ function mergeCopies(items: Release[], prefer: string): Row[] {
     if (i > 0) copies.unshift(...copies.splice(i, 1))
     return { ...copies[0], score: Math.max(...g.map((c) => c.score)), copies, key: g[0].ref }
   })
+}
+
+// whyNot: why a tracker gave nothing, after its name — the network's own errors in plain words, the tracker module's
+// (in Russian already) as they are
+function whyNot(error: string): string {
+  if (/deadline exceeded|timeout|timed out/i.test(error)) return ' не ответил вовремя'
+  if (/connection refused|connection reset|no such host|no route to host|network is unreachable|broken pipe|\bEOF\b|tls:|x509/i.test(error)) return ' недоступен'
+  const http = /\b(?:HTTP|status)\s*:?\s*(\d{3})\b/i.exec(error)
+  if (http) return ' ответил ошибкой ' + http[1]
+  return ': ' + error
 }
