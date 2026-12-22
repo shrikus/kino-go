@@ -1780,11 +1780,21 @@ const sources: { mark: string; cls: string; text: string; note?: string }[] = [
 
 // MenuEditor: the side menu's sections — shown or hidden, moved up and down (the user's settings; menu.ts)
 function MenuEditor({ onClose, onChange }: { onClose: () => void; onChange: (p: { menuOrder: string[]; menuHidden: string[] }) => void }) {
+  // «Приложения» is a browser's only: not listed on a TV or in our apps. The arrangement is one for all the user's
+  // devices: a change made there keeps its place, after the item it stood after
+  const items = inBrowser ? menuItems : menuItems.filter((x) => x.id !== 'apps')
+  const all = arrange(menuItems, settings.get(), true).map((x) => x.id)
+  const whole = (o: string[]) => {
+    if (inBrowser) return o
+    const at = all.indexOf('apps')
+    const i = at > 0 ? o.indexOf(all[at - 1]) + 1 : 0
+    return [...o.slice(0, i), 'apps', ...o.slice(i)]
+  }
   return (
-    <OrderEditor title="Меню" note="Переключатель — показывать; стрелки — выше и ниже. «Настройки» остаются всегда." items={menuItems} keep={FIXED}
-      order={arrange(menuItems, settings.get(), true).map((x) => x.id)} hidden={settings.get().menuHidden || []} onClose={onClose}
+    <OrderEditor title="Меню" note="Переключатель — показывать; стрелки — выше и ниже. «Настройки» остаются всегда." items={items} keep={FIXED}
+      order={all.filter((id) => items.some((x) => x.id === id))} hidden={settings.get().menuHidden || []} onClose={onClose}
       onChange={(o, h) => {
-        onChange({ menuOrder: o, menuHidden: h })
+        onChange({ menuOrder: whole(o), menuHidden: h })
         window.dispatchEvent(new Event('kg-menu'))
       }} />
   )
