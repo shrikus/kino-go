@@ -1,7 +1,8 @@
 // Package adult: «Клубничка» — ThePornDB's catalog (scenes, films, JAV, performers, studios) and the adult trackers'
 // releases of it. ThePornDB is asked only through the master (kinoapi's /api/v1/kinogo/tpdb passthrough: its key, its
-// cache shared by every KinoGo); the master also matches its adult tracker's fresh releases to ThePornDB (rpc
-// adult_fresh). The pictures are fetched by this server itself and kept in its cache; a picture's address is one this
+// cache shared by every KinoGo); the master also matches its adult tracker's releases to ThePornDB, and
+// the section by itself shows only what has a release (rpc adult_items); a search, a performer's and a studio's scenes
+// are ThePornDB's whole. The pictures are fetched by this server itself and kept in its cache; a picture's address is one this
 // module handed out (no open proxy). The releases of a card are the watch module's search over the adult trackers
 // (/m/watch/search?adult=1).
 //
@@ -10,7 +11,8 @@
 //
 //	GET /m/adult/access                       {"on"}
 //	GET /m/adult/home                         {"rows": [{id, title, items}]}
-//	GET /m/adult/list?kind=&q=&performer=&site=&page=   {"items", "page", "pages"}; kind: scenes, movies, jav, fresh
+//	GET /m/adult/list?kind=&q=&performer=&site=&page=   {"items", "page", "pages"}; kind: scenes, movies, jav;
+//	                                          the kind alone — those that have a release on the adult tracker
 //	GET /m/adult/item/{kind}/{id}             a scene's, a film's or a JAV title's card
 //	GET /m/adult/search?q=                    {"scenes", "movies", "jav": items; "performers": [{id, name, photo}];
 //	                                          "sites": [{id, name, logo}]} — the first page of each, asked at once
@@ -49,7 +51,7 @@ var (
 	// the master's answers: a list an hour, an item a day (the master keeps them as long)
 	listPol = cache.Policy{Fresh: time.Hour, Stale: 24 * time.Hour, Keep: 7 * 24 * time.Hour, Negative: time.Minute, Timeout: 25 * time.Second}
 	itemPol = cache.Policy{Fresh: 24 * time.Hour, Stale: 7 * 24 * time.Hour, Keep: 30 * 24 * time.Hour, Negative: time.Minute, Timeout: 25 * time.Second}
-	// the fresh releases with their match: ten minutes
+	// what has a release: ten minutes
 	freshPol = cache.Policy{Fresh: 10 * time.Minute, Stale: time.Hour, Keep: 24 * time.Hour, Negative: 30 * time.Second, Timeout: 20 * time.Second}
 	imgPol   = cache.Policy{Fresh: 30 * 24 * time.Hour, Keep: 180 * 24 * time.Hour, Negative: time.Hour, Timeout: 20 * time.Second, File: true}
 	urlPol   = cache.Policy{Fresh: 365 * 24 * time.Hour, Keep: 365 * 24 * time.Hour}
@@ -59,7 +61,7 @@ const maxPicture = 8 << 20
 
 type Module struct {
 	h     *core.Host
-	lists *cache.Namespace // the fresh releases' answers
+	lists *cache.Namespace // the answers about what has a release
 	pics  *cache.Namespace // pictures
 	urls  *cache.Namespace // a picture's key -> its address
 	hc    *http.Client
@@ -195,7 +197,7 @@ type Item struct {
 	Site       string   `json:"site,omitempty"`
 	Performers []string `json:"performers,omitempty"`
 	Duration   int      `json:"duration,omitempty"`
-	Release    string   `json:"release,omitempty"` // fresh row: the tracker's release title it came with
+	Release    string   `json:"release,omitempty"` // its newest release's title on the tracker
 }
 
 // Card: an item's card
@@ -219,6 +221,9 @@ type Person struct {
 }
 
 var kinds = map[string]bool{"scenes": true, "movies": true, "jav": true}
+
+// rpcKinds: the same as the master's matches name them
+var rpcKinds = map[string]string{"scenes": "scene", "movies": "movie", "jav": "jav"}
 
 var idRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,80}$`)
 
@@ -288,10 +293,9 @@ func (m *Module) list(ctx context.Context, kind string, q url.Values, by string)
 	return out, l.Meta.CurrentPage, l.Meta.LastPage, nil
 }
 
-// freshRow: the adult tracker's newest releases ThePornDB knows, as tiles (one per item)
-type freshRelease struct {
+// released: an item with its newest release on the adult tracker
+type released struct {
 	Title string `json:"title"`
-	Kind  string `json:"kind"`
 	Item  *struct {
 		ID         string   `json:"id"`
 		Kind       string   `json:"kind"`
@@ -305,41 +309,41 @@ type freshRelease struct {
 	} `json:"item"`
 }
 
-func (m *Module) fresh(ctx context.Context, limit, offset int) ([]Item, error) {
-	key := fmt.Sprintf("fresh/%d/%d", limit, offset)
+// having: ThePornDB's items of a kind that have a release on the adult tracker, the newest releases first — what the
+// section shows by itself: a title nobody has released is of no use there. more: a page after this one
+func (m *Module) having(ctx context.Context, kind string, limit, offset int) (items []Item, more bool, err error) {
+	key := fmt.Sprintf("having/%s/%d/%d", kind, limit, offset)
 	data, _, err := m.lists.Get(ctx, key, freshPol, func(ctx context.Context) ([]byte, error) {
 		var rows json.RawMessage
-		err := api.RPC(ctx, "adult_fresh", map[string]any{"p_tracker": "pornolab", "p_matched": true, "p_limit": limit, "p_offset": offset}, &rows)
+		err := api.RPC(ctx, "adult_items", map[string]any{"p_tracker": "pornolab", "p_kind": rpcKinds[kind], "p_limit": limit + 1,
+			"p_offset": offset}, &rows)
 		return rows, err
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	var rows []freshRelease
+	var rows []released
 	if err := json.Unmarshal(data, &rows); err != nil {
 		m.lists.Delete(key)
-		return nil, errors.New("мастер-база: непонятный ответ")
+		return nil, false, errors.New("мастер-база: непонятный ответ")
 	}
-	seen := map[string]bool{}
-	out := []Item{}
+	if len(rows) > limit {
+		rows, more = rows[:limit], true
+	}
+	items = []Item{}
 	for _, r := range rows {
 		x := r.Item
-		if x == nil || x.ID == "" || seen[x.ID] {
-			continue
-		}
-		seen[x.ID] = true
-		kind := map[string]string{"scene": "scenes", "movie": "movies", "jav": "jav"}[x.Kind]
-		if kind == "" {
+		if x == nil || x.ID == "" {
 			continue
 		}
 		poster := x.Poster
 		if poster == "" {
 			poster = x.Background
 		}
-		out = append(out, Item{ID: x.ID, Kind: kind, Title: x.Title, Poster: m.pic(poster), Backdrop: m.pic(x.Background), Date: x.Date,
+		items = append(items, Item{ID: x.ID, Kind: kind, Title: x.Title, Poster: m.pic(poster), Backdrop: m.pic(x.Background), Date: x.Date,
 			Site: x.Site, Performers: x.Performers, Duration: x.Duration, Release: r.Title})
 	}
-	return out, nil
+	return items, more, nil
 }
 
 type row struct {
@@ -352,13 +356,8 @@ func (m *Module) handleHome(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	rows := []row{}
 	var errs []string
-	if items, err := m.fresh(ctx, 60, 0); err == nil {
-		rows = append(rows, row{"fresh", "Свежее на PornoLab", items})
-	} else {
-		errs = append(errs, err.Error())
-	}
-	for _, x := range []struct{ kind, title string }{{"scenes", "Новые сцены"}, {"jav", "Новое JAV"}, {"movies", "Новые фильмы"}} {
-		items, _, _, err := m.list(ctx, x.kind, url.Values{"per_page": {"24"}}, "")
+	for _, x := range []struct{ kind, title string }{{"scenes", "Сцены"}, {"jav", "JAV"}, {"movies", "Фильмы"}} {
+		items, _, err := m.having(ctx, x.kind, homeRow, 0)
 		if err != nil {
 			errs = append(errs, err.Error())
 			continue
@@ -372,7 +371,12 @@ func (m *Module) handleHome(w http.ResponseWriter, r *http.Request) {
 	core.WriteJSON(w, 200, map[string]any{"rows": rows})
 }
 
-const perPage = 24
+const (
+	perPage = 24
+	homeRow = 40
+	// havingPage: a page of what has releases
+	havingPage = 60
+)
 
 func (m *Module) handleList(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -381,21 +385,24 @@ func (m *Module) handleList(w http.ResponseWriter, r *http.Request) {
 	if page < 1 {
 		page = 1
 	}
-	if kind == "fresh" {
-		items, err := m.fresh(r.Context(), 60, (page-1)*60)
+	if kind == "fresh" { // a tab opened before: the row is no more
+		kind = "scenes"
+	}
+	if kinds[kind] && q.Get("q") == "" && q.Get("performer") == "" && q.Get("site") == "" {
+		items, more, err := m.having(r.Context(), kind, havingPage, (page-1)*havingPage)
 		if err != nil {
 			core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 			return
 		}
 		pages := page
-		if len(items) > 0 && page < 80 {
+		if more {
 			pages = page + 1
 		}
 		core.WriteJSON(w, 200, map[string]any{"items": items, "page": page, "pages": pages})
 		return
 	}
 	if !kinds[kind] {
-		core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "kind: scenes, movies, jav or fresh"})
+		core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "kind: scenes, movies or jav"})
 		return
 	}
 	path := kind

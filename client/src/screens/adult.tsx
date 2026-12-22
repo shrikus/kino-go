@@ -10,7 +10,7 @@ import { Behind } from '../ui/layer'
 import { Button, Modal, MoreTile, Spinner, Strip } from '../ui/parts'
 import { ErrorView } from '../ui/errors'
 
-const kindTitle: Record<string, string> = { fresh: 'Свежее на PornoLab', scenes: 'Сцены', jav: 'JAV', movies: 'Фильмы' }
+const kindTitle: Record<string, string> = { scenes: 'Сцены', jav: 'JAV', movies: 'Фильмы' }
 
 const dateRu = (d?: string) => (d ? d.split('-').reverse().join('.') : '')
 const minutes = (s?: number) => (s ? Math.round(s / 60) + ' мин' : '')
@@ -35,7 +35,8 @@ export function AdultTile({ x, onFocus, autofocus }: { x: AdultItem; onFocus?: (
   )
 }
 
-// AdultHome: the section's rows (its search is the top bar's magnifier here) — the tracker's fresh releases ThePornDB knows, then ThePornDB's newest
+// AdultHome: the section's rows (its search is the top bar's magnifier here) — scenes, JAV and films
+// that have a release on the adult tracker, the newest released first
 export function AdultHome({ active }: { active: boolean }) {
   const glow = useAmbient(active)
   const [rows, setRows] = useState<{ id: string; title: string; items: AdultItem[] }[] | null>(null)
@@ -51,7 +52,7 @@ export function AdultHome({ active }: { active: boolean }) {
           <MoreTile onClick={() => go({ name: 'adultList', kind: r.id, title: kindTitle[r.id] || r.title })} />
         </Strip>
       ))}
-      {rows && !rows.some((r) => r.items.length) ? <div class="muted">Пока пусто: мастер-база ещё не сопоставила свежие раздачи.</div> : null}
+      {rows && !rows.some((r) => r.items.length) ? <div class="muted">Пока пусто: мастер-база ещё не сопоставила раздачи.</div> : null}
     </div>
   )
 }

@@ -245,7 +245,7 @@ export interface AdultItem {
   site?: string
   performers?: string[]
   duration?: number
-  release?: string // the fresh row's: the tracker's release it came with
+  release?: string // its newest release on the adult tracker
 }
 
 export interface AdultCard extends AdultItem {
