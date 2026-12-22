@@ -162,6 +162,19 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// the section's releases are checked against the scene or the film itself: its title or code, and who is in it (a
+	// client that sends no «who» has the first performer in the second search text, before the title)
+	var fits *adult.Fitter
+	if adultMode {
+		who := strings.Split(q.Get("who"), "|")
+		if q.Get("who") == "" && len(card.Titles) > 1 {
+			if name, ok := strings.CutSuffix(card.Titles[1], card.Titles[0]); ok {
+				who = []string{name}
+			}
+		}
+		fits = adult.NewFitter(card.Titles[0], who[:min(len(who), 40)])
+	}
+
 	var (
 		mu     sync.Mutex
 		items  []source.Item
@@ -198,14 +211,14 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 	base := core.BaseURL(m.h.PublicURL(), r)
 	key := linkKey(r.Context())
 	search(indexFirst)
-	out := m.rankItems(items, card, prefs, base, key, adultMode)
+	out := m.rankItems(items, card, prefs, base, key, fits)
 	live := false
 	if indexFirst && !anyMatch(out) && q.Get("from") != "index" { // the index knows none of it (a new title): the trackers live
 		m.h.Log().Info("no match in the index, searching live", "titles", texts, "year", card.Year, "serial", card.Serial,
 			"found", len(out), "ms", time.Since(start).Milliseconds())
 		live = true
 		search(false)
-		out = m.rankItems(items, card, prefs, base, key, adultMode)
+		out = m.rankItems(items, card, prefs, base, key, fits)
 	}
 	all := r.URL.Query().Get("all") == "1"
 	var res []Item
@@ -259,7 +272,7 @@ func linkKey(ctx context.Context) string {
 // with more seeders stays; one torrent on several trackers stays on each: the client shows them as one release with
 // its trackers), checks every release against the card and sorts by score.
 // loose: every release is the card's («Клубничка»: found by the scene's own words, named every studio's way).
-func (m *Module) rankItems(items []source.Item, card rank.Card, prefs rank.Prefs, base, key string, loose bool) []Item {
+func (m *Module) rankItems(items []source.Item, card rank.Card, prefs rank.Prefs, base, key string, fits *adult.Fitter) []Item {
 	parsed := parseTitles(items)
 	byKey := map[string]int{}
 	var out []Item
@@ -286,8 +299,13 @@ func (m *Module) rankItems(items []source.Item, card rank.Card, prefs rank.Prefs
 		f := parsed[it.Title]
 		kind := rank.KindOf(t.Categories)
 		match := card.Check(f, kind)
-		if loose {
-			match = rank.Match{OK: true}
+		if fits != nil {
+			ok, exact := fits.Fits(html.UnescapeString(it.Title))
+			match = rank.Match{OK: ok, Exact: exact}
+			if !ok {
+				match.Reason = "другое название"
+			}
+			f.Voices = nil // the genres' words, no voice-over studios («BBC»)
 		}
 		sc := rank.Rate(f, match, t.Seeders, t.Size, prefs)
 		// freeleech: a little ahead among equals (an exact name is 30), never over a resolution or a swarm

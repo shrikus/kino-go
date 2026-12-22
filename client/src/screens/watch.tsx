@@ -455,10 +455,10 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
       {error ? <ErrorView e={error} /> : null}
       {res && !res.items.length ? (
         <div class="empty">
-          <div class="empty__title">Раздач этого {item.type === 'tv' ? 'сериала' : 'фильма'} на трекерах пока нет</div>
+          <div class="empty__title">{item.adult ? 'Такой раздачи' : 'Раздач этого ' + (item.type === 'tv' ? 'сериала' : 'фильма')} на трекерах пока нет</div>
           {res.found ? (
             <>
-              <div class="muted">Нашлось {res.found} раздач с похожими названиями — другие фильмы, сиквелы или другой год.</div>
+              <div class="muted">Нашлось {res.found} раздач с похожими названиями — {item.adult ? 'другие сцены и фильмы' : 'другие фильмы, сиквелы или другой год'}.</div>
               {!others ? (
                 <Button autofocus onClick={showOthers}>{othersState === '…' ? 'Ищу…' : 'Показать похожие (' + res.found + ')'}</Button>
               ) : null}

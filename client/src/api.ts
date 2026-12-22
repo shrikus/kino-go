@@ -19,6 +19,7 @@ export interface Item {
   rating?: number
   role?: string // a person's filmography: whom they played, what they did there
   adult?: string[] // «Клубничка»: what the adult trackers are searched by (an item with no id: no history, no card)
+  adultWho?: string[] // who is in it, the studio too: a release of the title names one of them
 }
 
 // ItemId: a title's id — TMDB's a number; another catalog's a string with its prefix ("kp-123": Kinopoisk, a title
@@ -771,7 +772,8 @@ export const api = {
   // one behind it (mergeLive), unless the viewer chose live searches only (Settings → Где искать раздачи)
   watch(item: Item, season?: number, episode?: number, prefs?: Settings, all = false, live = false) {
     const p = item.adult
-      ? [`title=${q(item.adult[0] || item.title)}`, `original_title=${q(item.adult[1] || '')}`, 'adult=1', 'serial=0']
+      ? [`title=${q(item.adult[0] || item.title)}`, `original_title=${q(item.adult[1] || '')}`, 'adult=1', 'serial=0',
+        `who=${q((item.adultWho || []).slice(0, 30).join('|'))}`]
       : [`title=${q(item.title)}`, `original_title=${q(item.original || '')}`, `year=${item.year || ''}`,
         `serial=${item.type === 'tv' ? 1 : 0}`]
     if (season) p.push(`season=${season}`)

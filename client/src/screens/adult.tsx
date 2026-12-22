@@ -113,7 +113,8 @@ export function AdultCardScreen({ item, active }: { item: AdultItem; active: boo
   const watch = () => {
     const search = card ? card.search : [item.title]
     if (!search.length) return
-    go({ name: 'watch', item: { id: '', type: 'movie', title: c.title, poster: c.poster, backdrop: c.backdrop, adult: search } })
+    const who = (card && card.cast ? card.cast.map((p) => p.name) : c.performers || []).concat(c.site || [])
+    go({ name: 'watch', item: { id: '', type: 'movie', title: c.title, poster: c.poster, backdrop: c.backdrop, adult: search, adultWho: who } })
   }
   return (
     <div class={'card' + (c.poster ? ' card--poster' : '')}>
