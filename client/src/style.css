@@ -1288,6 +1288,7 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 .tabsrow::-webkit-scrollbar { display: none; }
 .tabsrow .tab { flex: none; white-space: nowrap; }
 .catalog__title { font-size: 1.4rem; margin: 1rem 0 1rem; }
+.catalog__title:first-child { margin-top: 0; } /* no title over it (Каталог) */
 /* the catalog's filter: its values as buttons, a word over each; one set to something is lit */
 .fbar { display: flex; flex-wrap: wrap; gap: 0.8rem; align-items: center; margin-bottom: 2.2rem; }
 .fchip { flex-direction: column; align-items: flex-start; gap: 0.1rem; padding: 0.55rem 1.3rem; border-radius: 1rem; min-width: 8rem; }
