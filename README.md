@@ -82,7 +82,7 @@ KinoGo бесплатен. Каталог (общедоступные данны
 **Как поставить и подключить, по шагам и со скриншотами: [kinom.net/apps](https://kinom.net/apps).** Такая же страница
 есть на каждом сервере KinoGo по адресу `/apps`, уже с его адресом.
 
-**Как поставить TorrServer** на приставку, компьютер или NAS: [kinom.net/torrserver](https://kinom.net/torrserver).
+**Как поставить TorrServer** на приставку, компьютер или NAS: [kinom.net/apps#torrserver](https://kinom.net/apps#torrserver).
 
 - **Android** (ТВ-приставки, телевизоры на Android, телефоны и планшеты): `kinogo.apk` в
   [релизах](https://github.com/shrikus/kino-go/releases). Обновляется само.

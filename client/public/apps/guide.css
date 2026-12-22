@@ -1,8 +1,15 @@
-/* the guides' look: /apps and /torrserver (client/public/apps.html, torrserver.html) */
+/* the guide's look: /apps (client/public/apps.html) */
 @font-face { font-family: 'Manrope'; font-weight: 400 800; font-display: swap; src: url(/fonts/manrope-cyrillic.woff2) format('woff2');
   unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
 @font-face { font-family: 'Manrope'; font-weight: 400 800; font-display: swap; src: url(/fonts/manrope-latin.woff2) format('woff2'); }
 :root { --bg: #0e1014; --line: #272c35; --text: #eef0f3; --muted: #9aa2af; --accent: #f2c230; }
+/* inside the client: its menu and top bar are there already */
+.inside .top { display: none; }
+.light { --bg: #f3f4f6; --line: #d5d9e0; --text: #171a20; --muted: #5b6472; }
+.light a:not(.btn, .brand, .tabs a, .credit a), .light .address b, .light .type { color: #8a6400; }
+.light .btn--quiet, .light .cmd { background: #e4e7ec; }
+.light .sketch { color: #eef0f3; }
+.light details p { color: var(--text); }
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.6 'Manrope', system-ui, sans-serif; }
@@ -70,7 +77,7 @@ figcaption { margin-top: 8px; color: var(--muted); font-size: 14px; }
 details { border-top: 1px solid var(--line); }
 details:last-child { border-bottom: 1px solid var(--line); }
 summary { cursor: pointer; padding: 18px 0; font-weight: 700; font-size: 18px; }
-details p { margin: 0 0 20px; max-width: 42em; color: #cfd3da; }
+details > p { margin: 0 0 20px; max-width: 42em; color: #cfd3da; }
 
 @media (max-width: 760px) {
   .steps > li, .steps > li.plain { grid-template-columns: minmax(0, 1fr); padding-left: 0; padding-top: 84px; }
@@ -80,6 +87,14 @@ details p { margin: 0 0 20px; max-width: 42em; color: #cfd3da; }
   .sketch { padding: 18px; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+/* TorrServer: where to put it, one opened at a time by the reader; then how to connect it */
+.where { margin-top: 28px; }
+.where summary { font-size: 20px; }
+.where .steps { margin-top: 0; }
+.where .need { margin: 0 0 20px; color: var(--muted); }
+.sub { margin: 48px 0 0; font-size: 26px; scroll-margin-top: 80px; }
+h4 { margin: 4px 0 10px; font-size: 20px; line-height: 1.3; }
 
 /* a command to copy */
 .cmd { margin: 0 0 12px; padding: 14px 18px; border-radius: 12px; border: 1px solid var(--line); background: #1d2129; font: 15px/1.6 ui-monospace, Menlo, Consolas, monospace;

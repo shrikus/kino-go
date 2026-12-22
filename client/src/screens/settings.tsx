@@ -804,9 +804,9 @@ export function Settings({ section, active = true }: { section?: SettingsSection
                 onClick={() => toHttps(httpsTwin(own.url!)!, dts.url ? { user: dts.user, password: dts.password } : loginOf(own.auth))} />
             ) : null}
             {/* a browser opens the guide; on a TV — its address, for a phone or a computer */}
-            <Param name="Как поставить TorrServer" value={inBrowser ? 'Открыть' : location.host + '/torrserver'}
+            <Param name="Как поставить TorrServer" value={inBrowser ? 'Открыть' : location.host + '/apps'}
               descr={inBrowser ? 'На приставку, компьютер или NAS — по шагам' : 'Откройте этот адрес на телефоне или компьютере: там всё по шагам'}
-              onClick={() => { if (inBrowser) openLink('/torrserver') }} />
+              onClick={() => { if (inBrowser) go({ name: 'guide', at: 'torrserver' }) }} />
             <div class="params__title">Мой TorrServer — на всех моих устройствах</div>
             <Param name="Адрес" value={ts.url || 'Не задан'} warn={!ts.url && !dts.url}
               descr={!ts.url ? 'Задайте адрес своего TorrServer (или найдите его ниже) — без него не посмотреть'
@@ -1162,7 +1162,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
             onClick={() => (window as any).AndroidJS.checkUpdate()} />
         ) : null}
         {inBrowser ? (
-          <Param name="Приложения для телевизора" descr="Как поставить на Android TV и Samsung и подключить" onClick={() => openLink('/apps')} />
+          <Param name="Приложения для телевизора" descr="Как поставить на Android TV и Samsung и подключить" onClick={() => go({ name: 'guide' })} />
         ) : null}
         {/* settings.reset: the user's half (synced: every device of theirs) and this device's look and player */}
         <Param name="Сбросить настройки" descr="Ваши настройки — на всех ваших устройствах, и вид этого устройства — по умолчанию. Закладки и история остаются"

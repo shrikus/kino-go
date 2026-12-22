@@ -8,7 +8,6 @@ import { ErrorView } from '../ui/errors'
 import { go } from '../router'
 import { resumeOf } from './card'
 import { caughtUp, markSeen } from '../ui/seen'
-import { inBrowser } from '../platform'
 
 // Home is the home screen, or a catalog section (cat): rows of posters over the background gradient
 
@@ -197,7 +196,6 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
       {/* a section's name over its rows (a computer: on a TV only the room under the bar); the home screen's none —
           its rows say what they are */}
       <h1 class="home__section">{title || ''}</h1>
-      {!cat && inBrowser ? <Guides /> : null}
       <div class="rows">
         {(layout || ['continue', 'bookmarks', 'mix']).map((id) => {
           if (waiting) return null
@@ -229,22 +227,6 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
         {!rows && !error && slow ? <Spinner text="Загружаю каталог" /> : null}
         {error ? <ErrorView e={error} /> : null}
       </div>
-    </div>
-  )
-}
-
-
-// Guides: the way to the guides (the TV apps, TorrServer) over the home screen's rows, in a browser; closed — for good
-// on this device (the menu's «Приложения» stays)
-function Guides() {
-  const [off, setOff] = useState(() => localStorage.getItem('kg_guides_off') === '1')
-  if (off) return null
-  return (
-    <div class="guides">
-      <span class="guides__text">Смотрите на большом экране</span>
-      <a href="/apps" target="_blank" rel="noopener">Приложения для Android TV и Samsung</a>
-      <a href="/torrserver" target="_blank" rel="noopener">Как поставить TorrServer</a>
-      <button class="guides__close" tabIndex={-1} title="Скрыть" aria-label="Скрыть" onClick={() => { localStorage.setItem('kg_guides_off', '1'); setOff(true) }}>×</button>
     </div>
   )
 }

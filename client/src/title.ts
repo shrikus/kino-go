@@ -25,6 +25,7 @@ function screenOf(r: Route): { title: string; path: string } {
     case 'torrents': return { title: 'Торренты', path: '/torrents' }
     case 'search': return { title: 'Поиск', path: '/search' }
     case 'library': return r.tab === 'history' ? { title: 'История', path: '/history' } : { title: 'Закладки', path: '/bookmarks' }
+    case 'guide': return { title: 'Приложения и TorrServer', path: '/guide' }
     case 'status': return { title: 'Статус', path: '/status' }
     case 'tv': return { title: 'ТВ', path: '/tv' }
     case 'radio': return { title: 'Радио', path: '/radio' }

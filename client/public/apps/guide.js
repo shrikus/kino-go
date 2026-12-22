@@ -1,10 +1,29 @@
-// the guides' script: /apps and /torrserver
+// the guide's script: /apps
 (function () {
   var all = function (s) { return Array.prototype.slice.call(document.querySelectorAll(s)); };
   var brand = window.KG_BRAND || {}, name = brand.name || 'KinoGo';
   all('[data-brand]').forEach(function (e) { e.textContent = name; });
   if (brand.logo) document.getElementById('logo').src = brand.logo;
   document.title = document.body.getAttribute('data-title') + ' — ' + name;
+
+  // inside the client (client/src/screens/guide.tsx): no header of our own, the client's theme; a link to the site
+  // is the client's to open, a tab only scrolls (no history entries of the frame's), other sites open apart
+  if (window.parent !== window) {
+    var root = document.documentElement;
+    root.classList.add('inside');
+    try { if (window.parent.document.documentElement.classList.contains('theme-light')) root.classList.add('light'); } catch (e) {}
+    all('a[href]').forEach(function (a) {
+      if (a.origin !== location.origin) a.target = '_blank';
+      else if (a.pathname === '/apk' || a.pathname === '/wgt') a.target = '_top';
+    });
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest('a[href]');
+      if (!a || a.target || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      e.preventDefault();
+      if (a.getAttribute('href').charAt(0) === '#') document.querySelector(a.hash).scrollIntoView();
+      else window.parent.postMessage('kg-home', location.origin);
+    });
+  }
 
   // another server's own address in place of kinom.net (the apps take a bare name as https, one with a port as http)
   var host = location.protocol === 'https:' || location.port ? location.host : location.origin;

@@ -9,16 +9,15 @@ import (
 	"testing/fstest"
 )
 
-// /apps and /torrserver are their own pages, with the brand and the counters as the client's page has them
+// /apps is a page of its own, with the brand and the counters as the client's page has them
 func TestAppsPage(t *testing.T) {
 	s := newStatic(fstest.MapFS{
-		"index.html":      {Data: []byte(testPage)},
-		"apps.html":       {Data: []byte("<html><head><title>KinoGo</title></head><body>guide</body></html>")},
-		"torrserver.html": {Data: []byte("<html><head><title>KinoGo</title></head><body>guide</body></html>")},
+		"index.html": {Data: []byte(testPage)},
+		"apps.html":  {Data: []byte("<html><head><title>KinoGo</title></head><body>guide</body></html>")},
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s.setAnalytics(Analytics{Google: "G-TEST1234"})
 	s.setBrand(Brand{Name: "My TV"})
-	for _, p := range []string{"/apps", "/apps/", "/torrserver"} {
+	for _, p := range []string{"/apps", "/apps/"} {
 		body, _ := get(t, s, p, true)
 		for _, want := range []string{"guide", "<title>My TV</title>", "G-TEST1234", "KG_BRAND"} {
 			if !strings.Contains(body, want) {

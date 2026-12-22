@@ -20,6 +20,7 @@ export type Route =
   | { name: 'search'; text?: string } // text: what to look for at once (a person of a card without a TMDB id)
   | { name: 'library'; tab: 'bookmarks' | 'history' }
   | { name: 'status' }
+  | { name: 'guide'; at?: 'torrserver' } // at: the part of it to open
   | { name: 'tv' }
   | { name: 'radio' }
   | { name: 'adult'; tag?: string } // «Клубничка»; tag: what has a release and this tag of ThePornDB (a card's tag)
