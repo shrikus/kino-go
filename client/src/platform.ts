@@ -45,8 +45,6 @@ export const askMode = (() => {
 export const isTV = mode === 'tv'
 // inBrowser: a computer's or a phone's browser — not a TV, not one of our apps: the guides to the apps are for it
 export const inBrowser = !isTV && !(window as any).AndroidJS && window.parent === window
-// onComputer: a browser with a mouse, not a phone or a tablet (a laptop's touch screen is still a computer)
-export const onComputer = inBrowser && matchMedia('(hover: hover) and (pointer: fine)').matches
 
 // modeAnswered: the device's answer to the first question — kept; a reload only when the view changes
 export function modeAnswered(m: Mode) {

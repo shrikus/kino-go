@@ -14,7 +14,7 @@ import { Guide } from './screens/guide'
 import { PairConfirm } from './ui/pair'
 ;(window as any).__torr = torr // for checking from a browser's console
 import { enterScreen, enterSide, installNav } from './nav'
-import { applyLook, applyMode, askMode, inBrowser, isTV, mode, modeAnswered, onComputer, setMode } from './platform'
+import { applyLook, applyMode, askMode, inBrowser, isTV, mode, modeAnswered, setMode } from './platform'
 import { blurFrame } from './ui/blurframe'
 import { back, go, onGo, openSettings, section, top, useStack, type Route } from './router'
 import { handOff } from './handoff'
@@ -50,7 +50,7 @@ function grouped<T extends { group?: number }>(list: T[]) {
   return list.map((m, i) => ({ m, gap: whole && i > 0 && g(m) !== g(list[i - 1]) }))
 }
 
-const menu: { id: string; title: string; icon: () => JSX.Element; route: Route; match: (r: Route) => boolean; group?: number; kids?: boolean; tv?: boolean; adult?: boolean; phone?: boolean }[] = [
+const menu: { id: string; title: string; icon: () => JSX.Element; route: Route; match: (r: Route) => boolean; group?: number; kids?: boolean; tv?: boolean; adult?: boolean; browser?: boolean }[] = [
   { id: 'search', title: 'Поиск', kids: true, icon: IconSearch, route: { name: 'search' }, match: (r) => r.name === 'search' },
   { id: 'home', title: 'Главная', kids: true, icon: IconHome, route: { name: 'home' }, match: (r) => r.name === 'home' },
   { id: 'movie', title: 'Фильмы', icon: IconMovie, route: { name: 'category', cat: 'movie' }, match: (r) => r.name === 'category' && r.cat === 'movie' },
@@ -66,8 +66,8 @@ const menu: { id: string; title: string; icon: () => JSX.Element; route: Route; 
   { id: 'bookmarks', title: 'Закладки', kids: true, icon: IconBookmark, route: { name: 'library', tab: 'bookmarks' }, match: (r) => r.name === 'library' && r.tab === 'bookmarks', group: 1 },
   { id: 'history', title: 'История', kids: true, icon: IconHistory, route: { name: 'library', tab: 'history' }, match: (r) => r.name === 'library' && r.tab === 'history', group: 1 },
   { id: 'torrents', title: 'Торренты', icon: IconTorrent, route: { name: 'torrents' }, match: (r) => r.name === 'torrents', group: 1 },
-  // the guide to the TV apps: in a phone's or a tablet's browser (on a computer it is in Settings; a TV has the app)
-  { id: 'apps', title: 'Приложения', icon: IconLaptop, phone: true, route: { name: 'guide' }, match: (r) => r.name === 'guide', group: 2 },
+  // the guide to the TV apps: in a browser only (a TV has the app)
+  { id: 'apps', title: 'Приложения', icon: IconLaptop, browser: true, route: { name: 'guide' }, match: (r) => r.name === 'guide', group: 2 },
   { id: 'settings', title: 'Настройки', kids: true, icon: IconSettings, route: { name: 'settings' }, match: (r) => r.name === 'settings' && !r.section, group: 2 },
   { id: 'status', title: 'Состояние', icon: IconPulse, route: { name: 'status' }, match: (r) => r.name === 'status', group: 2 },
 ]
@@ -303,7 +303,7 @@ function App({ user }: { user?: AuthState['user'] }) {
     <div class={'app' + (top.route.name === 'player' ? ' app--player' : '')}>
       <nav class="side">
         <BrandLogo />
-        {grouped(arrange(menu, settings.get()).filter((m) => (!kidsMode || m.kids) && (!m.tv || (hasTv && !(user && user.guest))) && (!m.adult || (hasAdult && !kidsMode)) && (!m.phone || (inBrowser && !onComputer)))).map(({ m, gap }) => (
+        {grouped(arrange(menu, settings.get()).filter((m) => (!kidsMode || m.kids) && (!m.tv || (hasTv && !(user && user.guest))) && (!m.adult || (hasAdult && !kidsMode)) && (!m.browser || inBrowser))).map(({ m, gap }) => (
           <button key={m.title} class={'side__item' + (m.match(root) ? ' side__item--on' : '') + (gap ? ' side__item--gap' : '')}
             data-f tabIndex={-1} onClick={() => section(m.route)}>
             <span class="side__icon"><m.icon /></span>
