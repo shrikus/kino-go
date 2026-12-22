@@ -10,7 +10,6 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -22,7 +21,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.Toast
 import java.net.HttpURLConnection
 import java.net.URL
@@ -38,12 +37,15 @@ import java.net.URL
  * checks the page's address itself).
  */
 class MainActivity : Activity() {
+    private lateinit var root: FrameLayout // the WebView, the address screen over it
     private lateinit var web: WebView
+    private lateinit var start: ServerScreen
     private lateinit var bridge: Bridge
     private lateinit var apks: Apks
     private lateinit var updater: Updater
     private lateinit var torrServe: TorrServe
     private var lastBack = 0L
+    private var silent = "" // the address that did not answer: opened anyway when asked for again
     private var backDown = false // Back was pressed here (its release is ours)
     private var menuDown = false // the Menu key, likewise
 
@@ -60,7 +62,11 @@ class MainActivity : Activity() {
         bridge = Bridge(this, { js -> if (alive()) web.evaluateJavascript(js, null) }, { updater.check(true) }, torrServe)
         bridge.server = serverUrl()
         web = makeWeb()
-        setContentView(web)
+        start = ServerScreen(this) { openServer(it) }
+        root = FrameLayout(this)
+        root.addView(web)
+        root.addView(start)
+        setContentView(root)
         web.requestFocus(View.FOCUS_DOWN)
 
         val url = serverUrl()
@@ -98,13 +104,13 @@ class MainActivity : Activity() {
         override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = route(url, true)
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-            if (request.isForMainFrame) noServer(error.description?.toString() ?: "")
+            if (request.isForMainFrame) noServer()
         }
 
         // Android 5.x calls only this form (the one above is API 23+)
         @Deprecated("Android 5.x: the request's form is API 23+")
         override fun onReceivedError(view: WebView, errorCode: Int, description: String?, failingUrl: String?) {
-            if (Build.VERSION.SDK_INT < 23) noServer(description ?: "")
+            if (Build.VERSION.SDK_INT < 23) noServer()
         }
 
         // the page's renderer died (out of memory, a WebView crash): a new WebView instead of the whole app (API 26+)
@@ -132,8 +138,8 @@ class MainActivity : Activity() {
         return true
     }
 
-    private fun noServer(description: String) {
-        if (alive()) Toast.makeText(this, getString(R.string.no_server, description), Toast.LENGTH_LONG).show()
+    private fun noServer() {
+        if (alive()) askServer(wrong = getString(R.string.no_server), retry = true)
     }
 
     // rebuild: the dead WebView out, a new one in, at the server's page
@@ -143,8 +149,8 @@ class MainActivity : Activity() {
         old.destroy()
         bridge.page = ""
         web = makeWeb()
-        setContentView(web)
-        web.requestFocus(View.FOCUS_DOWN)
+        root.addView(web, 0)
+        if (!start.shown) web.requestFocus(View.FOCUS_DOWN)
         val url = serverUrl()
         if (url.isNotEmpty()) web.loadUrl(url)
     }
@@ -167,51 +173,54 @@ class MainActivity : Activity() {
 
     private fun serverUrl(): String = prefs().getString("server", null) ?: BuildConfig.DEFAULT_URL
 
-    private fun askServer(text: String = serverUrl()) {
-        if (!alive()) return
-        val input = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            setText(text)
-            setSelection(this.text.length)
+    // askServer: the address screen, with what went wrong; Back leaves it for the page once there is a server
+    private fun askServer(text: String = serverUrl(), wrong: String = "", retry: Boolean = false) {
+        if (alive()) start.ask(text, wrong, serverUrl().isNotEmpty(), retry)
+    }
+
+    // openServer: the address as typed on the screen
+    private fun openServer(typed: String) {
+        var url = typed.trimEnd('/')
+        val schemed = url.startsWith("http://", true) || url.startsWith("https://", true)
+        // no scheme: a name is a site behind https, an address (an IP, a port) a server at home on http
+        if (!schemed) {
+            val ip = Regex("^[0-9.]+(:\\d+)?(/.*)?$").matches(url) || Regex(":\\d+(/.*)?$").containsMatchIn(url)
+            url = (if (ip) "http://" else "https://") + url
         }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.server_title)
-            .setMessage(R.string.server_hint)
-            .setView(input)
-            .setCancelable(serverUrl().isNotEmpty())
-            .setPositiveButton(R.string.ok) { _, _ ->
-                val typed = input.text.toString().trim()
-                var url = typed.trimEnd('/')
-                val schemed = url.startsWith("http://", true) || url.startsWith("https://", true)
-                // no scheme: a name is a site behind https, an address (an IP, a port) a server at home on http
-                if (!schemed) {
-                    val ip = Regex("^[0-9.]+(:\\d+)?(/.*)?$").matches(url) || Regex(":\\d+(/.*)?$").containsMatchIn(url)
-                    url = (if (ip) "http://" else "https://") + url
+        // a bare "http://" (or junk) has no host, and a host without a dot is a slip ("http://http/" from
+        // typing over the prefilled "http://"), not a server — ask again; localhost and IPv6 pass
+        val host = Uri.parse(url).host.orEmpty()
+        val real = host.contains('.') || host.contains(':') || host.equals("localhost", true)
+        if (Bridge.site(url) == null || !real || url.any { it.isWhitespace() }) {
+            askServer(typed, getString(R.string.server_bad))
+            return
+        }
+        // no scheme typed: the guess first, then the other one — the first where KinoGo answers. None answers: said on
+        // the screen; the same address again is opened as it is (a server that hides its /api/health)
+        val tries = if (schemed) listOf(url) else listOf(url, otherScheme(url))
+        val anyway = typed == silent
+        start.checking(typed)
+        Thread {
+            val found = tries.firstOrNull { answers(it) } ?: if (anyway) tries.first() else null
+            runOnUiThread {
+                if (!alive()) return@runOnUiThread
+                if (found == null) {
+                    silent = typed
+                    askServer(typed, getString(R.string.server_silent, typed), true)
+                    return@runOnUiThread
                 }
-                // a bare "http://" (or junk) has no host, and a host without a dot is a slip ("http://http/" from
-                // typing over the prefilled "http://"), not a server — ask again; localhost and IPv6 pass
-                val host = Uri.parse(url).host.orEmpty()
-                val real = host.contains('.') || host.contains(':') || host.equals("localhost", true)
-                if (Bridge.site(url) == null || !real || url.any { it.isWhitespace() }) {
-                    Toast.makeText(this, getString(R.string.server_bad, typed), Toast.LENGTH_LONG).show()
-                    askServer(typed)
-                    return@setPositiveButton
-                }
-                // no scheme typed: the guess first, then the other one — the first where KinoGo answers (none answers:
-                // the guess, as before)
-                val tries = if (schemed) listOf(url) else listOf(url, otherScheme(url))
-                Toast.makeText(this, R.string.server_checking, Toast.LENGTH_SHORT).show()
-                Thread {
-                    val found = tries.firstOrNull { answers(it) } ?: tries.first()
-                    runOnUiThread {
-                        if (!alive()) return@runOnUiThread
-                        prefs().edit().putString("server", found).apply()
-                        bridge.server = found
-                        web.loadUrl(found)
-                    }
-                }.start()
+                silent = ""
+                prefs().edit().putString("server", found).apply()
+                bridge.server = found
+                closeStart()
+                web.loadUrl(found)
             }
-            .show()
+        }.start()
+    }
+
+    private fun closeStart() {
+        start.hide()
+        web.requestFocus(View.FOCUS_DOWN)
     }
 
     private fun otherScheme(url: String) =
@@ -287,6 +296,10 @@ class MainActivity : Activity() {
     // something: 1 or 0); another page (2: no such function) — through the WebView's own history. When there is
     // nothing left, two presses close the app.
     private fun back() {
+        if (start.shown) {
+            if (serverUrl().isEmpty()) leave() else closeStart()
+            return
+        }
         val js = "(function(){ return window.__kinogoBack ? (window.__kinogoBack() ? 1 : 0) : 2 })()"
         web.evaluateJavascript(js) { r ->
             if (!alive()) return@evaluateJavascript
@@ -313,7 +326,7 @@ class MainActivity : Activity() {
         web.onResume()
         // back from a player app: the page takes the keys again (some boxes leave the WebView without the focus,
         // and then only Back, which this activity handles itself, would work)
-        web.requestFocus(View.FOCUS_DOWN)
+        if (!start.shown) web.requestFocus(View.FOCUS_DOWN)
         apks.resumed()
     }
 

@@ -1,11 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="server_title">Адрес сервера KinoGo</string>
-    <string name="server_hint">Например, http://192.168.1.20:9118 или https://kino.example.com</string>
+    <string name="server_about">Фильмы и сериалы с ваших трекеров</string>
+    <string name="server_example">kinom.net</string>
+    <string name="server_hint">Адрес сервера KinoGo, например kinom.net, а дома можно 192.168.1.20:9118. Его спросят один раз.</string>
+    <string name="server_back_exit">«Назад» — выйти</string>
+    <string name="server_back_cancel">«Назад» — отмена</string>
     <string name="ok">Открыть</string>
-    <string name="server_checking">Проверяю адрес…</string>
-    <string name="server_bad">Неверный адрес сервера: %1$s</string>
-    <string name="no_server">Сервер не отвечает: %1$s. Долгое «Назад» или «Меню» — сменить адрес.</string>
+    <string name="server_checking">Проверяю %1$s…</string>
+    <string name="server_bad">Это не похоже на адрес сервера</string>
+    <string name="server_silent">KinoGo не отвечает по адресу %1$s. Проверьте адрес. Нажмёте «Открыть» ещё раз — откроется всё равно.</string>
+    <string name="no_server">Сервер не отвечает. Проверьте интернет и адрес и нажмите «Открыть».</string>
     <string name="menu_server">Адрес сервера</string>
     <string name="menu_reload">Перезагрузить</string>
     <string name="menu_reset_player">Сбросить выбор плеера</string>
