@@ -97,6 +97,7 @@ type local struct {
 type conf struct {
 	URL, Public, User, Password string
 	SaveDB                      bool
+	Rented                      bool  // ts-gate stands before it (modules/rent)
 	Backup                      *conf // the backup one; nil — none
 }
 

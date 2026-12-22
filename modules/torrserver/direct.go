@@ -43,10 +43,13 @@ func (m *Module) handleWhere(w http.ResponseWriter, r *http.Request) {
 	core.WriteJSON(w, 200, out)
 }
 
-// reach: a TorrServer as this client reaches it — {"url", "auth"?, "stream", "public"?}
+// reach: a TorrServer as this client reaches it — {"url", "auth"?, "stream", "public"?, "rented"?}
 func reach(c conf, r *http.Request) map[string]any {
 	base, user, pw := c.URL, c.User, c.Password
 	out := map[string]any{"url": base, "stream": withLogin(base, user, pw)}
+	if c.Rented {
+		out["rented"] = true // takes the login in a stream's link too (?auth=), which a browser's <video> needs
+	}
 	if pub := c.Public; pub != "" && !core.IsPrivate(core.ClientIP(r)) {
 		out["url"], out["stream"] = pub, pub // the public address carries its own access (a key path)
 	} else {

@@ -34,9 +34,9 @@ func (m *Module) confOf(ctx context.Context) conf {
 	if x == nil {
 		return own
 	}
-	c := conf{URL: x.URL, User: x.User, Password: x.Password, SaveDB: own.SaveDB}
+	c := conf{URL: x.URL, User: x.User, Password: x.Password, SaveDB: own.SaveDB, Rented: true}
 	if b := x.Backup; b != nil {
-		c.Backup = &conf{URL: b.URL, User: b.User, Password: b.Password, SaveDB: own.SaveDB}
+		c.Backup = &conf{URL: b.URL, User: b.User, Password: b.Password, SaveDB: own.SaveDB, Rented: true}
 	} else if own.URL != "" {
 		own.Backup = nil
 		c.Backup = &own

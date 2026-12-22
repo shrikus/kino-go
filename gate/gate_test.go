@@ -2,6 +2,7 @@ package gate
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -139,6 +140,13 @@ func TestLogin(t *testing.T) {
 	if ts.auth {
 		t.Fatal("the viewer's login went to TorrServer")
 	}
+	key := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+	link := "/stream/x?link=" + hashA + "&index=1&stat&auth="
+	if c := do(g, "", "GET", link+key("ann:p-ann"), "").Code; c != 404 { // let in; the torrent is not added
+		t.Fatal("a link with its own key", c)
+	}
+	want(t, do(g, "", "GET", link+key("ann:wrong"), ""), 401)
+	want(t, do(g, "", "GET", "/echo?auth="+key("ann:p-ann"), ""), 401) // streams only
 	old := acc("ann")
 	old.Until = time.Now().Unix() - 1
 	g.setAccounts([]Account{old})

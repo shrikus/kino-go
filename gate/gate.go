@@ -15,6 +15,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -102,8 +103,22 @@ func hashPass(p string) string {
 }
 
 // account: the request's account by its Basic login (false: none such, a wrong password)
+// login: who asks — the header, or a stream's link with ?auth=<base64url of login:password>: a browser's own <video>
+// drops a login written before the address and would ask the viewer for it
+func login(r *http.Request) (user, pass string, ok bool) {
+	if user, pass, ok = r.BasicAuth(); ok {
+		return user, pass, true
+	}
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && strings.HasPrefix(r.URL.Path, "/stream/") {
+		if b, err := base64.RawURLEncoding.DecodeString(r.URL.Query().Get("auth")); err == nil {
+			return strings.Cut(string(b), ":")
+		}
+	}
+	return "", "", false
+}
+
 func (g *Gate) account(r *http.Request) (Account, bool) {
-	user, pass, ok := r.BasicAuth()
+	user, pass, ok := login(r)
 	if !ok {
 		return Account{}, false
 	}
@@ -150,7 +165,7 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusTooManyRequests, "слишком много неверных паролей, попробуйте через 15 минут")
 			return
 		}
-		if r.Header.Get("Authorization") != "" {
+		if _, _, given := login(r); given || r.Header.Get("Authorization") != "" {
 			if g.fails.fail(ip) == maxTries {
 				g.log.Warn("wrong logins in a row: this address waits", "ip", ip, "agent", r.UserAgent())
 			}

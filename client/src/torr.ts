@@ -17,6 +17,7 @@ interface Target {
   alt?: string // another players' base: the home address when this https page had to take the public one — a TV's
   // own player (no mixed-content rule there) tries it when the public one fails (a TLS it does not take)
   auth?: string // the API's Authorization
+  rented?: boolean // ts-gate stands before it
   device: boolean // this device's own
   saveDB?: boolean // added releases stay in TorrServer's list (the user's setting)
   backup?: boolean // the user's backup TorrServer: their first one did not answer
@@ -106,6 +107,26 @@ export function streamRequest(stream: string): { url: string; init: RequestInit 
   return { url: u.toString(), init: { headers: auth, credentials: 'omit', ...local(u.origin) } }
 }
 
+// videoSrc: a stream's link for the page's own <video>. Chrome drops a login written in it and asks the viewer: a
+// rented TorrServer (ts-gate) takes it as ?auth= instead; a plain TorrServer cannot, its link stays as it is
+export function videoSrc(stream: string): string {
+  if (!stream || !current || !current.rented || !current.auth || !stream.startsWith(current.stream + '/')) return stream
+  const u = new URL(stream)
+  u.username = ''
+  u.password = ''
+  const key = current.auth.replace(/^Basic /, '').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  return u.toString() + '&auth=' + key
+}
+
+// stale: the user's own login no longer fits (changed on another device, the rent over) — the next request asks our
+// server for it anew. No event: a wrong one would ask in circles
+function stale(t: Target, status: number) {
+  if (status === 401 && !t.device && current === t) {
+    shared = null
+    current = null
+  }
+}
+
 function withLogin(base: string, user: string, password: string): string {
   if (!user) return base
   try {
@@ -123,14 +144,14 @@ let current: Target | null = null // what shared came to
 let chosen = 0 // when the backup was taken
 
 // where: one of the user's TorrServers as the server tells this client to reach it
-type Where = { url: string; stream: string; auth?: string; public?: string; remux?: boolean }
+type Where = { url: string; stream: string; auth?: string; public?: string; remux?: boolean; rented?: boolean }
 function fromWhere(w: Where, saveDB?: boolean, backup?: boolean): Target {
   // a browser page on https and an http home address: browsers refuse it (Safari always) — the https one from
   // outside, when the user has one; our Android app allows the home address
   if (w.public && mixedBlocked(w.url)) {
     return { url: w.public.replace(/\/$/, ''), stream: w.public.replace(/\/$/, ''), alt: w.stream.replace(/\/$/, ''), device: false, saveDB, backup, remux: w.remux }
   }
-  return { url: w.url.replace(/\/$/, ''), stream: w.stream.replace(/\/$/, ''), auth: w.auth, device: false, saveDB, backup, remux: w.remux }
+  return { url: w.url.replace(/\/$/, ''), stream: w.stream.replace(/\/$/, ''), auth: w.auth, device: false, saveDB, backup, remux: w.remux, rented: w.rented }
 }
 
 // answers: the TorrServer is there (its /echo within 3 s; a 401 — there, asking for a login)
@@ -334,7 +355,9 @@ export async function streamCheck(stream: string, type: string): Promise<string>
 
 async function get(t: Target, path: string, signal?: AbortSignal): Promise<Response> {
   try {
-    return await tsFetch(t.url + path, { headers: headers(t), signal, credentials: 'omit', ...local(t.url) })
+    const r = await tsFetch(t.url + path, { headers: headers(t), signal, credentials: 'omit', ...local(t.url) })
+    stale(t, r.status)
+    return r
   } catch (e) {
     throw unreachable(t, e)
   }
@@ -349,6 +372,7 @@ async function call<T>(t: Target, path: string, body: unknown, signal?: AbortSig
   } catch (e) {
     throw unreachable(t, e)
   }
+  stale(t, r.status)
   if (r.status === 401) throw new ApiError('TorrServer просит логин и пароль: задайте их в Настройках → TorrServer', 401, {})
   const text = await r.text()
   // its torrent client did not come back after a settings write (the peers' port still held by the old one's socket):

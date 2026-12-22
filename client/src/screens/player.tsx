@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { onBackup, streamCheck, streamRequest, torr } from '../torr'
+import { onBackup, streamCheck, streamRequest, torr, videoSrc } from '../torr'
 import type { HeadInfo, MseSession } from '../mse/session'
 import { tvShell } from '../shell'
 import { api, ApiError, img, sized, sizeText, type Card, type Markers, type TorrentFile, type TorrentStat, type Track, type Tracks } from '../api'
@@ -411,7 +411,8 @@ export function Player({ launch }: { launch: Launch }) {
     if (skip.to === 'next') goNext()
     else seek(skip.to)
   }
-  const src = !file || !direct ? '' : remux ? api.remuxUrl(hash, file.id, audio, offset, /^HEVC/i.test(tracks?.video || ''), onBackup()) : local ? mseSrc : silent ? '' : direct
+  const own = useMemo(() => videoSrc(direct), [direct]) // once a play: a link changed midway would start it over
+  const src = !file || !direct ? '' : remux ? api.remuxUrl(hash, file.id, audio, offset, /^HEVC/i.test(tracks?.video || ''), onBackup()) : local ? mseSrc : silent ? '' : own
 
   // ---- the browser's own remux ----
   function closeMse() {
