@@ -2,9 +2,9 @@
 // releases of it. ThePornDB is asked only through the master (kinoapi's /api/v1/kinogo/tpdb passthrough: its key, its
 // cache shared by every KinoGo); the master also matches its adult tracker's releases to ThePornDB, and
 // the section by itself shows only what has a release (rpc adult_items); a search, a performer's and a studio's scenes
-// are ThePornDB's whole. The pictures are fetched by this server itself and kept in its cache; a picture's address is one this
-// module handed out (no open proxy). The releases of a card are the watch module's search over the adult trackers
-// (/m/watch/search?adult=1).
+// are ThePornDB's whole. The pictures are fetched by this server itself and kept in its cache, or for good in a folder
+// (pictures_dir: a disk, a NAS share; picdir.go); a picture's address is one this module handed out (no open proxy).
+// The releases of a card are the watch module's search over the adult trackers (/m/watch/search?adult=1).
 //
 // The section is a user's only when an adult tracker is switched on for them (their own account at PornoLab, or one an
 // admin opened to them); never a children's profile's.
@@ -30,6 +30,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -59,8 +60,16 @@ var (
 
 const maxPicture = 8 << 20
 
+// Config: modules.adult in /etc/kino.json
+type Config struct {
+	// PicturesDir: a folder (a disk, a NAS share) the pictures are kept in for good (picdir.go); "" — the cache
+	PicturesDir string `json:"pictures_dir"`
+}
+
 type Module struct {
 	h     *core.Host
+	cfg   Config
+	dir   *picDir          // the pictures' folder; nil — the cache
 	lists *cache.Namespace // the answers about what has a release
 	pics  *cache.Namespace // pictures
 	urls  *cache.Namespace // a picture's key -> its address
@@ -73,9 +82,24 @@ func (m *Module) Manifest() core.Manifest {
 
 func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	m.h = h
+	if err := h.Config(&m.cfg); err != nil {
+		return err
+	}
 	m.lists = h.Cache("lists")
 	m.pics = h.Cache("img")
 	m.urls = h.Cache("urls")
+	if dir := strings.TrimSpace(m.cfg.PicturesDir); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		m.dir = &picDir{dir: dir}
+		// the pictures kept in the cache before the folder came: fetched again into the folder (one copy, not two)
+		go func() {
+			if err := m.pics.Drop(); err != nil {
+				h.Log().Warn("adult: the pictures' cache not dropped", "err", err)
+			}
+		}()
+	}
 	m.hc = core.OutboundFollow(false, 20*time.Second) // public addresses only
 	r := h.HTTP()
 	r.HandleFunc("GET /access", m.handleAccess)
@@ -589,42 +613,69 @@ func (m *Module) handlePerformer(w http.ResponseWriter, r *http.Request) {
 
 func (m *Module) handleImg(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("key")
+	if !keyRe.MatchString(key) {
+		http.NotFound(w, r)
+		return
+	}
+	// the folder first: a picture laid down there needs no address any more
+	if m.dir != nil {
+		if data, ok := m.dir.read(key); ok {
+			servePicture(w, data)
+			return
+		}
+	}
 	raw, _, ok := m.urls.Peek(key, urlPol)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
 	u := string(raw)
-	data, _, err := m.pics.Get(r.Context(), key, imgPol, func(ctx context.Context) ([]byte, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("User-Agent", ua)
-		resp, err := m.hc.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
-		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, maxPicture+1))
-		if err != nil {
-			return nil, err
-		}
-		if len(body) > maxPicture || !strings.HasPrefix(http.DetectContentType(body), "image/") {
-			return nil, errors.New("not a picture")
-		}
-		return body, nil
-	})
+	fetch := func(ctx context.Context) ([]byte, error) { return m.fetchPicture(ctx, u) }
+	var data []byte
+	var err error
+	if m.dir != nil {
+		data, err = m.dir.get(r.Context(), key, fetch)
+	} else {
+		data, _, err = m.pics.Get(r.Context(), key, imgPol, fetch)
+	}
 	if err != nil {
 		http.Error(w, "нет картинки", http.StatusBadGateway)
 		return
 	}
+	servePicture(w, data)
+}
+
+var keyRe = regexp.MustCompile(`^[0-9a-f]{24}$`)
+
+func servePicture(w http.ResponseWriter, data []byte) {
 	w.Header().Set("Content-Type", http.DetectContentType(data))
 	w.Header().Set("Cache-Control", "private, max-age=2592000")
 	w.Write(data)
+}
+
+// fetchPicture: a picture from its address, only a picture and not too large
+func (m *Module) fetchPicture(ctx context.Context, u string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", ua)
+	resp, err := m.hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxPicture+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxPicture || !strings.HasPrefix(http.DetectContentType(body), "image/") {
+		return nil, errors.New("not a picture")
+	}
+	return body, nil
 }
 
 // Studio: a studio (ThePornDB's site) found by a search
