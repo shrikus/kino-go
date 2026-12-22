@@ -47,6 +47,12 @@
   var ask = function (url, then) { fetch(url).then(function (r) { return r.json(); }).then(then).catch(function () {}); };
   if (document.querySelector('[data-if]')) {
     ask('/api/auth/telegram', function (x) { if (x.on) show('telegram'); });
+    ask('/api/rent/offer', function (x) { // TorrServer for rent, while it is sold here
+      if (!x.on) return;
+      all('[data-rent-price]').forEach(function (e) { e.textContent = x.price; });
+      if (x.try) { all('[data-rent-try]').forEach(function (e) { e.textContent = x.try; }); show('rent-try'); }
+      show('rent');
+    });
     ask('/api/auth', function (x) { if (x.guest) show('guest'); });
   }
 

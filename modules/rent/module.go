@@ -155,6 +155,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	r.HandleFunc("POST /sale", admin(m.handleSale))
 	r.HandleFunc("POST /payments/refund", admin(m.handleRefund))
 	r.HandleRootFunc("POST /api/rent/sync", m.handleSync)
+	r.HandleRootFunc("GET /api/rent/offer", m.handleOffer)
 	h.Jobs().Every("rent-payments", 5*time.Minute, time.Minute, m.reconcile)
 	h.Jobs().Every("rent-reminders", 10*time.Minute, 2*time.Minute, m.remind)
 	h.Jobs().Every("rent-certs", time.Minute, 10*time.Second, m.watchCerts)

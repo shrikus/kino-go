@@ -6,6 +6,7 @@ package rent
 //	POST /m/rent/try                 the asker's free try -> as GET /me
 //	POST /m/rent/orders              {"days"} -> {"id", "url", "stars"}  a link to pay a plan, good for an hour
 //	GET  /m/rent/orders/{id}         {"paid"}  the asker's own
+//	GET  /api/rent/offer             {"on", "price", "try"}  open to all: the guide at /apps names it while it is sold
 //	POST /m/rent/sale                (admin) {"on"?, "plans"?, "try_days"?, "seats"?, "rub"?}
 //	POST /m/rent/payments/refund     (admin) {"charge"}  the Stars go back, the days go with them
 
@@ -526,6 +527,24 @@ func (m *Module) remind(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (m *Module) handleOffer(w http.ResponseWriter, _ *http.Request) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]any{"on": false}
+	if m.sale.On && len(m.servers) > 0 {
+		p := m.sale.Plans[0]
+		price := strconv.Itoa(p.Stars) + " ⭐"
+		if m.sale.Rub > 0 {
+			price += " (около " + strconv.Itoa(int(float64(p.Stars)*m.sale.Rub/10+0.5)*10) + " ₽)"
+		}
+		out = map[string]any{"on": true, "price": price + " за " + period(p.Days)}
+		if m.sale.TryDays > 0 {
+			out["try"] = period(m.sale.TryDays)
+		}
+	}
+	core.WriteJSON(w, 200, out)
 }
 
 func (m *Module) handleSale(w http.ResponseWriter, r *http.Request) {

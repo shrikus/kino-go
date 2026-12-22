@@ -86,6 +86,7 @@
             <li><b>TorrServer уже есть дома:</b> выберите «Найти TorrServer».</li>
             <li><b>Ещё нет:</b> выберите «TorrServer на приставке». KinoGo поставит приложение TorrServe и откроет его. Запустите в нём сервер, и KinoGo подключит его сам.</li>
             <li><b>Поставить на компьютер или NAS:</b> <a href="#torrserver">инструкция по TorrServer</a>.</li>
+            <li data-if="rent" hidden><b>Не хотите ставить:</b> <a href="#rent">арендуйте TorrServer</a>.</li>
           </ul>
         </div>
         <figure><img src="/apps/torrserver.jpg" width="1248" height="460" loading="lazy" alt="Настройки TorrServer: пункты «Найти TorrServer» и «TorrServer на приставке»" /></figure>
@@ -151,6 +152,7 @@
       <li class="plain"><div>
         <h3>Подключите TorrServer</h3>
         <p>Через него идёт видео, и он у каждого свой. Поставьте его на другое устройство в домашней сети: на компьютер, NAS или приставку с Android. <a href="#torrserver">Как поставить TorrServer</a></p>
+        <p data-if="rent" hidden>Не хотите ставить? <a href="#rent">Арендуйте TorrServer</a>, тогда адрес вводить не нужно.</p>
         <p>Откройте «Настройки» → «TorrServer» → «Адрес» и введите его адрес, например <b>http://192.168.1.10:8090</b>. Теперь можно открыть фильм и нажать «Смотреть».</p>
       </div></li>
     </ol>
@@ -175,6 +177,7 @@
   <section class="wrap guide" id="torrserver">
     <h2>Как поставить TorrServer</h2>
     <p class="need">TorrServer качает раздачу и сразу отдаёт её плееру, поэтому без него фильм не запустится. Он у каждого свой: поставьте его один раз на устройство, которое включено, когда вы смотрите. Выберите, куда ставить:</p>
+    <p class="need" data-if="rent" hidden>Не хотите ставить сами? <a href="#rent">Арендуйте готовый TorrServer</a>.</p>
     <div class="where">
     <details id="box"><summary>Приставка с Android</summary>
     <p class="need">Самый простой способ: компьютер не нужен, всё ставится с пульта. Сначала установите <a href="#android">приложение KinoGo</a>.</p>
@@ -250,6 +253,27 @@
     </ol>
     </details>
     </div>
+    <div data-if="rent" id="rent" hidden>
+    <h3 class="sub">Не хотите ставить? Арендуйте TorrServer</h3>
+    <p class="need">Мы держим TorrServer на своих серверах. Ставить ничего не нужно, компьютер дома включать не надо, а работает он сразу на всех ваших устройствах. Цена: <b data-rent-price></b>, оплата звёздами Telegram.</p>
+    <ol class="steps">
+      <li class="plain"><div>
+        <h4>Откройте настройки</h4>
+        <p>Войдите на <a href="/" data-host>kinom.net</a> и откройте «Настройки» → «TorrServer» → «Аренда TorrServer». Гостям аренда недоступна.</p>
+      </div></li>
+      <li class="plain"><div>
+        <h4>Выберите срок и оплатите</h4>
+        <p data-if="rent-try" hidden>Сначала можно нажать «Попробовать бесплатно»: <span data-rent-try></span> без оплаты, один раз.</p>
+        <p>Нажмите «Купить» и выберите срок. На телефоне откроется Telegram, с телевизора наведите камеру телефона на QR-код.</p>
+      </div></li>
+      <li class="plain"><div>
+        <h4>Смотрите</h4>
+        <p>После оплаты всё включится само. Если на устройстве задан свой TorrServer, он важнее: уберите его адрес.</p>
+      </div></li>
+    </ol>
+    <p class="note">Играют раздачи только открытых трекеров. Аренда сама не продлевается, деньги без вас не спишутся.</p>
+    </div>
+
     <h3 class="sub" id="connect">Подключите TorrServer к <span data-host>kinom.net</span></h3>
     <ol class="steps">
       <li class="plain"><div>

@@ -121,15 +121,21 @@ func TestSaleSettings(t *testing.T) {
 	boss := core.Viewer{Name: "boss", Admin: true}
 	call(t, m.handleSale, boss, nil, `{"plans":[]}`, "", 400)
 	call(t, m.handleSale, boss, nil, `{"plans":[{"days":30,"stars":0}]}`, "", 400)
-	call(t, m.handleSale, boss, nil, `{"plans":[{"days":365,"stars":5},{"days":30,"stars":1}],"seats":7}`, "", 200)
+	call(t, m.handleSale, boss, nil, `{"plans":[{"days":365,"stars":5},{"days":30,"stars":150}],"seats":7}`, "", 200)
 	if m.sale.Plans[0].Days != 30 || len(m.sale.Plans) != 2 || m.sale.Seats != 7 || m.sale.TryDays != 1 || !m.sale.On {
 		t.Fatalf("%+v", m.sale)
+	}
+	if x := call(t, m.handleOffer, core.Viewer{}, nil, "", "", 200); x["on"] != true || x["price"] != "150 ⭐ (около 300 ₽) за 1 месяц" || x["try"] != "1 день" {
+		t.Fatal(x)
 	}
 	m.loadSale(context.Background())
 	if len(m.sale.Plans) != 2 || defSale.Plans[0].Stars != 150 {
 		t.Fatalf("kept: %+v, defaults: %+v", m.sale, defSale)
 	}
 	call(t, m.handleSale, boss, nil, `{"on":false}`, "", 200)
+	if x := call(t, m.handleOffer, core.Viewer{}, nil, "", "", 200); x["on"] != false || x["price"] != nil {
+		t.Fatal("offered while not sold", x)
+	}
 	call(t, m.handleSale, boss, nil, `{"on":true}`, "", 400) // no bot: nothing to be paid by
 }
 
