@@ -157,9 +157,9 @@ function Screen({ route, active }: { route: Route; active: boolean }) {
     case 'tv':
       return <Tv active={active} />
     case 'adult':
-      return <AdultHome active={active} />
+      return <AdultHome active={active} tag={route.tag} />
     case 'adultList':
-      return <AdultList active={active} kind={route.kind} title={route.title} q={route.q} performer={route.performer} site={route.site} />
+      return <AdultList active={active} kind={route.kind} title={route.title} q={route.q} performer={route.performer} site={route.site} by={route.by} />
     case 'adultCard':
       return <AdultCardScreen item={route.item} active={active} />
     case 'adultSearch':

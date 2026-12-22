@@ -10,9 +10,13 @@
 // admin opened to them); never a children's profile's.
 //
 //	GET /m/adult/access                       {"on"}
-//	GET /m/adult/home                         {"rows": [{id, title, items}]}
+//	GET /m/adult/home?cat=&tag=               {"rows": [{id, title, items}]}; cat: a section of the adult tracker (its
+//	                                          forum's id), tag: ThePornDB's tag — only those of it
+//	GET /m/adult/filters?cat=&tag=            {"cats": [{id, title, items}], "tags": [{id, title, items}]} — what has
+//	                                          releases; the sections counted with the tag, the tags with the section
 //	GET /m/adult/list?kind=&q=&performer=&site=&page=   {"items", "page", "pages"}; kind: scenes, movies, jav;
-//	                                          the kind alone — those that have a release on the adult tracker
+//	                                          the kind alone (or with cat=, tag=) — those that have a release on the
+//	                                          adult tracker
 //	GET /m/adult/item/{kind}/{id}             a scene's, a film's or a JAV title's card
 //	GET /m/adult/search?q=                    {"scenes", "movies", "jav": items; "performers": [{id, name, photo}];
 //	                                          "sites": [{id, name, logo}]} — the first page of each, asked at once
@@ -42,6 +46,7 @@ import (
 	"kino-go/core/cache"
 	"kino-go/core/source"
 	"kino-go/modules/kinoapi/api"
+	"kino-go/modules/trackers"
 )
 
 func init() { core.Register("adult", func() core.Module { return &Module{} }) }
@@ -59,6 +64,9 @@ var (
 )
 
 const maxPicture = 8 << 20
+
+// tracker: the adult tracker the master matches to ThePornDB
+const tracker = "pornolab"
 
 // Config: modules.adult in /etc/kino.json
 type Config struct {
@@ -104,6 +112,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	r := h.HTTP()
 	r.HandleFunc("GET /access", m.handleAccess)
 	r.HandleFunc("GET /home", m.only(m.handleHome))
+	r.HandleFunc("GET /filters", m.only(m.handleFilters))
 	r.HandleFunc("GET /list", m.only(m.handleList))
 	r.HandleFunc("GET /item/{kind}/{id}", m.only(m.handleItem))
 	r.HandleFunc("GET /search", m.only(m.handleSearch))
@@ -330,17 +339,18 @@ type released struct {
 		Poster     string   `json:"poster"`
 		Background string   `json:"background"`
 		Duration   int      `json:"duration"`
+		Tags       []string `json:"tags"`
 	} `json:"item"`
 }
 
 // having: ThePornDB's items of a kind that have a release on the adult tracker, the newest releases first — what the
 // section shows by itself: a title nobody has released is of no use there. more: a page after this one
-func (m *Module) having(ctx context.Context, kind string, limit, offset int) (items []Item, more bool, err error) {
-	key := fmt.Sprintf("having/%s/%d/%d", kind, limit, offset)
+func (m *Module) having(ctx context.Context, kind string, f filter, limit, offset int) (items []Item, more bool, err error) {
+	key := fmt.Sprintf("having/%s/%d/%d/%s/%s", kind, limit, offset, f.cat, f.tag)
 	data, _, err := m.lists.Get(ctx, key, freshPol, func(ctx context.Context) ([]byte, error) {
 		var rows json.RawMessage
-		err := api.RPC(ctx, "adult_items", map[string]any{"p_tracker": "pornolab", "p_kind": rpcKinds[kind], "p_limit": limit + 1,
-			"p_offset": offset}, &rows)
+		err := api.RPC(ctx, "adult_items", map[string]any{"p_tracker": tracker, "p_kind": rpcKinds[kind], "p_limit": limit + 1,
+			"p_offset": offset, "p_cat": f.cat, "p_tag": f.tag}, &rows)
 		return rows, err
 	})
 	if err != nil {
@@ -360,6 +370,9 @@ func (m *Module) having(ctx context.Context, kind string, limit, offset int) (it
 		if x == nil || x.ID == "" {
 			continue
 		}
+		if f.tag != "" && !slices.Contains(x.Tags, f.tag) {
+			return nil, false, errors.New("мастер-база ещё не умеет отбирать по тегам: обновите kinoapi")
+		}
 		poster := x.Poster
 		if poster == "" {
 			poster = x.Background
@@ -370,6 +383,80 @@ func (m *Module) having(ctx context.Context, kind string, limit, offset int) (it
 	return items, more, nil
 }
 
+// filter: a section of the adult tracker (its forum's id) and a tag of ThePornDB, "" — any
+type filter struct{ cat, tag string }
+
+var catRe = regexp.MustCompile(`^[0-9]{1,8}$`)
+
+func filterOf(q url.Values) (f filter, ok bool) {
+	f = filter{cat: q.Get("cat"), tag: strings.TrimSpace(q.Get("tag"))}
+	return f, (f.cat == "" || catRe.MatchString(f.cat)) && len(f.tag) <= 100
+}
+
+// Choice: a section or a tag to choose, and how many items it has
+type Choice struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Items int    `json:"items"`
+}
+
+// choices: the sections or the tags that have releases (rpc adult_cats, adult_tags); none from a master that does not
+// know the call yet
+func (m *Module) choices(ctx context.Context, fn string, f filter) ([]Choice, error) {
+	key := fmt.Sprintf("choices/%s/%s/%s", fn, f.cat, f.tag)
+	data, _, err := m.lists.Get(ctx, key, freshPol, func(ctx context.Context) ([]byte, error) {
+		var rows json.RawMessage
+		err := api.RPC(ctx, fn, map[string]any{"p_tracker": tracker, "p_cat": f.cat, "p_tag": f.tag, "p_limit": 300}, &rows)
+		if errors.Is(err, api.ErrNotFound) {
+			return []byte("[]"), nil
+		}
+		return rows, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	var rows []struct {
+		Cat   string `json:"cat"`
+		Tag   string `json:"tag"`
+		Items int    `json:"items"`
+	}
+	if err := json.Unmarshal(data, &rows); err != nil {
+		m.lists.Delete(key)
+		return nil, errors.New("мастер-база: непонятный ответ")
+	}
+	out := []Choice{}
+	for _, r := range rows {
+		c := Choice{ID: r.Tag, Title: r.Tag, Items: r.Items}
+		if r.Cat != "" {
+			c = Choice{ID: r.Cat, Title: trackers.CatTitle(tracker, r.Cat), Items: r.Items}
+			if c.Title == "" {
+				c.Title = "Раздел " + r.Cat // new on the forum, not in our list
+			}
+		}
+		if c.ID != "" {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+func (m *Module) handleFilters(w http.ResponseWriter, r *http.Request) {
+	f, ok := filterOf(r.URL.Query())
+	if !ok {
+		core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "cat or tag"})
+		return
+	}
+	cats, err := m.choices(r.Context(), "adult_cats", filter{tag: f.tag})
+	if err == nil {
+		var tags []Choice
+		if tags, err = m.choices(r.Context(), "adult_tags", filter{cat: f.cat}); err == nil {
+			core.WriteJSON(w, 200, map[string]any{"cats": cats, "tags": tags})
+			return
+		}
+	}
+	core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+}
+
 type row struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
@@ -378,10 +465,15 @@ type row struct {
 
 func (m *Module) handleHome(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	f, ok := filterOf(r.URL.Query())
+	if !ok {
+		core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "cat or tag"})
+		return
+	}
 	rows := []row{}
 	var errs []string
 	for _, x := range []struct{ kind, title string }{{"scenes", "Сцены"}, {"jav", "JAV"}, {"movies", "Фильмы"}} {
-		items, _, err := m.having(ctx, x.kind, homeRow, 0)
+		items, _, err := m.having(ctx, x.kind, f, homeRow, 0)
 		if err != nil {
 			errs = append(errs, err.Error())
 			continue
@@ -413,7 +505,12 @@ func (m *Module) handleList(w http.ResponseWriter, r *http.Request) {
 		kind = "scenes"
 	}
 	if kinds[kind] && q.Get("q") == "" && q.Get("performer") == "" && q.Get("site") == "" {
-		items, more, err := m.having(r.Context(), kind, havingPage, (page-1)*havingPage)
+		f, ok := filterOf(q)
+		if !ok {
+			core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "cat or tag"})
+			return
+		}
+		items, more, err := m.having(r.Context(), kind, f, havingPage, (page-1)*havingPage)
 		if err != nil {
 			core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 			return

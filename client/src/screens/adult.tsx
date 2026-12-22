@@ -3,7 +3,7 @@
 // profile never has it. Nothing of it goes to the history, the bookmarks or anybody else's service: «Смотреть» opens
 // the watch screen with an item of no id (the player keeps no history then), searched on the adult trackers alone.
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { api, type AdultCard, type AdultItem, type Item } from '../api'
+import { api, type AdultCard, type AdultChoice, type AdultFilter, type AdultItem, type Item } from '../api'
 import { go } from '../router'
 import { useAmbient } from '../ui/ambient'
 import { Behind } from '../ui/layer'
@@ -35,30 +35,88 @@ export function AdultTile({ x, onFocus, autofocus }: { x: AdultItem; onFocus?: (
   )
 }
 
+// FilterBar: the section of the adult tracker and ThePornDB's tag, each a button that opens the list of what there is
+// (how many of it beside the name). Nothing to choose from (a master that does not know the filters) — no bar
+function FilterBar({ f, set }: { f: AdultFilter; set: (f: AdultFilter) => void }) {
+  const [has, setHas] = useState<{ cats: AdultChoice[]; tags: AdultChoice[] } | null>(null)
+  const [ask, setAsk] = useState<'cat' | 'tag' | null>(null)
+  const catTitle = useRef('') // the chosen section's name: it may have nothing of the tag chosen after it
+  useEffect(() => {
+    let on = true
+    api.adultFilters(f).then((r) => { if (on) setHas(r) }, () => {})
+    return () => { on = false }
+  }, [f.cat, f.tag])
+  if (!has || (!has.cats.length && !has.tags.length && !f.cat && !f.tag)) return null
+  const chosen = has.cats.find((c) => c.id === f.cat)
+  if (chosen) catTitle.current = chosen.title
+  const chip = (what: 'cat' | 'tag', k: string, v: string, any: string) => (
+    <button class={'btn fchip' + (v ? ' fchip--set' : '')} data-f tabIndex={-1} onClick={() => setAsk(what)}>
+      <span class="fchip__k">{k}</span><span class="fchip__v">{v || any}</span>
+    </button>
+  )
+  const options = ask === 'cat' ? has.cats : has.tags
+  const current = (ask === 'cat' ? f.cat : f.tag) || ''
+  const pick = (id: string) => {
+    setAsk(null)
+    set(ask === 'cat' ? { ...f, cat: id } : { ...f, tag: id })
+  }
+  return (
+    <>
+      <div class="fbar adult__filters" data-line>
+        {has.cats.length || f.cat ? chip('cat', 'Категория', f.cat ? catTitle.current || f.cat : '', 'Все') : null}
+        {has.tags.length || f.tag ? chip('tag', 'Тег', f.tag || '', 'Любой') : null}
+      </div>
+      {ask ? (
+        <Modal settings wide title={ask === 'cat' ? 'Категория PornoLab' : 'Тег'} onClose={() => setAsk(null)}>
+          <div class="adult__choices">
+            <Button primary={!current} autofocus={!current} onClick={() => pick('')}>{ask === 'cat' ? 'Все' : 'Любой'}</Button>
+            {options.map((o) => (
+              <Button key={o.id} primary={o.id === current} autofocus={o.id === current} onClick={() => pick(o.id)}>
+                {o.title}<span class="adult__count">{o.items}</span>
+              </Button>
+            ))}
+          </div>
+        </Modal>
+      ) : null}
+    </>
+  )
+}
+
 // AdultHome: the section's rows (its search is the top bar's magnifier here) — scenes, JAV and films
-// that have a release on the adult tracker, the newest released first
-export function AdultHome({ active }: { active: boolean }) {
+// that have a release on the adult tracker, the newest released first; of a section and a tag when chosen (tag: opened
+// by a card's tag)
+export function AdultHome({ active, tag }: { active: boolean; tag?: string }) {
   const glow = useAmbient(active)
+  const [f, setF] = useState<AdultFilter>({ tag })
   const [rows, setRows] = useState<{ id: string; title: string; items: AdultItem[] }[] | null>(null)
   const [error, setError] = useState<unknown>(null)
   useEffect(() => {
-    api.adultHome().then((r) => setRows(r.rows), setError)
-  }, [])
+    let on = true
+    setRows(null)
+    setError(null)
+    api.adultHome(f).then((r) => { if (on) setRows(r.rows.filter((x) => x.items.length)) }, (e) => { if (on) setError(e) })
+    return () => { on = false }
+  }, [f.cat, f.tag])
+  const by = f.cat || f.tag ? f : undefined
   return (
     <div class="page adult">
+      <FilterBar f={f} set={setF} />
       {error ? <ErrorView e={error} /> : !rows ? <Spinner /> : rows.map((r, i) => (
         <Strip key={r.id} title={r.title}>
           {r.items.map((x, n) => <AdultTile key={x.kind + x.id} x={x} autofocus={i === 0 && n === 0} onFocus={(x) => glow(asItem(x))} />)}
-          <MoreTile onClick={() => go({ name: 'adultList', kind: r.id, title: kindTitle[r.id] || r.title })} />
+          {!by || r.items.length >= 40 ? (
+            <MoreTile onClick={() => go({ name: 'adultList', kind: r.id, title: (kindTitle[r.id] || r.title) + (f.tag ? ' · ' + f.tag : ''), by })} />
+          ) : null}
         </Strip>
       ))}
-      {rows && !rows.some((r) => r.items.length) ? <div class="muted">Пока пусто: мастер-база ещё не сопоставила раздачи.</div> : null}
+      {rows && !rows.length ? <div class="muted">{by ? 'С раздачами такого пока нет.' : 'Пока пусто: мастер-база ещё не сопоставила раздачи.'}</div> : null}
     </div>
   )
 }
 
-// AdultList: a kind's grid a page at a time — a search, a performer's scenes, a studio's
-export function AdultList({ active, kind, title, q, performer, site }: { active: boolean; kind: string; title: string; q?: string; performer?: string; site?: number }) {
+// AdultList: a kind's grid a page at a time — a search, a performer's scenes, a studio's; by: what has a release, of a
+// section of the adult tracker and a tag
+export function AdultList({ active, kind, title, q, performer, site, by }: { active: boolean; kind: string; title: string; q?: string; performer?: string; site?: number; by?: AdultFilter }) {
   const glow = useAmbient(active)
   const [page, setPage] = useState(1)
   const [res, setRes] = useState<{ items: AdultItem[]; page: number; pages: number } | null>(null)
@@ -67,7 +125,7 @@ export function AdultList({ active, kind, title, q, performer, site }: { active:
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     setRes(null)
-    api.adultList(kind, page, { q, performer, site }).then(setRes, setError)
+    api.adultList(kind, page, { q, performer, site, ...by }).then(setRes, setError)
     const el = box.current && box.current.closest('.screen__body')
     if (el) el.scrollTop = 0
   }, [page])
@@ -149,7 +207,12 @@ export function AdultCardScreen({ item, active }: { item: AdultItem; active: boo
             ) : null}
           </div>
           {card && card.overview ? <p class="card__overview card__overview--clamp">{card.overview}</p> : null}
-          {card && card.tags && card.tags.length ? <div class="adult__tags muted">{card.tags.slice(0, 24).join(' · ')}</div> : null}
+          {card && card.tags && card.tags.length ? (
+            // a tag: what has a release and this tag
+            <div class="adult__tags">
+              {card.tags.slice(0, 24).map((t) => <button key={t} class="chip" data-f tabIndex={-1} onClick={() => go({ name: 'adult', tag: t })}>{t}</button>)}
+            </div>
+          ) : null}
           {item.release ? <div class="adult__release muted">Раздача: {item.release}</div> : null}
           {!card && !error ? <Spinner /> : null}
           {error ? <ErrorView e={error} /> : null}

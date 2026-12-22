@@ -1745,7 +1745,12 @@ html.theme-light {
 .adult__studio-logo { height: 6rem; border-radius: 0.6rem; background: #e9e9ee; display: flex; align-items: center; justify-content: center; padding: 0.8rem; overflow: hidden; }
 .adult__studio-logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .adult__studio.focused .adult__studio-logo, .adult__studio:focus .adult__studio-logo { box-shadow: 0 0 0 3px var(--accent, #f2c230); }
-.adult__tags { margin-top: 0.8em; font-size: 0.85em; line-height: 1.5; max-width: 60em; }
+.adult__tags { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 1rem; max-width: 60rem; }
+.no-flexgap .adult__tags > * { margin: 0 0.4rem 0.4rem 0; }
+.page.adult > .fbar { margin-bottom: 1.6rem; }
+.adult__choices { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+.no-flexgap .adult__choices > * { margin: 0 0.6rem 0.6rem 0; }
+.adult__count { margin-left: 0.6em; opacity: 0.6; font-size: 0.85em; }
 .adult__release { margin-top: 0.6em; font-size: 0.8em; max-width: 60em; }
 .adult__trailer { width: min(90vw, 160vh); max-height: 90vh; background: #000; display: block; }
 .adult__person { display: flex; gap: 1.2em; align-items: flex-start; margin: 0 0 1.2em; max-width: 70em; }

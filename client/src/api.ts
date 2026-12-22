@@ -248,6 +248,17 @@ export interface AdultItem {
   release?: string // its newest release on the adult tracker
 }
 
+// AdultFilter: only what has a release — of a section of the adult tracker (its forum's id), of a ThePornDB's tag
+export interface AdultFilter {
+  cat?: string
+  tag?: string
+}
+export interface AdultChoice {
+  id: string
+  title: string
+  items: number
+}
+
 export interface AdultCard extends AdultItem {
   overview?: string
   tags?: string[]
@@ -795,10 +806,14 @@ export const api = {
 
   // «Клубничка» (modules/adult): ThePornDB's catalog through the master, for a viewer with an adult tracker on
   adultAccess: () => get<{ on: boolean }>('/m/adult/access', false),
-  adultHome: () => get<{ rows: { id: string; title: string; items: AdultItem[] }[] }>('/m/adult/home', false),
-  adultList: (kind: string, page: number, f: { q?: string; performer?: string; site?: number } = {}) =>
+  adultHome: (f: AdultFilter = {}) =>
+    get<{ rows: { id: string; title: string; items: AdultItem[] }[] }>(`/m/adult/home?cat=${q(f.cat || '')}&tag=${q(f.tag || '')}`, false),
+  // adultFilters: the sections and the tags there is anything of — the sections counted with f's tag, the tags with its section
+  adultFilters: (f: AdultFilter = {}) => get<{ cats: AdultChoice[]; tags: AdultChoice[] }>(`/m/adult/filters?cat=${q(f.cat || '')}&tag=${q(f.tag || '')}`, false),
+  adultList: (kind: string, page: number, f: { q?: string; performer?: string; site?: number } & AdultFilter = {}) =>
     get<{ items: AdultItem[]; page: number; pages: number }>(`/m/adult/list?kind=${kind}&page=${page}` +
-      (f.q ? `&q=${q(f.q)}` : '') + (f.performer ? `&performer=${q(f.performer)}` : '') + (f.site ? `&site=${f.site}` : '')),
+      (f.q ? `&q=${q(f.q)}` : '') + (f.performer ? `&performer=${q(f.performer)}` : '') + (f.site ? `&site=${f.site}` : '') +
+      (f.cat ? `&cat=${q(f.cat)}` : '') + (f.tag ? `&tag=${q(f.tag)}` : '')),
   adultSearch: (text: string) => get<{ scenes: AdultItem[]; movies: AdultItem[]; jav: AdultItem[];
     performers: { id: string; name: string; photo?: string }[]; sites: { id: number; name: string; logo?: string }[] }>(`/m/adult/search?q=${q(text)}`),
   adultItem: (kind: string, id: string) => get<AdultCard>(`/m/adult/item/${kind}/${q(id)}`),
