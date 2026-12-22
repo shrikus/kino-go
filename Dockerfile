@@ -28,6 +28,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY core ./core
+COPY gate ./gate
 COPY modules ./modules
 COPY client/embed.go ./client/
 COPY --from=client /src/client/dist ./client/dist
