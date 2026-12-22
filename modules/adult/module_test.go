@@ -25,7 +25,7 @@ func TestCastOf(t *testing.T) {
 	for _, c := range []struct{ name, js, id, photo string }{
 		{"a site's performer: the parent's page", `{"id":"s","is_parent":false,"parent":{"id":"p","face":"pf"}}`, "p", "pf"},
 		{"their own photo first", `{"id":"s","thumbnail":"t","image":"i","is_parent":false,"parent":{"id":"p","face":"pf"}}`, "p", "t"},
-		{"a site's performer with no parent: no page", `{"id":"s","face":"f","is_parent":false,"parent":null}`, "", "f"},
+		{"a site's performer with no parent: their name", `{"id":"s","name":"Ann Lee","face":"f","is_parent":false,"parent":null}`, "~Ann Lee", "f"},
 		{"the whole performer", `{"id":"p","is_parent":true}`, "p", ""},
 		{"not said", `{"id":"p"}`, "p", ""},
 	} {
@@ -36,5 +36,12 @@ func TestCastOf(t *testing.T) {
 		if id, photo := castOf(p); id != c.id || photo != c.photo {
 			t.Errorf("%s: %q, %q", c.name, id, photo)
 		}
+	}
+}
+
+func TestWith(t *testing.T) {
+	x := tpdbItem{Performers: []tpdbPerson{{Name: "Goddess Lust"}, {Name: "Ann"}}}
+	if !x.with("goddess lust ") || x.with("Lust") || x.with("Goddess") || (tpdbItem{}).with("Ann") {
+		t.Error("only a performer of the whole name counts")
 	}
 }

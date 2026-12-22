@@ -29,6 +29,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -167,6 +168,13 @@ type tpdbItem struct {
 	} `json:"directors"`
 }
 
+// with: a performer of this name is in it
+func (x tpdbItem) with(name string) bool {
+	return slices.ContainsFunc(x.Performers, func(p tpdbPerson) bool {
+		return strings.EqualFold(strings.TrimSpace(p.Name), strings.TrimSpace(name))
+	})
+}
+
 type tpdbList struct {
 	Data []tpdbItem `json:"data"`
 	Meta struct {
@@ -205,7 +213,7 @@ type Card struct {
 }
 
 type Person struct {
-	ID    string `json:"id"` // "" — ThePornDB has no page of them: their scenes are found by the name
+	ID    string `json:"id"` // byName + the name: ThePornDB has no page of them
 	Name  string `json:"name"`
 	Photo string `json:"photo,omitempty"`
 }
@@ -264,14 +272,16 @@ func (m *Module) tpdb(ctx context.Context, path string, q url.Values, p cache.Po
 	return api.Get(ctx, "/kinogo/tpdb/"+path, q, p, out)
 }
 
-func (m *Module) list(ctx context.Context, kind string, q url.Values) ([]Item, int, int, error) {
+// list: a page of a kind's items; by — only those with a performer of this name ("" — all): the search by a name is
+// ThePornDB's loose one
+func (m *Module) list(ctx context.Context, kind string, q url.Values, by string) ([]Item, int, int, error) {
 	var l tpdbList
 	if err := m.tpdb(ctx, kind, q, listPol, &l); err != nil {
 		return nil, 0, 0, err
 	}
 	out := make([]Item, 0, len(l.Data))
 	for _, x := range l.Data {
-		if x.ID != "" {
+		if x.ID != "" && (by == "" || x.with(by)) {
 			out = append(out, m.item(kind, x))
 		}
 	}
@@ -348,7 +358,7 @@ func (m *Module) handleHome(w http.ResponseWriter, r *http.Request) {
 		errs = append(errs, err.Error())
 	}
 	for _, x := range []struct{ kind, title string }{{"scenes", "Новые сцены"}, {"jav", "Новое JAV"}, {"movies", "Новые фильмы"}} {
-		items, _, _, err := m.list(ctx, x.kind, url.Values{"per_page": {"24"}})
+		items, _, _, err := m.list(ctx, x.kind, url.Values{"per_page": {"24"}}, "")
 		if err != nil {
 			errs = append(errs, err.Error())
 			continue
@@ -390,7 +400,15 @@ func (m *Module) handleList(w http.ResponseWriter, r *http.Request) {
 	}
 	path := kind
 	v := url.Values{"page": {strconv.Itoa(page)}, "per_page": {strconv.Itoa(perPage)}}
-	if p := q.Get("performer"); p != "" {
+	by := ""
+	if name, ok := strings.CutPrefix(q.Get("performer"), byName); ok {
+		if name = strings.TrimSpace(name); name == "" || len(name) > 200 || kind != "scenes" {
+			core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "performer"})
+			return
+		}
+		by = name
+		v.Set("q", name)
+	} else if p := q.Get("performer"); p != "" {
 		if !idRe.MatchString(p) || kind != "scenes" {
 			core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "performer"})
 			return
@@ -410,7 +428,7 @@ func (m *Module) handleList(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Set("q", t)
 	}
-	items, cur, last, err := m.list(r.Context(), path, v)
+	items, cur, last, err := m.list(r.Context(), path, v, by)
 	if err != nil {
 		core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
@@ -489,8 +507,12 @@ func (m *Module) handleItem(w http.ResponseWriter, r *http.Request) {
 	core.WriteJSON(w, 200, c)
 }
 
+// byName: an id that is a performer's name, for one ThePornDB has no page of: their scenes are found by it
+const byName = "~"
+
 // castOf: whose page a card's performer opens, and their photo. A site's performer has a parent, the performer
-// ThePornDB keeps whole (their scenes everywhere); one without it has no page there (performers/<id> is a 404): "".
+// ThePornDB keeps whole (their scenes everywhere); one without it has no page there (performers/<id> is a 404): their
+// id is byName and the name.
 func castOf(p tpdbPerson) (id, photo string) {
 	var parent struct {
 		ID    string `json:"id"`
@@ -504,7 +526,7 @@ func castOf(p tpdbPerson) (id, photo string) {
 	if parent.ID != "" {
 		id = parent.ID
 	} else if p.Whole != nil && !*p.Whole {
-		id = ""
+		id = byName + p.Name
 	}
 	for _, photo = range []string{p.Face, p.Thumb, p.Image, parent.Face, parent.Image} {
 		if photo != "" {
@@ -516,6 +538,10 @@ func castOf(p tpdbPerson) (id, photo string) {
 
 func (m *Module) handlePerformer(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if name, ok := strings.CutPrefix(id, byName); ok {
+		core.WriteJSON(w, 200, map[string]any{"id": id, "name": name}) // nothing more is known of them
+		return
+	}
 	if !idRe.MatchString(id) {
 		core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "id"})
 		return
@@ -623,7 +649,7 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			items, _, _, err := m.list(r.Context(), kind, v)
+			items, _, _, err := m.list(r.Context(), kind, v, "")
 			if err != nil {
 				items = nil
 			}

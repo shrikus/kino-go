@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"kino-go/core"
@@ -97,9 +98,49 @@ var (
 	Short = cache.Policy{Fresh: 30 * time.Minute, Stale: 24 * time.Hour, Keep: 7 * 24 * time.Hour, Negative: 30 * time.Second, Timeout: 15 * time.Second}
 )
 
-// Do: one request to the master (path from the root: /api/v1/…); body nil — a GET. Its errors carry no key. No pace:
-// the server's key has no limit in kinoapi (rate_limit 0).
+// restartPauses: a GET that met the master restarting is asked again after these
+var restartPauses = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
+
+// restarting: nobody answered at the master's address, or the proxy before it said so (a 502–504 with no message of
+// kinoapi's own) — as while it restarts, a few seconds
+func restarting(err error) bool {
+	var e Error
+	if errors.As(err, &e) {
+		return e.Msg == "" && e.Status >= http.StatusBadGateway && e.Status <= http.StatusGatewayTimeout
+	}
+	return errors.Is(err, syscall.ECONNREFUSED)
+}
+
+// Do: a request to the master (path from the root: /api/v1/…); body nil — a GET. Its errors carry no key. No pace:
+// the server's key has no limit in kinoapi (rate_limit 0). A GET waits a restart of the master out, while ctx lasts.
 func Do(ctx context.Context, method, path string, q url.Values, body any) ([]byte, error) {
+	for n := 0; ; n++ {
+		data, err := once(ctx, method, path, q, body)
+		if err == nil || method != http.MethodGet || n >= len(restartPauses) || !restarting(err) {
+			return data, err
+		}
+		if until, ok := ctx.Deadline(); ok && time.Until(until) <= restartPauses[n] {
+			return data, err
+		}
+		select {
+		case <-ctx.Done():
+			return data, err
+		case <-time.After(restartPauses[n]):
+		}
+	}
+}
+
+// noAnswer: the request failed before any answer; the error's text without the key, its cause kept
+type noAnswer struct {
+	msg   string
+	cause error
+}
+
+func (e noAnswer) Error() string { return e.msg }
+func (e noAnswer) Unwrap() error { return e.cause }
+
+// once: one request, as Do
+func once(ctx context.Context, method, path string, q url.Values, body any) ([]byte, error) {
 	w := current.Load()
 	if w == nil {
 		return nil, ErrOff
@@ -129,7 +170,7 @@ func Do(ctx context.Context, method, path string, q url.Values, body any) ([]byt
 	start := time.Now()
 	resp, err := hc.Do(req)
 	if err != nil {
-		return nil, errors.New("kinoapi не ответил: " + strings.ReplaceAll(err.Error(), w.key, "…"))
+		return nil, noAnswer{"kinoapi не ответил: " + strings.ReplaceAll(err.Error(), w.key, "…"), err}
 	}
 	defer resp.Body.Close()
 	defer func() { core.NoteCall("kinoapi "+strings.SplitN(path, "?", 2)[0], time.Since(start)) }()

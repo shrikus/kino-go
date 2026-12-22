@@ -161,10 +161,10 @@ export function AdultCardScreen({ item, active }: { item: AdultItem; active: boo
   )
 }
 
-// AdultPerson: a performer's tile — their scenes on a click (no id: ThePornDB has no page of them, found by the name)
+// AdultPerson: a performer's tile — their scenes on a click
 function AdultPerson({ p }: { p: { id: string; name: string; photo?: string } }) {
   return (
-    <div class="person" data-f tabIndex={-1} onClick={() => go({ name: 'adultList', kind: 'scenes', title: p.name, ...(p.id ? { performer: p.id } : { q: p.name }) })}>
+    <div class="person" data-f tabIndex={-1} onClick={() => go({ name: 'adultList', kind: 'scenes', title: p.name, performer: p.id })}>
       <div class="person__photo"><span class="person__ini">{p.name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}</span>
         {p.photo ? <img src={p.photo} decoding="async" alt="" onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} /> : null}</div>
       <div class="person__name">{p.name}</div>
