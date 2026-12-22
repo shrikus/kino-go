@@ -94,6 +94,7 @@ type term struct {
 	IPs      int    `json:"ips"`
 	Use      bool   `json:"use"`
 	Server   int64  `json:"server"`
+	Trial    bool   `json:"trial,omitempty"` // the free try, or a day given to try: set where it is sent (trial)
 	login    string
 	password string
 	pinned   int64
@@ -456,7 +457,7 @@ func (m *Module) handleMe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
-	out := map[string]any{"active": true, "until": t.Until, "streams": t.Streams, "ips": t.IPs, "use": t.Use,
+	out := map[string]any{"active": true, "trial": t.trial(), "until": t.Until, "streams": t.Streams, "ips": t.IPs, "use": t.Use,
 		"servers": list, "server": t.Server, "auto": t.pinned == 0}
 	if canBuy(v) {
 		m.addSale(r.Context(), out, v.Name)
@@ -478,6 +479,9 @@ func (m *Module) addSale(ctx context.Context, out map[string]any, user string) {
 	}
 	out["sale"] = x
 }
+
+// trial: the free try (span below zero, sale.go), or a day given by hand to try
+func (t term) trial() bool { return t.span < 0 || t.span == 1 }
 
 func (m *Module) handleSetMe(w http.ResponseWriter, r *http.Request) {
 	v, ok := core.ViewerOf(r.Context())
@@ -551,6 +555,7 @@ func (m *Module) handleAdmin(w http.ResponseWriter, r *http.Request) {
 		servers = append(servers, x)
 	}
 	for _, t := range m.terms {
+		t.Trial = t.trial()
 		terms = append(terms, t)
 	}
 	sort.Slice(servers, func(i, j int) bool { return servers[i].ID < servers[j].ID })

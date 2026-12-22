@@ -233,7 +233,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
               <Avatar spec={u.avatar} name={u.name} size={2.2} />
               <span class="dev__text">
                 <span class="dev__name">{u.name}{u.me ? <span class="dev__this">вы</span> : null}</span>
-                <span class={'dev__meta' + (t && !t.url ? ' urow__warn' : '')}>{meta}</span>
+                <span class={'dev__meta' + (t && !t.url && !t.rented ? ' urow__warn' : '')}>{meta}</span>
               </span>
               <span class="dev__tags"><span class={'dev__tag urow__role--' + (u.admin ? 'admin' : u.kids ? 'kids' : 'user')}>{roleName(u)}</span></span>
             </button>

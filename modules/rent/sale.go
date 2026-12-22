@@ -226,7 +226,12 @@ func (m *Module) try(ctx context.Context, user string) error {
 				return term{}, err
 			}
 		}
-		return m.give(ctx, tx, user, m.sale.TryDays)
+		t, err := m.give(ctx, tx, user, m.sale.TryDays)
+		if err != nil {
+			return t, err
+		}
+		t.span = -m.sale.TryDays // the try's mark; what is paid or given later replaces it
+		return t, putTerm(ctx, tx, t)
 	})
 }
 

@@ -434,6 +434,7 @@ export interface TsSettings {
 // RentMe: the TorrServer this user rents (modules/rent); active false — none (until: when it ended)
 export interface RentMe {
   active: boolean
+  trial?: boolean // the free try
   until?: number
   streams?: number
   ips?: number
@@ -454,7 +455,7 @@ export interface RentServer {
 }
 export interface RentSale { on: boolean; plans: RentPlan[]; try_days: number; seats: number; rub: number }
 export interface RentPayment { charge: string; user: string; days: number; stars: number; name: string; at: number; refunded?: number }
-export interface RentTerm { user: string; until: number; streams: number; ips: number; use: boolean; server: number }
+export interface RentTerm { user: string; until: number; streams: number; ips: number; use: boolean; server: number; trial?: boolean }
 export interface RentAdmin {
   servers: RentServer[]; terms: RentTerm[]; sale: RentSale; payments: RentPayment[]
   month: number // Stars of the last 30 days

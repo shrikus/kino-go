@@ -45,6 +45,9 @@ func TestSale(t *testing.T) {
 	if call(t, m.handleTry, ann, nil, "", "", 200)["active"] != true || left(m, "ann") != 1 {
 		t.Fatal("the try")
 	}
+	if call(t, m.handleMe, ann, nil, "", "", 200)["trial"] != true {
+		t.Fatal("the try is not named so")
+	}
 	call(t, m.handleTry, ann, nil, "", "", 400)
 	m.end(bg, "ann")
 	call(t, m.handleTry, ann, nil, "", "", 400) // once, whatever came after
@@ -63,6 +66,9 @@ func TestSale(t *testing.T) {
 	}
 	if left(m, "ann") != 30 {
 		t.Fatalf("paid once: %d days", left(m, "ann"))
+	}
+	if call(t, m.handleMe, ann, nil, "", "", 200)["trial"] != false {
+		t.Fatal("paid, and still a try")
 	}
 	path := map[string]string{"id": id}
 	if call(t, m.handleOrderState, ann, path, "", "", 200)["paid"] != true || s.Check(bg, payload+id, 150) == "" {

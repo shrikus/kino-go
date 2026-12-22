@@ -24,6 +24,9 @@ const speed = (mbps: number) => (mbps >= 1000 ? (mbps / 1000).toFixed(1).replace
 const period = (n: number) => n % 365 === 0 ? plural(n / 365, 'год', 'года', 'лет')
   : n >= 28 && n < 365 && n % 30 <= n / 30 ? plural(Math.floor(n / 30), 'месяц', 'месяца', 'месяцев') : days(n)
 const price = (p: RentPlan, rub: number) => p.stars + ' ⭐' + (rub ? ' (около ' + Math.round(p.stars * rub / 10) * 10 + ' ₽)' : '')
+// until when, as it is told: a try is short by itself, a term about to end is worth a word
+const lasts = (until: number, trial?: boolean) => trial ? 'Тест до ' + date(until)
+  : 'До ' + date(until) + ' (' + days(daysLeft(until)) + ')' + (daysLeft(until) <= 3 ? ', скоро закончится' : '')
 const said = (e: unknown) => String((e as Error).message || e)
 
 // Pay: a plan's invoice in Telegram — the QR code, a button where Telegram can open; waits until it is paid
@@ -128,12 +131,11 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
   const copy = (what: string, text: string) => copyText(text).then((ok) => flash(ok ? what + ': скопировано' : text))
   const servers = me.servers || []
   const on = servers.find((x) => x.id === me.server)
-  const left = daysLeft(me.until!)
   return (
     <>
       <div class="params__title">Арендованный TorrServer</div>
-      <Param name="Смотреть через него" value={me.use ? 'Да' : 'Нет — через мой'} warn={left <= 3}
-        descr={'До ' + date(me.until!) + ' (' + days(left) + ') · видео одновременно: ' + me.streams + ', из разных мест: ' + me.ips
+      <Param name="Смотреть через него" value={me.use ? 'Да' : 'Нет — через мой'}
+        descr={lasts(me.until!, me.trial) + ' · видео одновременно: ' + me.streams + ', из разных мест: ' + me.ips
           + (onDevice ? ' · на этом устройстве задан свой TorrServer, он важнее' : '')}
         onClick={() => save({ use: !me.use }, me.use ? 'Теперь мой TorrServer' : 'Теперь арендованный TorrServer')} />
       {buy}
@@ -309,8 +311,8 @@ export function RentAdminPage({ ask, flash }: Props) {
       {!a.terms.length ? <div class="uadmin__hint muted">Пока ни у кого</div> : a.terms.map((t) => {
         const left = daysLeft(t.until), on = a.servers.find((s) => s.id === t.server)
         return (
-          <Param key={t.user} name={t.user} value={left > 0 ? days(left) : 'закончилась'} warn={left <= 3}
-            descr={(left > 0 ? 'До ' : 'Была до ') + date(t.until) + ' · видео: ' + t.streams + ', мест: ' + t.ips + (!t.use ? ' · смотрит через свой' : on ? ' · ' + on.name : '')}
+          <Param key={t.user} name={t.user} value={left <= 0 ? 'закончилась' : t.trial ? 'тест' : days(left)}
+            descr={(left > 0 ? lasts(t.until, t.trial) : (t.trial ? 'Тест был до ' : 'Была до ') + date(t.until)) + ' · видео: ' + t.streams + ', мест: ' + t.ips + (!t.use ? ' · смотрит через свой' : on ? ' · ' + on.name : '')}
             onClick={() => term(t)} />
         )
       })}
