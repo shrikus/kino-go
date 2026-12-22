@@ -17,7 +17,7 @@ export function Search({ initial = '', active }: { initial?: string; active: boo
   const [text, setText] = useState(initial)
   // KinoDB's titles (the master database's catalog): the only search there is
   const [items, setItems] = useState<Item[] | null>([])
-  // KinoDB's people, when a name and a surname are typed (two words at least)
+  // KinoDB's people by any word of the name (two letters at least)
   const [people, setPeople] = useState<Person[]>([])
   const [peopleWait, setPeopleWait] = useState(false) // people asked, not answered yet
   // the titles and the people found, a tab each (both found); the titles' first
@@ -61,7 +61,8 @@ export function Search({ initial = '', active }: { initial?: string; active: boo
     const held = new Promise((ok) => setTimeout(ok, hold))
     api.kinodbSearch(t).then((r) => held.then(() => { if (n === seq.current) setItems(r.items) }),
       (e) => held.then(() => { if (n === seq.current) { setItems([]); setError(String(e.message || e)) } }))
-    const two = t.split(/\s+/).length >= 2
+    // people by any word of the name: «Питт», «Киану Ривз» (two letters at least)
+    const two = [...t].length >= 2
     setPeopleWait(two)
     if (two) {
       api.kinodbPeople(t).then((p) => held.then(() => { if (n === seq.current) { setPeople(p); setPeopleWait(false) } }),
@@ -86,7 +87,7 @@ export function Search({ initial = '', active }: { initial?: string; active: boo
 
   return (
     <div class="page">
-      <input class="search__input" data-f data-autofocus placeholder="Фильм, сериал или имя и фамилия" value={text} ref={input}
+      <input class="search__input" data-f data-autofocus placeholder="Фильм, сериал или актёр" value={text} ref={input}
         onInput={(e) => setText((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter') { keep(); if (waiting && text.trim()) run(text.trim()) } }} />
       {!text.trim() && past.length ? (
         <div class="search__recent" data-line>

@@ -4,7 +4,7 @@
 //
 //	GET /m/kinodb/search?q=&limit=        titles by name: [{"kind", "ru", "en", "orig", "year", "poster", "rating",
 //	                                      "ids": {"tmdb"?, "kp"?}}]
-//	GET /m/kinodb/people?q=               people by name (two words at least): [{"tmdb", "ru", "en", "photo", "titles"}]
+//	GET /m/kinodb/people?q=               people by name (any word of it, two letters at least): [{"tmdb", "ru", "en", "photo", "titles"}]
 //	GET /m/kinodb/calendar?days=30&kind=&known=1   the titles coming out, day by day: [{"id", "type", "title",
 //	                                      "original"?, "year"?, "poster"?, "rating"?, "date"}]
 //	GET /m/kinodb/next?ids=1399,kp-123    each series' next episode: {"1399": {"date", "s", "e", "name"?}, "kp-123":
@@ -25,6 +25,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"kino-go/core"
 	"kino-go/modules/kinoapi/api"
@@ -115,7 +116,8 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 	core.WriteJSON(w, 200, out)
 }
 
-// handlePeople: people by name (two words at least: a name and a surname) — [] without one
+// handlePeople: people by name — the start of any word of it, «Питт» as well as «Брэд Питт» (two letters at least,
+// [] for less)
 func (m *Module) handlePeople(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	out := []map[string]any{}
@@ -123,7 +125,7 @@ func (m *Module) handlePeople(w http.ResponseWriter, r *http.Request) {
 		core.WriteJSON(w, 200, out) // a children's profile gets no people (their pages are not offered to it)
 		return
 	}
-	if len(strings.Fields(q)) < 2 {
+	if utf8.RuneCountInString(q) < 2 {
 		core.WriteJSON(w, 200, out)
 		return
 	}

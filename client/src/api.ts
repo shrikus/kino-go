@@ -718,7 +718,7 @@ export const api = {
   reactionAdd: (kind: string, id: number | string, type: string, uid: string) => post<{ ok: boolean }>(`/m/reactions/${kind}/${id}/${type}`, { uid }),
   // kinodbSearch: KinoDB's titles by name (the server's own catalog: TMDB's, Kinopoisk's and IMDb's in one, the most
   // voted first) as the client's items — a title opens by TMDB's id, else Kinopoisk's ("kp-…"), as cards do now
-  // kinodbPeople: KinoDB's people by name (two words at least), those in the most titles first
+  // kinodbPeople: KinoDB's people by any word of the name (two letters at least), the best known first
   kinodbPeople: (text: string) => get<{ tmdb: number; ru: string; en: string; photo: string; titles: number }[]>(`/m/kinodb/people?q=${q(text)}`)
     .then((rows) => rows.map((r): Person => ({ id: r.tmdb, name: r.ru || r.en, photo: r.photo || undefined }))),
   kinodbSearch: (text: string) => get<{ uid: string; kind: Kind; ru: string; en: string; orig: string; year: number; poster: string
