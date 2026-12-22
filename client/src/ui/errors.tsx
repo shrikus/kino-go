@@ -3,6 +3,7 @@
 // server's calls; anything else keeps its own message.
 
 import { ApiError } from '../api'
+import { wayOut } from '../health'
 import { NOT_SET } from '../torr'
 
 export interface Explained {
@@ -42,7 +43,7 @@ export function explain(e: unknown): Explained {
   const status = e instanceof ApiError ? e.status : -1
   const low = m.toLowerCase()
   if (m === NOT_SET) {
-    return { title: 'TorrServer не задан', text: 'Раздачи играются через TorrServer — программу, которая скачивает торрент и отдаёт видео потоком.', hint: 'Укажите свой TorrServer в Настройках → TorrServer (или поставьте TorrServe на эту приставку там же).', settings: true }
+    return { title: 'TorrServer не задан', text: 'Раздачи играются через TorrServer — программу, которая скачивает торрент и отдаёт видео потоком.', hint: wayOut() + (boxTorrServe() ? '. TorrServe можно поставить и на эту приставку, там же.' : '.'), settings: true }
   }
   if (status === 401 && /torrserver/.test(low)) { // TorrServer's own 401 (torr.ts says so); this server's is a lost session
     return { title: 'TorrServer просит логин и пароль', text: 'На TorrServer включена защита паролем, а здесь он не задан или неверный.', hint: 'Впишите логин и пароль в Настройках → TorrServer.', settings: true }

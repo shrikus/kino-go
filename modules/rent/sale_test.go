@@ -135,6 +135,47 @@ func TestReady(t *testing.T) {
 	}
 }
 
+// no more than so much paid ahead, whatever was opened before
+func TestAhead(t *testing.T) {
+	m, _ := shop(t)
+	bg, ann, s := context.Background(), core.Viewer{Name: "ann"}, seller{m}
+	var ids []string
+	for range 5 { // five invoices at once
+		ids = append(ids, call(t, m.handleOrder, ann, nil, `{"days":30}`, "", 200)["id"].(string))
+	}
+	paid := 0
+	for i, id := range ids {
+		if s.Check(bg, payload+id, 150) != "" {
+			continue
+		}
+		paid++
+		if _, err := s.Paid(bg, telegram.Payment{Charge: string(rune('a' + i)), Payload: payload + id, Stars: 150, At: time.Now().Unix()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if paid != 3 || left(m, "ann") != 90 {
+		t.Fatal("three months at most", paid, left(m, "ann"))
+	}
+	call(t, m.handleOrder, ann, nil, `{"days":30}`, "", 400)
+	x := call(t, m.handleMe, ann, nil, "", "", 200)["sale"].(map[string]any)
+	if len(x["plans"].([]any)) != 0 || x["full"] == "" {
+		t.Fatal(x)
+	}
+	if text, o := s.Offers(bg, "ann"); len(o) != 0 || text == "" {
+		t.Fatal(text, o)
+	}
+	a := m.terms["ann"]
+	a.Until = time.Now().Unix() + 60*86400
+	m.terms["ann"] = a
+	if x := call(t, m.handleMe, ann, nil, "", "", 200)["sale"].(map[string]any); len(x["plans"].([]any)) != 1 || x["full"] != "" {
+		t.Fatal("a month fits, three do not", x)
+	}
+	a.Until = time.Now().Unix() + 6*86400
+	m.terms["ann"] = a
+	call(t, m.handleOrder, ann, nil, `{"days":91}`, "", 200) // in time for the end
+	call(t, m.handleSale, core.Viewer{Name: "boss", Admin: true}, nil, `{"ahead":60}`, "", 400)
+}
+
 func TestSeats(t *testing.T) {
 	m, _ := shop(t)
 	m.sale.Seats = 1
@@ -156,7 +197,7 @@ func TestSaleSettings(t *testing.T) {
 	boss := core.Viewer{Name: "boss", Admin: true}
 	call(t, m.handleSale, boss, nil, `{"plans":[]}`, "", 400)
 	call(t, m.handleSale, boss, nil, `{"plans":[{"days":30,"stars":0}]}`, "", 400)
-	call(t, m.handleSale, boss, nil, `{"plans":[{"days":365,"stars":5},{"days":30,"stars":150}],"seats":7}`, "", 200)
+	call(t, m.handleSale, boss, nil, `{"plans":[{"days":365,"stars":5},{"days":30,"stars":150}],"seats":7,"ahead":365}`, "", 200)
 	if m.sale.Plans[0].Days != 30 || len(m.sale.Plans) != 2 || m.sale.Seats != 7 || m.sale.TryDays != 1 || !m.sale.On {
 		t.Fatalf("%+v", m.sale)
 	}
@@ -166,6 +207,10 @@ func TestSaleSettings(t *testing.T) {
 	m.loadSale(context.Background())
 	if len(m.sale.Plans) != 2 || defSale.Plans[0].Stars != 150 {
 		t.Fatalf("kept: %+v, defaults: %+v", m.sale, defSale)
+	}
+	m.store.SetKV(context.Background(), "sale", []byte(`{"on":true,"plans":[{"days":365,"stars":5}],"seats":9}`)) // before the limit
+	if m.loadSale(context.Background()); !m.sale.On || m.sale.Ahead != 365 || m.sale.Seats != 9 {
+		t.Fatalf("older settings: %+v", m.sale)
 	}
 	call(t, m.handleSale, boss, nil, `{"on":false}`, "", 200)
 	if x := call(t, m.handleOffer, core.Viewer{}, nil, "", "", 200); x["on"] != false || x["price"] != nil {

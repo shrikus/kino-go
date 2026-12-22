@@ -27,6 +27,8 @@ const price = (p: RentPlan, rub: number) => p.stars + ' ⭐' + (rub ? ' (око�
 // until when, as it is told: a try is short by itself, a term about to end is worth a word
 const lasts = (until: number, trial?: boolean) => trial ? 'Тест до ' + date(until)
   : 'До ' + date(until) + ' (' + days(daysLeft(until)) + ')' + (daysLeft(until) <= 3 ? ', скоро закончится' : '')
+// green while it lasts, red in its last 3 days and after; a free try is green to its end: it is a day long anyway
+const tone = (until: number, trial?: boolean) => daysLeft(until) > (trial ? 0 : 3) ? 'ok' as const : 'full' as const
 const said = (e: unknown) => String((e as Error).message || e)
 
 // Pay: a plan's invoice in Telegram — the QR code, a button where Telegram can open; waits until it is paid
@@ -134,7 +136,7 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
   return (
     <>
       <div class="params__title">Арендованный TorrServer</div>
-      <Param name="Смотреть через него" value={me.use ? 'Да' : 'Нет — через мой'}
+      <Param name="Смотреть через него" value={me.use ? 'Да' : 'Нет — через мой'} tone={me.use ? tone(me.until!, me.trial) : undefined}
         descr={lasts(me.until!, me.trial) + ' · видео одновременно: ' + me.streams + ', из разных мест: ' + me.ips
           + (onDevice ? ' · на этом устройстве задан свой TorrServer, он важнее' : '')}
         onClick={() => save({ use: !me.use }, me.use ? 'Теперь мой TorrServer' : 'Теперь арендованный TorrServer')} />
@@ -299,6 +301,8 @@ export function RentAdminPage({ ask, flash }: Props) {
         onClick={() => number('Бесплатный тест, дней', sale.try_days, '0 — без теста', (n) => ({ try_days: Math.round(n) }))} />
       <Param name="Мест на сервер" value={sale.seats ? String(sale.seats) : 'Без ограничения'} descr="Когда всё занято, новым не продаём; продлить можно всегда"
         onClick={() => number('Мест на один сервер', sale.seats, '0 — без ограничения', (n) => ({ seats: Math.round(n) }))} />
+      <Param name="Оплата вперёд" value={sale.ahead ? 'не больше ' + (sale.ahead === 91 ? '3 месяцев' : days(sale.ahead)) : 'Без ограничения'} descr="На сколько всего можно оплатить; продлить на весь срок можно за неделю до конца"
+        onClick={() => number('Оплата вперёд, дней', sale.ahead, '91 — три месяца, 0 — без ограничения. Не меньше самого длинного тарифа', (n) => ({ ahead: Math.round(n) }))} />
       <Param name="Рублей за звезду" value={sale.rub ? String(sale.rub).replace('.', ',') : 'Не показывать'} descr="Для подписи «около 300 ₽» рядом с ценой: сколько звезда стоит покупателю"
         onClick={() => number('Рублей за звезду', sale.rub, '0 — рубли не показывать', (n) => ({ rub: n }))} />
       <div class="params__title">Оплаты</div>
@@ -311,7 +315,7 @@ export function RentAdminPage({ ask, flash }: Props) {
       {!a.terms.length ? <div class="uadmin__hint muted">Пока ни у кого</div> : a.terms.map((t) => {
         const left = daysLeft(t.until), on = a.servers.find((s) => s.id === t.server)
         return (
-          <Param key={t.user} name={t.user} value={left <= 0 ? 'закончилась' : t.trial ? 'тест' : days(left)}
+          <Param key={t.user} name={t.user} value={left <= 0 ? 'закончилась' : t.trial ? 'тест' : days(left)} tone={tone(t.until, t.trial)}
             descr={(left > 0 ? lasts(t.until, t.trial) : (t.trial ? 'Тест был до ' : 'Была до ') + date(t.until)) + ' · видео: ' + t.streams + ', мест: ' + t.ips + (!t.use ? ' · смотрит через свой' : on ? ' · ' + on.name : '')}
             onClick={() => term(t)} />
         )

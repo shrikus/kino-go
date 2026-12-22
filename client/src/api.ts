@@ -453,7 +453,7 @@ export interface RentServer {
   report?: { version: string; up: boolean; videos: number; users: number; mbps: number }
   cert?: { until?: number; error?: string; soon?: boolean } // its https certificate, checked every 6 hours
 }
-export interface RentSale { on: boolean; plans: RentPlan[]; try_days: number; seats: number; rub: number }
+export interface RentSale { on: boolean; plans: RentPlan[]; try_days: number; seats: number; rub: number; ahead: number }
 export interface RentPayment { charge: string; user: string; days: number; stars: number; name: string; at: number; refunded?: number }
 export interface RentTerm { user: string; until: number; streams: number; ips: number; use: boolean; server: number; trial?: boolean }
 export interface RentAdmin {

@@ -19,7 +19,7 @@ import { titleLevels } from '../titles'
 // where a release's numbers and quality stand in the list (Settings → Раздачи → Сведения о раздаче)
 const sideBgs: { label: string; value: 'dark' | 'glass' | 'blur' }[] = [{ label: 'Тёмный', value: 'dark' }, { label: 'Полупрозрачный', value: 'glass' }, { label: 'Размытый', value: 'blur' }]
 const infoSides: { label: string; value: 'both' | 'left' }[] = [{ label: 'С обеих сторон', value: 'both' }, { label: 'Слева', value: 'left' }]
-import { trackersDot, useHealth } from '../health'
+import { trackersDot, useHealth, wayOut } from '../health'
 import { go, type SettingsSection } from '../router'
 import { Button, Measured, Modal, PinAsk, Placeholder, SecretInput, Spinner, SwitchMark, Toggle } from '../ui/parts'
 import { BrowserLogin } from '../ui/browserlogin'
@@ -355,7 +355,7 @@ const sectionTitles: Record<SettingsSection, string> = {
 }
 const sectionHints: Record<SettingsSection, string> = {
   interface: 'Вид, тема, размер, анимация', player: 'Плеер приставки, буфер перед стартом, дорожки, субтитры',
-  releases: 'Качество, сиды, оригинальная озвучка, 3D', torrserver: 'Мой и этого устройства; кеш, предзагрузка, лимиты',
+  releases: 'Качество, сиды, оригинальная озвучка, 3D', torrserver: 'Мой, арендованный и этого устройства; кеш, предзагрузка, лимиты',
   trackers: 'Какие включены, аккаунты; индекс в поиске', tv: 'Плейлисты IPTV этого устройства: каналы и программа передач',
   radio: 'Станции интернет-радио сервера', access: 'Кто смотрит, картинка, пароль, мои устройства',
   ratings: 'Качество постеров и кадров', telegram: 'Свой Telegram: вход через бота сервера', other: 'Версия, сброс настроек',
@@ -1869,7 +1869,7 @@ function sectionAlert(id: SettingsSection, h: ReturnType<typeof useHealth>): boo
 function HealthNotes() {
   const h = useHealth()
   const notes: { text: string; section: SettingsSection }[] = []
-  if (h.ts === 'none') notes.push({ text: 'TorrServer не задан — без него не посмотреть. Задайте свой в «TorrServer»', section: 'torrserver' })
+  if (h.ts === 'none') notes.push({ text: 'TorrServer не задан — без него не посмотреть. ' + wayOut(), section: 'torrserver' })
   else if (h.ts === 'bad') notes.push({ text: 'TorrServer не отвечает' + (h.tsError ? ': ' + h.tsError : '') + ' — проверьте адрес в «TorrServer»', section: 'torrserver' })
   if (h.trackers && h.trackers.all && h.trackers.ok < h.trackers.all) {
     const down = h.trackers.down

@@ -473,7 +473,8 @@ func (m *Module) addSale(ctx context.Context, out map[string]any, user string) {
 	if !m.sale.On || len(m.servers) == 0 {
 		return
 	}
-	x := map[string]any{"plans": m.sale.Plans, "rub": m.sale.Rub, "full": m.room(user)}
+	list, why := m.plans(user)
+	x := map[string]any{"plans": list, "rub": m.sale.Rub, "full": why}
 	if m.sale.TryDays > 0 && !m.tried(ctx, user) {
 		x["try_days"] = m.sale.TryDays
 	}

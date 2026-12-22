@@ -7,7 +7,7 @@ package rent
 //	POST /m/rent/orders              {"days"} -> {"id", "url", "stars"}  a link to pay a plan, good for an hour
 //	GET  /m/rent/orders/{id}         {"paid"}  the asker's own
 //	GET  /api/rent/offer             {"on", "price", "try"}  open to all: the guide at /apps names it while it is sold
-//	POST /m/rent/sale                (admin) {"on"?, "plans"?, "try_days"?, "seats"?, "rub"?}
+//	POST /m/rent/sale                (admin) {"on"?, "plans"?, "try_days"?, "seats"?, "rub"?, "ahead"?}
 //	POST /m/rent/payments/refund     (admin) {"charge"}  the Stars go back, the days go with them
 
 import (
@@ -66,11 +66,12 @@ type sale struct {
 	TryDays int     `json:"try_days"` // 0 — no free try
 	Seats   int     `json:"seats"`    // users with a term per server at most; nobody new past it (0 — no limit)
 	Rub     float64 `json:"rub"`      // about what a Star costs a buyer in roubles, for the words beside a price
+	Ahead   int     `json:"ahead"`    // days a user may have paid for ahead at most (0 — no limit)
 }
 
 // defSale: 150 Stars a month, three months at most and no cheaper — some 300 ₽ to the buyer, about half of it to the
 // seller; some 27 users make twice a 2000 ₽ server
-var defSale = sale{Plans: []Plan{{30, 150}, {91, 450}}, TryDays: 1, Seats: 40, Rub: 2}
+var defSale = sale{Plans: []Plan{{30, 150}, {91, 450}}, TryDays: 1, Seats: 40, Rub: 2, Ahead: 91}
 
 func (s sale) check() error {
 	if len(s.Plans) == 0 || len(s.Plans) > 8 {
@@ -83,10 +84,20 @@ func (s sale) check() error {
 		}
 		seen[p.Days] = true
 	}
+	if s.Ahead != 0 && (s.Ahead < s.longest() || s.Ahead > maxDays) {
+		return errors.New("оплата вперёд: не меньше самого длинного тарифа")
+	}
 	if s.TryDays < 0 || s.TryDays > 30 || s.Seats < 0 || s.Rub < 0 || s.Rub > 1000 {
 		return errors.New("тест — до 30 дней")
 	}
 	return nil
+}
+
+func (s sale) longest() (days int) {
+	for _, p := range s.Plans {
+		days = max(days, p.Days)
+	}
+	return days
 }
 
 func (s sale) plan(days int) (Plan, bool) {
@@ -104,9 +115,19 @@ func (m *Module) loadSale(ctx context.Context) {
 	if b, ok, _ := m.store.KV(ctx, "sale"); ok {
 		s := defSale
 		s.Plans = nil // or the kept ones are written over the defaults
-		if json.Unmarshal(b, &s) == nil && s.check() == nil {
-			m.sale = s
+		s.Ahead = -1  // kept before there was such a limit: not shorter than the plans kept with it
+		err := json.Unmarshal(b, &s)
+		if s.Ahead < 0 {
+			s.Ahead = max(defSale.Ahead, s.longest())
 		}
+		if err == nil {
+			err = s.check()
+		}
+		if err != nil {
+			m.log.Error("the sale's settings are not taken: it is off", "err", err)
+			return
+		}
+		m.sale = s
 	}
 }
 
@@ -156,6 +177,41 @@ func (m *Module) room(user string) string {
 		return "Все места заняты, попробуйте позже."
 	}
 	return ""
+}
+
+// early: a renewal is let in this many days before the end, over the limit of what may be paid ahead
+const early = 7
+
+// ahead (m.mu held): "" — so many days more keep the user within what may be paid ahead
+func (m *Module) ahead(user string, days int) string {
+	t := m.terms[user]
+	if m.sale.Ahead == 0 || !t.active() {
+		return ""
+	}
+	from := t.Until - int64(m.sale.Ahead+early-days)*86400
+	if time.Now().Unix() >= from {
+		return ""
+	}
+	return "Вперёд можно оплатить не больше чем на " + period(m.sale.Ahead) + ". Продлить на " + period(days) + " можно будет с " + day(from) + "."
+}
+
+// plans (m.mu held): the plans the user may take now; why — there is none
+func (m *Module) plans(user string) (list []Plan, why string) {
+	list = []Plan{}
+	if why = m.room(user); why != "" {
+		return list, why
+	}
+	for _, p := range m.sale.Plans {
+		if w := m.ahead(user, p.Days); w == "" {
+			list = append(list, p)
+		} else if why == "" {
+			why = w // the shortest one's: the first to open
+		}
+	}
+	if len(list) > 0 {
+		why = ""
+	}
+	return list, why
 }
 
 // give (m.mu held) adds days to a user's term, making it when there is none
@@ -280,7 +336,9 @@ func (m *Module) newOrder(ctx context.Context, user string, days int) (order, st
 	case !ok:
 		why = "Такого тарифа больше нет."
 	default:
-		why = m.room(user)
+		if why = m.room(user); why == "" {
+			why = m.ahead(user, p.Days)
+		}
 	}
 	m.mu.Unlock()
 	if why != "" {
@@ -355,7 +413,10 @@ func (s seller) Check(ctx context.Context, pay string, stars int) string {
 	}
 	s.m.mu.Lock()
 	defer s.m.mu.Unlock()
-	return s.m.room(o.User)
+	if why := s.m.room(o.User); why != "" {
+		return why
+	}
+	return s.m.ahead(o.User, o.Days) // of several invoices opened at once the later ones stop here
 }
 
 func (s seller) Paid(ctx context.Context, p telegram.Payment) (string, error) {
@@ -400,10 +461,11 @@ func day(at int64) string { return time.Unix(at, 0).In(moscow).Format("02.01.200
 
 var moscow = time.FixedZone("MSK", 3*3600)
 
-func (m *Module) offers() []telegram.Offer { // m.mu held
+func (m *Module) offers(user string) []telegram.Offer { // m.mu held
 	out := []telegram.Offer{}
 	if m.sale.On {
-		for _, p := range m.sale.Plans {
+		list, _ := m.plans(user)
+		for _, p := range list {
 			out = append(out, telegram.Offer{Text: period(p.Days) + " — " + strconv.Itoa(p.Stars) + " ⭐", Data: strconv.Itoa(p.Days)})
 		}
 	}
@@ -416,9 +478,15 @@ func (s seller) Offers(_ context.Context, user string) (string, []telegram.Offer
 	if user == "" {
 		return "Этот Telegram не привязан к пользователю KinoGo. Привяжите: Настройки → Telegram.", nil
 	}
-	o := s.m.offers()
+	o := s.m.offers(user)
 	t, ok := s.m.terms[user]
 	switch {
+	case ok && t.active() && len(o) == 0:
+		text := "TorrServer работает до " + day(t.Until) + "."
+		if _, why := s.m.plans(user); s.m.sale.On && why != "" {
+			text += " " + why
+		}
+		return text, nil
 	case ok && t.active():
 		return "TorrServer работает до " + day(t.Until) + ". Продлить:", o
 	case len(o) == 0:
@@ -498,12 +566,13 @@ func (m *Module) remind(ctx context.Context) error {
 		return nil
 	}
 	type word struct {
-		id   int64
-		text string
+		id     int64
+		text   string
+		offers []telegram.Offer
 	}
 	var out []word
 	m.mu.Lock()
-	offers, now := m.offers(), time.Now().Unix()
+	now := time.Now().Unix()
 	for _, t := range m.terms {
 		left, stage, text := t.Until-now, 0, ""
 		switch {
@@ -523,15 +592,16 @@ func (m *Module) remind(ctx context.Context) error {
 			return err
 		}
 		if id := telegram.IDOf(t.User); id != 0 && now-t.Until < 3*86400 {
+			offers := m.offers(t.User)
 			if len(offers) > 0 {
 				text += " Продлить можно здесь или в KinoGo: Настройки → TorrServer."
 			}
-			out = append(out, word{id, text})
+			out = append(out, word{id, text, offers})
 		}
 	}
 	m.mu.Unlock()
 	for _, x := range out {
-		if err := telegram.Tell(ctx, x.id, x.text, offers...); err != nil {
+		if err := telegram.Tell(ctx, x.id, x.text, x.offers...); err != nil {
 			m.log.Warn("reminder", "err", err)
 		}
 	}
