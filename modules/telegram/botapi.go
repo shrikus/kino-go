@@ -54,6 +54,8 @@ type tgMessage struct {
 	Chat tgChat  `json:"chat"`
 	Text string  `json:"text"`
 	Paid *tgPaid `json:"successful_payment"`
+
+	Reply *tgMessage `json:"reply_to_message"`
 }
 
 // tgPaid: a payment that went through (Stars: currency XTR)
@@ -168,12 +170,27 @@ func (b *botAPI) updates(ctx context.Context, offset int64, wait time.Duration) 
 
 // send writes to a chat (buttons: one row of them, or none); the message's id
 func (b *botAPI) send(ctx context.Context, chat int64, text string, buttons ...button) (int64, error) {
+	if len(buttons) == 0 {
+		return b.sendRows(ctx, chat, text, nil)
+	}
+	return b.sendRows(ctx, chat, text, [][]button{buttons})
+}
+
+// sendRows: send with the buttons in rows
+func (b *botAPI) sendRows(ctx context.Context, chat int64, text string, rows [][]button) (int64, error) {
 	in := map[string]any{"chat_id": chat, "text": text}
-	if len(buttons) > 0 {
-		in["reply_markup"] = map[string]any{"inline_keyboard": [][]button{buttons}}
+	if len(rows) > 0 {
+		in["reply_markup"] = map[string]any{"inline_keyboard": rows}
 	}
 	var m tgMessage
 	err := b.call(ctx, "sendMessage", in, &m)
+	return m.ID, err
+}
+
+// copyTo copies a message of any kind to another chat; the copy's id
+func (b *botAPI) copyTo(ctx context.Context, chat, from, msg int64) (int64, error) {
+	var m tgMessage
+	err := b.call(ctx, "copyMessage", map[string]any{"chat_id": chat, "from_chat_id": from, "message_id": msg}, &m)
 	return m.ID, err
 }
 

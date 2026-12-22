@@ -483,8 +483,11 @@ func (m *Module) offers(user string) []telegram.Offer { // m.mu held
 func (s seller) Offers(_ context.Context, user string) (string, []telegram.Offer) {
 	s.m.mu.Lock()
 	defer s.m.mu.Unlock()
-	if user == "" {
-		return "Этот Telegram не привязан к пользователю KinoGo. Привяжите: Настройки → Telegram.", nil
+	if user == "" { // the plans are there to be seen; the bot says what to do first when one is chosen
+		if o := s.m.offers(""); len(o) > 0 {
+			return "Выберите срок:", o
+		}
+		return "Аренда TorrServer сейчас не продаётся.", nil
 	}
 	o := s.m.offers(user)
 	t, ok := s.m.terms[user]
@@ -500,7 +503,7 @@ func (s seller) Offers(_ context.Context, user string) (string, []telegram.Offer
 	case len(o) == 0:
 		return "Аренда TorrServer сейчас не продаётся.", nil
 	}
-	return "TorrServer для KinoGo: ничего ставить не нужно, заработает сразу после оплаты.", o
+	return "Выберите срок:", o
 }
 
 func (s seller) Order(ctx context.Context, user, data string) (string, error) {
@@ -510,13 +513,6 @@ func (s seller) Order(ctx context.Context, user, data string) (string, error) {
 	days, _ := strconv.Atoi(data)
 	_, link, err := s.m.newOrder(ctx, user, days)
 	return link, err
-}
-
-func (s seller) Terms() string {
-	return "Что вы покупаете: доступ к серверу TorrServer на выбранный срок. Подписка сама не продлевается, деньги без вас не спишутся.\n\n" +
-		"Лимиты числа одновременных видео и мест показаны в KinoGo: Настройки → TorrServer. Доступ личный. Раздачи закрытых трекеров не играют.\n\n" +
-		"Что смотреть, выбираете вы и сами отвечаете за права на это. Сервер ничего не ищет и не хранит: данные раздачи удаляются после просмотра.\n\n" +
-		"Не работает или нужен возврат: /paysupport и ваш вопрос."
 }
 
 // reconcile: payments the bot took and we did not (we went down between the two), and Stars given back not from the
@@ -677,11 +673,7 @@ func (m *Module) handleOffer(w http.ResponseWriter, _ *http.Request) {
 	out := map[string]any{"on": false}
 	if m.sale.On && len(m.servers) > 0 {
 		p := m.sale.Plans[0]
-		price := strconv.Itoa(p.Stars) + " ⭐"
-		if m.sale.Rub > 0 {
-			price += " (около " + strconv.Itoa(int(float64(p.Stars)*m.sale.Rub/10+0.5)*10) + " ₽)"
-		}
-		out = map[string]any{"on": true, "price": price + " за " + period(p.Days)}
+		out = map[string]any{"on": true, "price": m.sale.price(p) + " за " + period(p.Days)}
 		if m.sale.TryDays > 0 {
 			out["try"] = period(m.sale.TryDays)
 		}

@@ -190,6 +190,9 @@ func (m *Module) handle(ctx context.Context, api *botAPI, u tgUpdate) {
 			return
 		}
 		text := strings.TrimSpace(msg.Text)
+		if m.helpReply(ctx, api, msg) {
+			return
+		}
 		if m.payCommand(ctx, api, msg, text) {
 			return
 		}
@@ -197,7 +200,11 @@ func (m *Module) handle(ctx context.Context, api *botAPI, u tgUpdate) {
 			m.start(ctx, api, *msg.From, msg.Chat.ID, strings.TrimSpace(strings.TrimPrefix(text, "/start")))
 			return
 		}
-		m.say(ctx, api, msg.Chat.ID, m.hello(msg.From.ID))
+		if !strings.HasPrefix(text, "/") && m.helpOpen(msg.From.ID) {
+			m.help(ctx, api, msg, text)
+			return
+		}
+		m.sayRows(ctx, api, msg.Chat.ID, m.hello(msg.From.ID), menu(m.shop(ctx)))
 	case u.Callback != nil:
 		if m.floods(u.Callback.From.ID) {
 			return
@@ -208,6 +215,10 @@ func (m *Module) handle(ctx context.Context, api *botAPI, u tgUpdate) {
 		}
 		if strings.HasPrefix(u.Callback.Data, "pay:") {
 			m.payButton(ctx, api, u.Callback)
+			return
+		}
+		if strings.HasPrefix(u.Callback.Data, "m:") {
+			m.menuButton(ctx, api, u.Callback)
 			return
 		}
 		m.button(ctx, api, u.Callback)
@@ -286,7 +297,7 @@ func (m *Module) start(ctx context.Context, api *botAPI, from tgUser, chat int64
 	if !valid {
 		m.mu.Unlock()
 		if c == "" {
-			m.say(ctx, api, chat, m.hello(from.ID))
+			m.sayRows(ctx, api, chat, m.hello(from.ID), menu(m.shop(ctx)))
 		} else {
 			m.say(ctx, api, chat, "Эта ссылка устарела. Нажмите «Войти через Telegram» на устройстве ещё раз.")
 		}
@@ -358,7 +369,7 @@ func (m *Module) start(ctx context.Context, api *botAPI, from tgUser, chat int64
 	if auto && m.letInAuto(ctx, api, from) {
 		return
 	}
-	m.say(ctx, api, chat, "Заявка отправлена. Как только администратор её одобрит, я напишу сюда.")
+	m.sayRows(ctx, api, chat, "Заявка отправлена. Как только администратор её одобрит, я напишу сюда.", menu(m.shop(ctx)))
 	text := "Заявка на вход: " + from.name() + "."
 	id := strconv.FormatInt(from.ID, 10)
 	notes := []note{}

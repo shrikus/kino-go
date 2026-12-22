@@ -31,7 +31,9 @@ func (s *fakeSeller) Offers(_ context.Context, user string) (string, []Offer) {
 func (s *fakeSeller) Order(_ context.Context, user, data string) (string, error) {
 	return Invoice(context.Background(), "T", "D", user+data, 100)
 }
-func (s *fakeSeller) Terms() string { return "Условия" }
+func (s *fakeSeller) Shop(context.Context) *Shop {
+	return &Shop{Site: "https://kino.example.com", Title: "Аренда", About: "Описание", Docs: []Doc{{"terms", "Соглашение", "Условия"}, {"privacy", "Политика", "Данные"}}}
+}
 
 func TestPayments(t *testing.T) {
 	w, s, bg := newWorld(t), &fakeSeller{}, context.Background()
@@ -77,17 +79,17 @@ func TestPayments(t *testing.T) {
 	}
 	n := len(w.bot.calls)
 	w.press(newTG, "pay:30") // nobody's Telegram buys nothing
-	if len(w.bot.calls) != n {
-		t.Fatal("an order for nobody")
+	if len(w.bot.calls) != n || !strings.Contains(last(newTG.ID), "Войти через Telegram") {
+		t.Fatal("an order for nobody", last(newTG.ID))
 	}
 	if say(newTG, "/terms", nil); last(newTG.ID) != "Условия" {
 		t.Fatal(last(newTG.ID))
 	}
 	before := len(w.bot.to(bossTG.ID))
-	for range 5 {
+	for range 5 { // a few in a row all get there
 		say(newTG, "/paysupport где мой месяц", nil)
 	}
-	if got := len(w.bot.to(bossTG.ID)) - before; got != 3 || !strings.Contains(last(bossTG.ID), "где мой месяц") {
+	if got := len(w.bot.to(bossTG.ID)) - before; got != 5 || !strings.Contains(last(bossTG.ID), "где мой месяц") {
 		t.Fatal(got, last(bossTG.ID))
 	}
 

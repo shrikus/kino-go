@@ -887,6 +887,7 @@ export const api = {
   remoteInput: (id: string, body: Record<string, unknown>) => post<{}>('/m/trackers/' + id + '/browser/input', body),
   remoteDone: (id: string, token: string, force?: boolean) => post<TrackerAccount>('/m/trackers/' + id + '/browser/done', { token, force }),
   remoteClose: (id: string, token: string) => post<{}>('/m/trackers/' + id + '/browser/close', { token }),
+  rentOffer: () => get<{ on: boolean }>('/api/rent/offer', false),
   rentMe: () => get<RentMe>('/m/rent/me', false),
   setRentMe: (body: { use?: boolean; server?: number; new_password?: boolean }) => post<RentMe>('/m/rent/me', body),
   rentTry: () => post<RentMe>('/m/rent/try', {}),

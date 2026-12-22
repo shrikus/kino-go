@@ -142,6 +142,7 @@ type Module struct {
 	autoed   []time.Time           // when people were let in without an admin, the last hour's
 	autoOnce map[int64]bool        // Telegrams that had their account without an admin: another one is an admin's to give
 	asked    map[int64][]time.Time // questions about payments passed to the admins (pay.go)
+	helping  map[int64]time.Time   // who pressed «Поддержка», when: their next messages are the question (shop.go)
 	says     map[int64]*window     // messages and presses of each person this minute (floods)
 	offsets  map[string]int64      // by the bot's id: the next update to ask for (those before it are handled)
 	ctx      context.Context       // the module's life
@@ -162,6 +163,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	core.OnUserRenamed(m.renamed)
 	core.OnUserRemoved(m.removed)
 	m.routes(h.HTTP())
+	h.Jobs().Every("telegram-asks", 24*time.Hour, 10*time.Minute, func(ctx context.Context) error { m.forgetAsks(ctx); return nil })
 	live.Store(m)
 	m.apply()
 	return nil
@@ -366,6 +368,7 @@ func (m *Module) poll(ctx context.Context, api *botAPI) {
 			}
 			m.mu.Unlock()
 			m.log.Info("telegram: bot on", "bot", "@"+me.Username)
+			m.commands(ctx, api)
 			break
 		}
 		if !pause(err) {

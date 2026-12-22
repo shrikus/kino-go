@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -47,8 +46,8 @@ type Seller interface {
 	Offers(ctx context.Context, user string) (string, []Offer)
 	// Order: a link to pay an offer
 	Order(ctx context.Context, user, data string) (link string, err error)
-	// Terms: what the bot says to /terms
-	Terms() string
+	// Shop: what anybody may read: the product, the papers (nil — nothing is sold now)
+	Shop(ctx context.Context) *Shop
 }
 
 var (
@@ -184,15 +183,15 @@ func TellAdmins(ctx context.Context, text string) {
 
 // sendOffers: a message with a button per offer, each on a row of its own
 func sendOffers(ctx context.Context, api *botAPI, chat int64, text string, offers []Offer) error {
-	in := map[string]any{"chat_id": chat, "text": text}
-	if len(offers) > 0 {
-		rows := [][]button{}
-		for _, o := range offers {
-			rows = append(rows, []button{{Text: o.Text, Data: "pay:" + o.Data}})
-		}
-		in["reply_markup"] = map[string]any{"inline_keyboard": rows}
+	_, err := api.sendRows(ctx, chat, text, offerRows(offers))
+	return err
+}
+
+func offerRows(offers []Offer) (rows [][]button) {
+	for _, o := range offers {
+		rows = append(rows, []button{{Text: o.Text, Data: "pay:" + o.Data}})
 	}
-	return api.call(ctx, "sendMessage", in, nil)
+	return rows
 }
 
 func (m *Module) userOf(id int64) string {
@@ -201,7 +200,10 @@ func (m *Module) userOf(id int64) string {
 	return m.byTG[id]
 }
 
-// mayAsk: three questions an hour from one person at most: anybody may write to a bot
+// asksPerHour: a person's messages to the support: far more than anybody needs, a flood is stopped
+const asksPerHour = 30
+
+// mayAsk: anybody may write to a bot, but not without end
 func (m *Module) mayAsk(id int64) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -215,46 +217,35 @@ func (m *Module) mayAsk(id int64) bool {
 			m.asked[k] = list
 		}
 	}
-	if len(m.asked[id]) >= 3 {
+	if len(m.asked[id]) >= asksPerHour {
 		return false
 	}
 	m.asked[id] = append(m.asked[id], time.Now())
 	return true
 }
 
-// payCommand: /rent, /terms, /paysupport (Telegram asks a bot that takes Stars for the last two)
+// payCommand: /rent, /terms, /privacy, /support, /paysupport (Telegram asks a bot that takes Stars for /terms and
+// /paysupport); a link t.me/bot?start=rent or =support is the same
 func (m *Module) payCommand(ctx context.Context, api *botAPI, msg *tgMessage, text string) bool {
-	s := theSeller()
-	if s == nil {
+	if theSeller() == nil {
 		return false
 	}
 	cmd, rest, _ := strings.Cut(text, " ")
+	rest = strings.TrimSpace(rest)
+	if cmd == "/start" && (rest == "rent" || rest == "support") {
+		cmd, rest = "/"+rest, ""
+	}
 	switch cmd {
 	case "/rent":
-		words, offers := s.Offers(ctx, m.userOf(msg.From.ID))
-		if err := sendOffers(ctx, api, msg.Chat.ID, words, offers); err != nil {
-			m.log.Warn("telegram: send", "err", err)
-		}
-	case "/terms":
-		m.say(ctx, api, msg.Chat.ID, s.Terms())
+		m.showRent(ctx, api, msg.From.ID, msg.Chat.ID)
+	case "/terms", "/privacy":
+		m.showDoc(ctx, api, msg.Chat.ID, cmd[1:])
 	case "/paysupport", "/support":
-		if rest = strings.TrimSpace(rest); rest == "" {
-			m.say(ctx, api, msg.Chat.ID, "Вопрос по оплате: напишите его в том же сообщении после команды, например:\n/paysupport оплатил, а аренда не началась\n\nЕго получит администратор. Поддержка Telegram по этим покупкам не помогает.")
-			return true
+		if rest == "" {
+			m.askHelp(ctx, api, msg.From.ID)
+		} else {
+			m.help(ctx, api, msg, rest)
 		}
-		if r := []rune(rest); len(r) > 1500 {
-			rest = string(r[:1500])
-		}
-		if !m.mayAsk(msg.From.ID) {
-			m.say(ctx, api, msg.Chat.ID, "Вопросов уже несколько за час. Администратор их видит, подождите ответа.")
-			return true
-		}
-		who := msg.From.name() + ", id " + strconv.FormatInt(msg.From.ID, 10)
-		if u := m.userOf(msg.From.ID); u != "" {
-			who += ", пользователь " + u
-		}
-		TellAdmins(ctx, "Вопрос по оплате от "+who+":\n\n"+rest)
-		m.say(ctx, api, msg.Chat.ID, "Передал администратору.")
 	default:
 		return false
 	}
@@ -264,8 +255,19 @@ func (m *Module) payCommand(ctx context.Context, api *botAPI, msg *tgMessage, te
 // payButton: an offer's button in the chat — a link to pay it
 func (m *Module) payButton(ctx context.Context, api *botAPI, cb *tgCallback) {
 	s, user := theSeller(), m.userOf(cb.From.ID)
-	if s == nil || user == "" {
-		api.answer(ctx, cb.ID, "Сначала привяжите Telegram в настройках KinoGo")
+	if s == nil {
+		api.answer(ctx, cb.ID, "Сейчас не продаётся")
+		return
+	}
+	if user == "" { // the days go to an account of the site
+		api.answer(ctx, cb.ID, "")
+		var rows [][]button
+		if shop := s.Shop(ctx); shop != nil && shop.Site != "" {
+			rows = [][]button{{{Text: "Открыть сайт", URL: shop.Site}}}
+		}
+		m.sayRows(ctx, api, cb.From.ID, "Доступ выдаётся аккаунту на сайте, а этот Telegram пока ни к какому не привязан.\n\n"+
+			"1. Откройте сайт и нажмите «Войти через Telegram». Если аккаунт у вас уже есть, войдите и привяжите Telegram: «Настройки» → «Telegram».\n"+
+			"2. Вернитесь сюда и выберите срок ещё раз: /rent.", rows)
 		return
 	}
 	link, err := s.Order(ctx, user, strings.TrimPrefix(cb.Data, "pay:"))

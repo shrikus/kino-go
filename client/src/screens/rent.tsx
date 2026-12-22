@@ -7,6 +7,7 @@ import { copyText } from '../external'
 import { Button, Modal, Spinner } from '../ui/parts'
 import { QR } from '../ui/qr'
 import { noOpen } from '../ui/telegram'
+import { inBrowser } from '../platform'
 import { Param, type Ask } from './settings'
 
 type Props = { ask: (a: Ask) => void; flash: (s: string) => void }
@@ -64,6 +65,7 @@ function Pay({ plan, rub, onPaid, onClose }: { plan: RentPlan; rub: number; onPa
             <div class="muted">{noOpen ? 'Наведите камеру телефона на QR-код' : 'Откройте счёт кнопкой ниже или наведите камеру телефона на QR-код'} и
               оплатите в Telegram звёздами. Если звёзд не хватает, Telegram предложит их купить.</div>
             <div class="muted">После оплаты всё включится само. Счёт действует час, подписка сама не продлевается.</div>
+            <div class="muted">Оплачивая, вы принимаете {inBrowser ? <a href="/rent/terms" target="_blank" rel="noopener">пользовательское соглашение</a> : 'пользовательское соглашение: ' + location.host + '/rent/terms'}.</div>
           </div>
         </div>
       )}
@@ -85,13 +87,16 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
     <>
       {sale.full ? <div class="uadmin__hint muted">{sale.full}</div> : (
         <Param name={me.active ? 'Продлить' : 'Купить'} value={'от ' + price(sale.plans[0], sale.rub)}
-          descr={(me.active ? 'Дни прибавятся к оставшимся' : 'Заработает сразу после оплаты') + '. Оплата звёздами Telegram. Условия и вопросы — у бота: /terms и /paysupport'}
+          descr={(me.active ? 'Дни прибавятся к оставшимся' : 'Заработает сразу после оплаты') + '. Оплата звёздами Telegram'}
           onClick={() => ask({
             kind: 'pick', title: 'На сколько', current: undefined,
             options: sale.plans.map((p) => ({ label: period(p.days) + ' — ' + price(p, sale.rub), value: p })),
             onPick: (p: RentPlan) => setPlan(p),
           })} />
       )}
+      <Param name="Описание, соглашение и поддержка" value={inBrowser ? 'Открыть' : location.host + '/rent'}
+        descr={'Что входит, условия возврата, политика конфиденциальности' + (inBrowser ? '' : '. Откройте этот адрес на телефоне или компьютере')}
+        onClick={() => { if (inBrowser) window.open('/rent', '_blank', 'noopener') }} />
       {plan ? (
         <Pay plan={plan} rub={sale.rub} onClose={() => setPlan(null)} onPaid={async () => {
           setPlan(null)
@@ -154,7 +159,7 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
       ) : null}
       {me.login && me.password && me.url ? (
         <>
-          <Param name="Для других программ" value={me.url} descr="Адрес для Lampa и других программ с TorrServer. Играют раздачи только открытых трекеров"
+          <Param name="Для других программ" value={me.url} descr="Адрес для Lampa и других программ с TorrServer. Не играют только раздачи с пометкой «приватная»"
             onClick={() => copy('Адрес', me.url!)} />
           <Param name="Логин" value={me.login} onClick={() => copy('Логин', me.login!)} />
           <Param name="Пароль" value={me.password} onClick={() => copy('Пароль', me.password!)} />

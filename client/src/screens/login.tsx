@@ -28,6 +28,8 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
   const [tg, setTg] = useState(false) // the server's bot is on
   const [auto, setAuto] = useState(false) // …and lets new people in without an admin
   const [tgOpen, setTgOpen] = useState(false)
+  const [rent, setRent] = useState(false) // TorrServer is for rent here: its page and papers are open to anybody
+  useEffect(() => { if (inBrowser) api.rentOffer().then((x) => setRent(x.on), () => {}) }, [])
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!state.setup) api.tgState().then((x) => { setTg(x.on); setAuto(!!x.auto) }, () => setTg(false))
@@ -116,6 +118,14 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
                   onPin={(pin) => api.authGuest(pin).then(() => { onDone(); return '' }, (e) => String(e.message || e))} />
               ) : null}
               {inBrowser ? <a class="login__apps" href="/apps">Как поставить приложение на телевизор</a> : null}
+              {inBrowser && rent ? (
+                <nav class="login__docs" aria-label="Аренда TorrServer">
+                  <a href="/rent">Аренда TorrServer</a>
+                  <a href="/rent/terms">Пользовательское соглашение</a>
+                  <a href="/rent/privacy">Политика конфиденциальности</a>
+                  <a href="/rent#support">Поддержка</a>
+                </nav>
+              ) : null}
             </>
           )}
         </div>

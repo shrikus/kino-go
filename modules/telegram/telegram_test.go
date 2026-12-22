@@ -33,7 +33,9 @@ type fakeBot struct {
 type sent struct {
 	Chat    int64
 	Text    string
-	Buttons int
+	Buttons int // in the first row
+	ID      int64
+	Rows    []any
 }
 
 func (f *fakeBot) serve(t *testing.T) *httptest.Server {
@@ -63,12 +65,13 @@ func (f *fakeBot) serve(t *testing.T) *httptest.Server {
 			res = out
 		case "sendMessage":
 			n := 0
+			var rows []any
 			if rm, ok := in["reply_markup"].(map[string]any); ok {
-				rows := rm["inline_keyboard"].([]any)
+				rows = rm["inline_keyboard"].([]any)
 				n = len(rows[0].([]any))
 			}
-			f.sent = append(f.sent, sent{Chat: int64(in["chat_id"].(float64)), Text: in["text"].(string), Buttons: n})
 			f.next++
+			f.sent = append(f.sent, sent{Chat: int64(in["chat_id"].(float64)), Text: in["text"].(string), Buttons: n, ID: f.next, Rows: rows})
 			res = map[string]any{"message_id": f.next, "chat": map[string]any{"id": in["chat_id"], "type": "private"}}
 		case "answerPreCheckoutQuery", "createInvoiceLink", "refundStarPayment":
 			in["method"] = method
@@ -76,6 +79,10 @@ func (f *fakeBot) serve(t *testing.T) *httptest.Server {
 			if method == "createInvoiceLink" {
 				res = "https://t.me/$invoice"
 			}
+		case "copyMessage":
+			f.next++
+			f.sent = append(f.sent, sent{Chat: int64(in["chat_id"].(float64)), Text: "copy", ID: f.next})
+			res = map[string]any{"message_id": f.next}
 		case "getStarTransactions":
 			res = map[string]any{"transactions": []any{
 				map[string]any{"id": "c1", "amount": 100, "date": 5, "source": map[string]any{"type": "user", "user": annTG, "invoice_payload": "rent:1"}},

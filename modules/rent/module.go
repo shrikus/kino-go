@@ -116,6 +116,7 @@ type Module struct {
 	grown   func(user string) bool // not a children's profile
 	invoice func(ctx context.Context, title, descr, payload string, stars int) (string, error)
 	refund  func(ctx context.Context, payer int64, charge string) error
+	public  string // the config's public_url
 	log     *slog.Logger
 	mu      sync.Mutex // the state below; the tables follow it
 	servers map[int64]server
@@ -134,7 +135,7 @@ func (m *Module) Manifest() core.Manifest {
 }
 
 func (m *Module) Init(ctx context.Context, h *core.Host) error {
-	m.invoice, m.refund = telegram.Invoice, telegram.Refund
+	m.invoice, m.refund, m.public = telegram.Invoice, telegram.Refund, h.PublicURL()
 	if err := m.open(ctx, h.Store(), h.Log()); err != nil {
 		return err
 	}
@@ -161,6 +162,9 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	r.HandleFunc("POST /payments/refund", admin(m.handleRefund))
 	r.HandleRootFunc("POST /api/rent/sync", m.handleSync)
 	r.HandleRootFunc("GET /api/rent/offer", m.handleOffer)
+	r.HandleRootFunc("GET /rent", m.handlePage)
+	r.HandleRootFunc("GET /rent/terms", m.handlePage)
+	r.HandleRootFunc("GET /rent/privacy", m.handlePage)
 	h.Jobs().Every("rent-payments", 5*time.Minute, time.Minute, m.reconcile)
 	h.Jobs().Every("rent-reminders", 10*time.Minute, 2*time.Minute, m.remind)
 	h.Jobs().Every("rent-certs", time.Minute, 10*time.Second, m.watchCerts)
@@ -438,6 +442,7 @@ func admin(h http.HandlerFunc) http.HandlerFunc {
 
 func (m *Module) handleMe(w http.ResponseWriter, r *http.Request) {
 	v, _ := core.ViewerOf(r.Context())
+	m.noteSite(r.Context(), v, core.BaseURL("", r))
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	w.Header().Set("Cache-Control", "no-store")
