@@ -147,6 +147,8 @@ func TestLogin(t *testing.T) {
 		do(g, "eve", "GET", "/echo", "")
 	}
 	want(t, do(g, "eve", "GET", "/echo", ""), 429)
+	g.setAccounts([]Account{acc("ann")})
+	want(t, do(g, "ann", "GET", "/echo", ""), 200) // the same home, the right password
 }
 
 func TestApart(t *testing.T) {

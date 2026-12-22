@@ -188,7 +188,7 @@ func (g *Gate) play(w http.ResponseWriter, r *http.Request, a Account, ip, hash,
 	}
 }
 
-// throttle: wrong passwords from one address, 10 in a row — 15 minutes of nothing
+// throttle: wrong passwords from one address, 10 without a quarter of an hour between — they are not looked at for 15 minutes
 type throttle struct {
 	mu sync.Mutex
 	m  map[string]tries
@@ -213,7 +213,7 @@ func (t *throttle) blocked(ip string) bool {
 	return x.n >= maxTries && time.Since(x.at) < tryPause
 }
 
-func (t *throttle) fail(ip string) {
+func (t *throttle) fail(ip string) int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for k, x := range t.m {
@@ -223,10 +223,5 @@ func (t *throttle) fail(ip string) {
 	}
 	x := t.m[ip]
 	t.m[ip] = tries{x.n + 1, time.Now()}
-}
-
-func (t *throttle) clear(ip string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	delete(t.m, ip)
+	return x.n + 1
 }

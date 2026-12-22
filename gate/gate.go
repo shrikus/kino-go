@@ -142,21 +142,24 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := place(core.ClientIP(r))
-	if g.fails.blocked(ip) {
-		fail(w, http.StatusTooManyRequests, "слишком много неверных паролей, попробуйте через 15 минут")
-		return
-	}
 	a, ok := g.account(r)
 	if !ok {
+		// the wrong logins only: a right one from the same home (another device keeps an old password) goes on. The
+		// passwords are random and long: there is no guessing one.
+		if g.fails.blocked(ip) {
+			fail(w, http.StatusTooManyRequests, "слишком много неверных паролей, попробуйте через 15 минут")
+			return
+		}
 		if r.Header.Get("Authorization") != "" {
-			g.fails.fail(ip)
+			if g.fails.fail(ip) == maxTries {
+				g.log.Warn("wrong logins in a row: this address waits", "ip", ip, "agent", r.UserAgent())
+			}
 		} else { // a login that does not fit (its term is over) is not asked for again: a browser would show its window
 			h.Set("WWW-Authenticate", `Basic realm="TorrServer"`)
 		}
 		fail(w, http.StatusUnauthorized, "нужны логин и пароль")
 		return
 	}
-	g.fails.clear(ip)
 	if time.Now().Unix() >= a.Until {
 		fail(w, http.StatusPaymentRequired, "срок аренды TorrServer закончился")
 		return
