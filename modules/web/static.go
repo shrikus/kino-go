@@ -68,12 +68,15 @@ func (s *static) setBrand(b Brand) {
 	s.mu.Unlock()
 }
 
-// variant: index.html or the manifest as the settings have it (f itself when nothing is set)
+// isPage: a page served with the analytics and the brand
+func isPage(name string) bool { return name == "index.html" || name == "apps.html" }
+
+// variant: a page or the manifest as the settings have it (f itself when nothing is set)
 func (s *static) variant(name string, f *file) *file {
 	s.mu.Lock()
 	sn, br := s.snippet, s.br
 	tag := br.tag()
-	if name == "index.html" && s.tag != "" {
+	if isPage(name) && s.tag != "" {
 		tag = s.tag + "." + tag
 	}
 	if tag == "" {
@@ -86,7 +89,7 @@ func (s *static) variant(name string, f *file) *file {
 	}
 	s.mu.Unlock()
 	raw := f.raw
-	if name == "index.html" {
+	if isPage(name) {
 		raw = brandPage(inject(raw, sn), br)
 	} else {
 		raw = brandManifest(raw, br)
@@ -130,6 +133,9 @@ func (s *static) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"error":"not found"}`))
 		return
 	}
+	if p == "/apps" {
+		p = "/apps.html" // «Приложения»: how to install the TV apps, a page of its own (client/public/apps.html)
+	}
 	name := strings.TrimPrefix(p, "/")
 	st, err := fs.Stat(s.fsys, name)
 	if name == "" || err != nil || st.IsDir() || strings.HasPrefix(path.Base(name), ".") {
@@ -149,7 +155,7 @@ func (s *static) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cannot read "+name, http.StatusInternalServerError)
 		return
 	}
-	if name == "index.html" || name == "manifest.webmanifest" {
+	if isPage(name) || name == "manifest.webmanifest" {
 		f = s.variant(name, f)
 	}
 	ext := strings.ToLower(path.Ext(p))

@@ -114,6 +114,7 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
                 <PinAsk hint="Выйти из детского профиля и войти гостем" onClose={() => setPinFor(false)}
                   onPin={(pin) => api.authGuest(pin).then(() => { onDone(); return '' }, (e) => String(e.message || e))} />
               ) : null}
+              {!isTV && !(window as any).AndroidJS ? <a class="login__apps" href="/apps">Как поставить приложение на телевизор</a> : null}
             </>
           )}
         </div>

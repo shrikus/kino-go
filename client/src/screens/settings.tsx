@@ -1157,6 +1157,9 @@ export function Settings({ section, active = true }: { section?: SettingsSection
             descr="Новая версия приложения из релизов KinoGo — скачается и предложит установиться"
             onClick={() => (window as any).AndroidJS.checkUpdate()} />
         ) : null}
+        {!isTV && !(window as any).AndroidJS ? (
+          <Param name="Приложения для телевизора" descr="Как поставить на Android TV и Samsung и подключить" onClick={() => openLink('/apps')} />
+        ) : null}
         {/* settings.reset: the user's half (synced: every device of theirs) and this device's look and player */}
         <Param name="Сбросить настройки" descr="Ваши настройки — на всех ваших устройствах, и вид этого устройства — по умолчанию. Закладки и история остаются"
           onClick={() => setAsk({

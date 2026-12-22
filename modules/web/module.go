@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net/http"
 	"os"
 
 	"kino-go/client"
@@ -71,6 +72,16 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	r.HandleFunc("POST /brand", m.handleSetBrand)
 	r.HandleRootFunc("GET /brand.json", m.handleBrandPublic) // the login screen's too: outside /m/, open
 	r.HandleRootFunc("GET /brand/logo", m.handleLogo)
+	r.HandleRootFunc("GET /apk", latest("kinogo.apk")) // short enough to type with a remote (the page /apps)
+	r.HandleRootFunc("GET /wgt", latest("kinogo-tizen.wgt"))
 	r.HandleRoot("GET /", m.static)
 	return nil
+}
+
+// latest sends to a file of the newest KinoGo release
+func latest(file string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		http.Redirect(w, r, "https://github.com/shrikus/kino-go/releases/latest/download/"+file, http.StatusFound)
+	}
 }

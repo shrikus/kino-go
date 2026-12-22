@@ -79,6 +79,9 @@ KinoGo бесплатен. Каталог (общедоступные данны
 
 ## Приложения
 
+**Как поставить и подключить, по шагам и со скриншотами: [kinom.net/apps](https://kinom.net/apps).** Такая же страница
+есть на каждом сервере KinoGo по адресу `/apps`, уже с его адресом.
+
 - **Android** (ТВ-приставки, телевизоры на Android, телефоны и планшеты): `kinogo.apk` в
   [релизах](https://github.com/shrikus/kino-go/releases). Обновляется само.
 - **Телевизоры Samsung** (Tizen): `kinogo-tizen.wgt` в релизах. Ставится через Apps2Samsung, Tizen Studio не нужен,

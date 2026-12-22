@@ -1360,6 +1360,7 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 /* the fields come from the search screen with its bottom margin: here the box's gap spaces them evenly */
 .login__box .search__input, .login__box .secret { margin-bottom: 0; max-width: none; }
 .login__hint { font-size: 0.9rem; line-height: 1.35; } /* under the Telegram button: new people sign up through it too (not focusable) */
+.login__apps { align-self: center; padding: 0.4rem; color: var(--accent-text); font-size: 1rem; text-decoration: underline; text-underline-offset: 0.2em; }
 .login__or { display: flex; align-items: center; gap: 1rem; font-size: 1rem; }
 .login__or::before, .login__or::after { content: ''; flex: 1; height: 1px; background: var(--surface2); }
 

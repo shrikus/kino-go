@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="theme-color" content="#0e1014" />
+<meta name="referrer" content="no-referrer" />
+<title>KinoGo</title>
+<meta name="description" content="Как поставить приложение на Android TV и телевизор Samsung и подключить его" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="KinoGo" />
+<meta property="og:title" content="KinoGo" />
+<meta property="og:description" content="Как поставить приложение на Android TV и телевизор Samsung и подключить его" />
+<meta property="og:image" content="/icon-512.png" />
+<link rel="icon" type="image/png" href="/favicon.png" />
+<link rel="apple-touch-icon" href="/icon-192.png" />
+<!-- «Приложения»: how to install the TV apps and connect them. A page of its own, open without a login, served at
+     /apps (modules/web/static.go) with the server's name and logo. The address to type is kinom.net; another KinoGo
+     server puts its own there (the script below). -->
+<style>
+  @font-face { font-family: 'Manrope'; font-weight: 400 800; font-display: swap; src: url(/fonts/manrope-cyrillic.woff2) format('woff2');
+    unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+  @font-face { font-family: 'Manrope'; font-weight: 400 800; font-display: swap; src: url(/fonts/manrope-latin.woff2) format('woff2'); }
+  :root { --bg: #0e1014; --line: #272c35; --text: #eef0f3; --muted: #9aa2af; --accent: #f2c230; }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.6 'Manrope', system-ui, sans-serif; }
+  a { color: var(--accent); text-underline-offset: 3px; }
+  a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+  img { display: block; max-width: 100%; height: auto; }
+  [hidden] { display: none !important; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+  .top { display: flex; align-items: center; justify-content: space-between; padding-top: 20px; padding-bottom: 20px; }
+  .brand { display: flex; align-items: center; gap: 12px; color: var(--text); text-decoration: none; font-weight: 800; font-size: 20px; }
+  .brand img { width: 40px; height: 40px; border-radius: 10px; object-fit: contain; }
+
+  .hero { padding-top: 32px; padding-bottom: 48px; }
+  h1 { margin: 0; font-size: clamp(32px, 5.4vw, 54px); line-height: 1.12; letter-spacing: -0.025em; font-weight: 800; max-width: 17em; text-wrap: balance; }
+  .lead { margin: 16px 0 0; color: var(--muted); font-size: 19px; max-width: 36em; }
+  .hero__pic { margin: 36px 0 0; border-radius: 18px; overflow: hidden; border: 1px solid var(--line); }
+  .credit { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+  .credit a { color: inherit; }
+
+  .address { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-top: 28px; }
+  .address span { color: var(--muted); }
+  .address b { font-size: 26px; font-weight: 800; color: var(--accent); overflow-wrap: anywhere; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 10px 24px; border-radius: 24px; border: 0; background: var(--accent);
+    color: #111; font: inherit; font-weight: 800; text-decoration: none; cursor: pointer; }
+  .btn--quiet { background: #252a33; color: var(--text); font-weight: 600; }
+
+  .tabs { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line); }
+  .tabs .wrap { display: flex; gap: 28px; overflow-x: auto; }
+  .tabs a { padding: 16px 0 13px; border-bottom: 3px solid transparent; color: var(--muted); font-weight: 700; text-decoration: none; white-space: nowrap; }
+  .tabs a[aria-current] { color: var(--text); border-color: var(--accent); }
+
+  .guide { padding-top: 48px; padding-bottom: 24px; scroll-margin-top: 56px; }
+  h2 { margin: 0; font-size: 32px; line-height: 1.2; letter-spacing: -0.02em; }
+  .need { margin: 12px 0 0; color: var(--muted); max-width: 42em; }
+  .steps { list-style: none; counter-reset: s; margin: 32px 0 0; padding: 0; }
+  .steps > li { counter-increment: s; position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 16px 48px;
+    align-items: start; padding: 32px 0 32px 60px; border-top: 1px solid var(--line); }
+  .steps > li::before { content: counter(s); position: absolute; left: 0; top: 32px; width: 38px; height: 38px; border-radius: 50%; background: var(--accent);
+    color: #111; font-weight: 800; display: flex; align-items: center; justify-content: center; }
+  .steps > li.plain { grid-template-columns: minmax(0, 42em); }
+  h3 { margin: 4px 0 10px; font-size: 22px; line-height: 1.3; }
+  .steps p { margin: 0 0 12px; }
+  .steps ul { margin: 0 0 12px; padding-left: 20px; }
+  .steps li li { margin: 6px 0; }
+  .note { color: var(--muted); font-size: 15px; }
+  .type { font-weight: 800; color: var(--accent); overflow-wrap: anywhere; }
+  .type--big { font-size: 26px; }
+  figure { margin: 0; }
+  figure > img, .sketch { border-radius: 14px; border: 1px solid var(--line); }
+  figcaption { margin-top: 8px; color: var(--muted); font-size: 14px; }
+
+  /* the TV's own window, drawn: no screenshot of Samsung's */
+  .sketch { padding: 28px; background: #1d2129; }
+  .sketch__row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; }
+  .sketch__title { font-weight: 800; font-size: 19px; }
+  .switch { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; }
+  .switch i { width: 48px; height: 28px; border-radius: 14px; background: var(--accent); position: relative; }
+  .switch i::after { content: ''; position: absolute; right: 3px; top: 3px; width: 22px; height: 22px; border-radius: 50%; background: #111; }
+  .sketch code { font: inherit; font-weight: 700; padding: 6px 14px; border-radius: 8px; background: #0e1014; border: 2px solid var(--accent); }
+  .keys { display: flex; gap: 8px; }
+  .keys kbd { font: inherit; font-weight: 800; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: #2f3541; }
+
+  .faq { padding-top: 40px; padding-bottom: 72px; }
+  .faq h2 { margin-bottom: 24px; }
+  details { border-top: 1px solid var(--line); }
+  details:last-child { border-bottom: 1px solid var(--line); }
+  summary { cursor: pointer; padding: 18px 0; font-weight: 700; font-size: 18px; }
+  details p { margin: 0 0 20px; max-width: 42em; color: #cfd3da; }
+
+  @media (max-width: 760px) {
+    .steps > li, .steps > li.plain { grid-template-columns: minmax(0, 1fr); padding-left: 0; padding-top: 84px; }
+    .hero { padding-top: 16px; }
+    .tabs .wrap { gap: 22px; }
+    h2 { font-size: 27px; }
+    .sketch { padding: 18px; }
+  }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<header class="wrap top">
+  <a class="brand" href="/"><img id="logo" src="/icon-192.png" alt="" /><span data-brand>KinoGo</span></a>
+  <a class="btn btn--quiet" href="/">Открыть сайт</a>
+</header>
+
+<main>
+  <section class="wrap hero">
+    <h1>Как смотреть <span data-host>kinom.net</span> на телевизоре</h1>
+    <p class="lead">Поставьте приложение KinoGo и введите в нём адрес сайта. Для приставки с Android больше ничего не нужно, для Samsung понадобится ещё компьютер или телефон с Android.</p>
+    <div class="address">
+      <span>Адрес для приложения:</span> <b data-host>kinom.net</b>
+      <button class="btn btn--quiet" id="copy" type="button" hidden>Скопировать</button>
+    </div>
+    <div class="hero__pic"><img src="/apps/card.jpg" width="1340" height="548" alt="Карточка фильма Sintel: постер, рейтинги и кнопка «Смотреть»" /></div>
+    <p class="credit">Кадр и постер: Sintel, © Blender Foundation, <a href="https://creativecommons.org/licenses/by/3.0/deed.ru" rel="noopener">CC BY 3.0</a></p>
+  </section>
+
+  <nav class="tabs" aria-label="Устройства"><div class="wrap">
+    <a href="#android">Android TV</a>
+    <a href="#samsung">Samsung</a>
+    <a href="#phone">Телефон и компьютер</a>
+  </div></nav>
+
+  <section class="wrap guide" id="android">
+    <h2>Приставка или телевизор с Android</h2>
+    <p class="need">Подойдёт Android 5.0 или новее: Android TV, Google TV, Zidoo, Shield и другие приставки.</p>
+    <ol class="steps">
+      <li class="plain"><div>
+        <h3>Скачайте приложение</h3>
+        <p>Поставьте на приставку из Google Play приложение <b>Downloader</b> (AFTVnews), откройте его и введите в адресной строке:</p>
+        <p class="type type--big"><span data-host>kinom.net</span>/apk</p>
+        <p>Или скачайте файл здесь и перенесите его на приставку на флешке.</p>
+        <p><a class="btn" href="/apk">Скачать для Android</a></p>
+      </div></li>
+      <li class="plain"><div>
+        <h3>Разрешите установку</h3>
+        <p>Android спросит, можно ли этому приложению ставить другие. Включите переключатель, вернитесь назад и нажмите «Установить».</p>
+        <p class="note">Если окно не появилось, поищите в настройках приставки раздел «Неизвестные источники» или «Установка неизвестных приложений».</p>
+      </div></li>
+      <li>
+        <div>
+          <h3>Введите адрес <span data-host>kinom.net</span></h3>
+          <p>Откройте KinoGo. При первом запуске он спросит адрес сервера. Введите <span class="type" data-host>kinom.net</span> и нажмите «Открыть».</p>
+          <p class="note">Ошиблись? Подержите «Назад» или нажмите «Меню» на пульте и выберите «Адрес сервера».</p>
+        </div>
+        <figure><img src="/apps/android-address.jpg" width="1200" height="675" loading="lazy" alt="Окно «Адрес сервера KinoGo»: введено kinom.net, внизу кнопка «Открыть»" /></figure>
+      </li>
+      <li>
+        <div>
+          <h3>Войдите</h3>
+          <ul>
+            <li data-if="telegram" hidden><b>Через Telegram.</b> Выберите «Войти через Telegram» и наведите камеру телефона на QR-код. Если аккаунта ещё нет, уйдёт заявка администратору.</li>
+            <li><b>С телефона, где вы уже вошли.</b> Наведите его камеру на QR-код на экране входа и подтвердите.</li>
+            <li><b>По имени и паролю.</b></li>
+            <li data-if="guest" hidden><b>Гостем.</b> Без регистрации, но история и настройки останутся только на этом устройстве.</li>
+          </ul>
+        </div>
+        <figure><img src="/apps/login.jpg" width="1340" height="560" loading="lazy" alt="Экран входа: имя, пароль и QR-код для входа с телефона" /></figure>
+      </li>
+      <li>
+        <div>
+          <h3>Подключите TorrServer</h3>
+          <p>Через него идёт видео, и он у каждого свой. Откройте «Настройки» → «TorrServer».</p>
+          <ul>
+            <li><b>TorrServer уже есть дома:</b> выберите «Найти TorrServer».</li>
+            <li><b>Ещё нет:</b> выберите «TorrServer на приставке». KinoGo поставит приложение TorrServe и откроет его. Запустите в нём сервер, и KinoGo подключит его сам.</li>
+          </ul>
+        </div>
+        <figure><img src="/apps/torrserver.jpg" width="1248" height="460" loading="lazy" alt="Настройки TorrServer: пункты «Найти TorrServer» и «TorrServer на приставке»" /></figure>
+      </li>
+      <li class="plain"><div>
+        <h3>Включите фильм</h3>
+        <p>Откройте карточку, нажмите «Смотреть» и выберите раздачу. В первый раз приложение спросит, чем смотреть, и запомнит ответ. Если плеера на приставке нет, поставьте VLC из Google Play.</p>
+        <p class="note">Сменить плеер: подержите «Назад» и выберите «Сбросить выбор плеера».</p>
+      </div></li>
+    </ol>
+  </section>
+
+  <section class="wrap guide" id="samsung">
+    <h2>Телевизор Samsung</h2>
+    <p class="need">Нужен телевизор 2020 года или новее (Tizen 5.5+), бесплатный аккаунт Samsung и компьютер или телефон с Android в той же домашней сети. В магазине Samsung приложения KinoGo нет, поэтому его ставит программа Apps2Samsung.</p>
+    <ol class="steps">
+      <li class="plain"><div>
+        <h3>Скачайте файл и программу</h3>
+        <p>На компьютер или телефон скачайте приложение KinoGo для Samsung:</p>
+        <p><a class="btn" href="/wgt">Скачать для Samsung</a></p>
+        <p>Затем установите <a href="https://github.com/Apps2Samsung/Apps2Samsung/releases/latest" rel="noopener">Apps2Samsung</a>. Она есть для Windows, macOS, Linux и Android.</p>
+      </div></li>
+      <li>
+        <div>
+          <h3>Включите режим разработчика</h3>
+          <ul>
+            <li>Откройте на телевизоре «Приложения» (Apps) и наберите на пульте <b>1 2 3 4 5</b>. Если цифр на пульте нет, вызовите экранную клавиатуру.</li>
+            <li>Включите «Режим разработчика» (Developer mode).</li>
+            <li>В поле «IP-адрес хост-компьютера» (Host PC IP) введите IP того компьютера или телефона, где стоит Apps2Samsung.</li>
+            <li>Перезагрузите телевизор: держите кнопку питания, пока не появится логотип.</li>
+          </ul>
+        </div>
+        <figure>
+          <div class="sketch" role="img" aria-label="Схема: наберите 1 2 3 4 5, включите Developer mode и введите IP компьютера, например 192.168.1.15">
+            <div class="sketch__row"><span>На пульте</span><span class="keys"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd><kbd>5</kbd></span></div>
+            <div class="sketch__row"><span class="sketch__title">Developer mode</span><span class="switch">On <i></i></span></div>
+            <div class="sketch__row"><span>Host PC IP</span><code>192.168.1.15</code></div>
+          </div>
+          <figcaption>Схема. На вашем телевизоре окно выглядит иначе, а IP будет свой.</figcaption>
+        </figure>
+      </li>
+      <li class="plain"><div>
+        <h3>Установите KinoGo</h3>
+        <p>Откройте Apps2Samsung, выберите свой телевизор, укажите скачанный файл <b>kinogo-tizen.wgt</b> и нажмите Install. В первый раз программа попросит войти в аккаунт Samsung: так создаётся подпись для вашего телевизора.</p>
+        <p class="note">Телевизора нет в списке? Проверьте, что он включён, находится в той же сети и был перезагружен после прошлого шага.</p>
+      </div></li>
+      <li>
+        <div>
+          <h3>Введите адрес <span data-host>kinom.net</span></h3>
+          <p>Откройте KinoGo на телевизоре, введите <span class="type" data-host>kinom.net</span> и нажмите «Открыть».</p>
+          <p class="note">Чтобы сменить адрес позже, нажмите любую кнопку пульта в первые две секунды после запуска.</p>
+        </div>
+        <figure><img src="/apps/samsung-address.jpg" width="1260" height="740" loading="lazy" alt="Стартовый экран KinoGo на Samsung: введено kinom.net, внизу кнопка «Открыть»" /></figure>
+      </li>
+      <li>
+        <div>
+          <h3>Войдите</h3>
+          <p>Быстрее всего с телефона, где вы уже вошли: наведите камеру на QR-код и подтвердите. Можно войти и по имени с паролем.</p>
+          <p data-if="telegram" hidden>Есть и вход через Telegram. Если аккаунта ещё нет, уйдёт заявка администратору.</p>
+        </div>
+        <figure><img src="/apps/login.jpg" width="1340" height="560" loading="lazy" alt="Экран входа: имя, пароль и QR-код для входа с телефона" /></figure>
+      </li>
+      <li class="plain"><div>
+        <h3>Подключите TorrServer</h3>
+        <p>Через него идёт видео, и он у каждого свой. Поставьте его на другое устройство в домашней сети: на компьютер, NAS или приставку с Android.</p>
+        <p>Откройте «Настройки» → «TorrServer» → «Адрес» и введите его адрес, например <b>http://192.168.1.10:8090</b>. Теперь можно открыть фильм и нажать «Смотреть».</p>
+      </div></li>
+    </ol>
+  </section>
+
+  <section class="wrap guide" id="phone">
+    <h2>Телефон, планшет и компьютер</h2>
+    <ol class="steps">
+      <li class="plain"><div>
+        <h3>Откройте сайт в браузере</h3>
+        <p>Ставить ничего не нужно: откройте <a href="/" data-host>kinom.net</a> и войдите.</p>
+      </div></li>
+      <li class="plain"><div>
+        <h3>Добавьте значок на экран</h3>
+        <p><b>iPhone и iPad:</b> в Safari нажмите «Поделиться» → «На экран „Домой“». Тогда видео будет открываться на весь экран.</p>
+        <p><b>Android:</b> поставьте то же приложение, что и для приставки.</p>
+        <p><a class="btn" href="/apk">Скачать для Android</a></p>
+      </div></li>
+    </ol>
+  </section>
+
+  <section class="wrap faq">
+    <h2>Если что-то не так</h2>
+    <details><summary>Сервер не отвечает</summary><p>Откройте <span data-host>kinom.net</span> в браузере телефона. Если там сайт открывается, проверьте адрес на телевизоре: в нём не должно быть лишних знаков.</p></details>
+    <details><summary>TorrServer горит красным</summary><p>Его адрес не задан или он не отвечает. Проверьте, что устройство с TorrServer включено, а телевизор подключён к той же домашней сети. Обычный порт TorrServer: 8090.</p></details>
+    <details><summary>Видео долго грузится или прерывается</summary><p>Выберите раздачу, у которой больше сидов, или качество пониже. Скорость до TorrServer показывает «Настройки» → «TorrServer» → «Проверить скорость».</p></details>
+    <details><summary>Как обновить приложение</summary><p>На Android оно само предложит новую версию. На Samsung скачайте новый файл с этой страницы и поставьте его через Apps2Samsung поверх старого.</p></details>
+  </section>
+</main>
+
+<script>
+(function () {
+  var all = function (s) { return Array.prototype.slice.call(document.querySelectorAll(s)); };
+  var brand = window.KG_BRAND || {}, name = brand.name || 'KinoGo';
+  all('[data-brand]').forEach(function (e) { e.textContent = name; });
+  if (brand.logo) document.getElementById('logo').src = brand.logo;
+  document.title = 'Приложения для телевизора — ' + name;
+
+  // another server's own address in place of kinom.net (the apps take a bare name as https, one with a port as http)
+  var host = location.protocol === 'https:' || location.port ? location.host : location.origin;
+  all('[data-host]').forEach(function (e) { e.textContent = host; });
+
+  var copy = document.getElementById('copy');
+  if (navigator.clipboard) {
+    copy.hidden = false;
+    copy.onclick = function () {
+      navigator.clipboard.writeText(host).then(function () {
+        copy.textContent = 'Скопировано';
+        setTimeout(function () { copy.textContent = 'Скопировать'; }, 2000);
+      }, function () {});
+    };
+  }
+
+  // the ways in this server has
+  var show = function (what) { all('[data-if="' + what + '"]').forEach(function (e) { e.hidden = false; }); };
+  var ask = function (url, then) { fetch(url).then(function (r) { return r.json(); }).then(then).catch(function () {}); };
+  ask('/api/auth/telegram', function (x) { if (x.on) show('telegram'); });
+  ask('/api/auth', function (x) { if (x.guest) show('guest'); });
+
+  // the tab of the guide on the screen
+  var tabs = all('.tabs a'), guides = all('.guide');
+  var mark = function () {
+    var at = guides[0];
+    guides.forEach(function (g) { if (g.getBoundingClientRect().top < window.innerHeight * 0.4) at = g; });
+    tabs.forEach(function (t) {
+      if (t.hash === '#' + at.id) t.setAttribute('aria-current', 'true');
+      else t.removeAttribute('aria-current');
+    });
+  };
+  window.addEventListener('scroll', mark, { passive: true });
+  mark();
+})();
+</script>
+</body>
+</html>
