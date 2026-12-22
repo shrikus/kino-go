@@ -185,8 +185,10 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		var wg sync.WaitGroup
 		items, states = nil, map[string]*sourceState{}
-		for _, s := range sources {
+		for _, s := range sources { // all before the first search starts: the searches read the map
 			states[s.ID()] = &sourceState{ID: s.ID()}
+		}
+		for _, s := range sources {
 			for _, text := range texts {
 				wg.Add(1)
 				go func() {
