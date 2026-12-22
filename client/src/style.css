@@ -1749,7 +1749,6 @@ html.theme-light {
 .adult__studio.focused .adult__studio-logo, .adult__studio:focus .adult__studio-logo { box-shadow: 0 0 0 3px var(--accent, #f2c230); }
 .adult__tags { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 1rem; max-width: 60rem; }
 .no-flexgap .adult__tags > * { margin: 0 0.4rem 0.4rem 0; }
-.page.adult > .fbar { margin-bottom: 1.6rem; }
 .adult__choices { display: flex; flex-wrap: wrap; gap: 0.6rem; }
 .no-flexgap .adult__choices > * { margin: 0 0.6rem 0.6rem 0; }
 .adult__count { margin-left: 0.6em; opacity: 0.6; font-size: 0.85em; }

@@ -62,6 +62,7 @@ function FilterBar({ f, set }: { f: AdultFilter; set: (f: AdultFilter) => void }
   }
   return (
     <>
+      <h2 class="catalog__title">Подборка</h2>
       <div class="fbar adult__filters" data-line>
         {has.cats.length || f.cat ? chip('cat', 'Категория', f.cat ? catTitle.current || f.cat : '', 'Все') : null}
         {has.tags.length || f.tag ? chip('tag', 'Тег', f.tag || '', 'Любой') : null}
