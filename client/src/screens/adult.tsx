@@ -111,6 +111,8 @@ export function AdultCardScreen({ item, active }: { item: AdultItem; active: boo
   }, [item.kind, item.id])
   const c: AdultItem & Partial<AdultCard> = card || item
   const meta = [kindTitle[c.kind], c.site, dateRu(c.date), minutes(c.duration)].filter(Boolean)
+  // a JAV title's name begins with its code, which has a line of its own under it
+  const name = card && card.code ? c.title.replace(/^[A-Z0-9]+-\d+[A-Z]?\s*[:\-–—]\s*(?=\S)/i, '') : c.title
   const watch = () => {
     const search = card ? card.search : [item.title]
     if (!search.length) return
@@ -135,7 +137,7 @@ export function AdultCardScreen({ item, active }: { item: AdultItem; active: boo
       ) : null}
       <div class={'card__top' + (c.poster ? ' card__top--poster' : '')} data-head>
         <div class="card__body">
-          <h1 class="card__title">{c.title}</h1>
+          <h1 class={'card__title' + (name.length > 60 ? ' card__title--long' : '')} title={c.title}>{name}</h1>
           {card && card.code ? <div class="card__orig">{card.code}</div> : null}
           <div class="card__meta"><span class="card__badge card__badge--age">18+</span>{meta.length ? <span>{meta.join(' · ')}</span> : null}</div>
           <div class="card__buttons" data-line data-entry>

@@ -272,6 +272,8 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 /* a logo still loading takes no place; the title waiting for it keeps its own, unseen */
 .card__logo--loading { position: absolute; opacity: 0; pointer-events: none; }
 .card__title--wait { visibility: hidden; }
+/* a name that is a whole paragraph (JAV): smaller, its first two lines */
+.card .card__title.card__title--long { font-size: 1.9rem; line-height: 1.2; letter-spacing: -0.015em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .card__orig { color: var(--muted); margin-top: 0.4rem; font-size: 1.1rem; }
 .poster__note { position: absolute; left: 0.5rem; bottom: 0.5rem; right: 0.5rem; padding: 0.15rem 0.45rem; border-radius: 0.35rem; background: rgba(0, 0, 0, 0.75);
   color: #fff; font-size: 0.75rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: fit-content; max-width: calc(100% - 1rem); }
@@ -881,6 +883,7 @@ html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-s
   .mode-desktop .page.adult > .row { margin-left: -1rem; margin-right: -1rem; }
   .mode-desktop .card__body, .mode-desktop .page, .mode-desktop .watch, .mode-desktop .filmo__head, .mode-desktop .home__section { padding-left: 1rem; padding-right: 1rem; }
   .mode-desktop .card__title { font-size: 2rem; }
+  .mode-desktop .card .card__title.card__title--long { font-size: 1.35rem; -webkit-line-clamp: 3; }
   .mode-desktop .card__poster { display: none; }
   .mode-desktop .card__top--poster .card__badge--age { display: inline-block; }
   /* the marks apart: a row of their own, each on a dark plate of its own (as the ratings), and the year, the genres
