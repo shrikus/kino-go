@@ -17,6 +17,7 @@ export const menuItems: { id: string; title: string }[] = [
   { id: 'bookmarks', title: 'Закладки' },
   { id: 'history', title: 'История' },
   { id: 'torrents', title: 'Торренты' },
+  { id: 'apps', title: 'Приложения' },
   { id: 'settings', title: 'Настройки' },
   { id: 'status', title: 'Состояние' },
 ]

@@ -93,6 +93,10 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .home__section { padding: 5.6rem 3rem 0.4rem; font-size: 2rem; font-weight: 800; letter-spacing: -0.02em; }
 .mode-tv .home__section, .home__section:empty { font-size: 0; padding-bottom: 0; } /* no name: just the room under the bar */
 .home--section .rows { margin-top: 0; }
+.guides { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1.6rem; margin: 0 3rem 1.6rem; padding: 0.8rem 3.2rem 0.8rem 1.2rem; position: relative; border-radius: var(--radius); background: var(--surface); }
+.guides__text { font-weight: 700; }
+.guides a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 0.2em; }
+.guides__close { position: absolute; right: 0.4rem; top: 0.3rem; width: 2.4rem; height: 2.4rem; font-size: 1.5rem; line-height: 1; color: var(--muted); }
 .settings h2 { margin-top: 1rem; }
 .settings__hint { margin: 0.4rem 0 1rem; }
 .page__tabs { display: flex; gap: 0.6rem; margin-bottom: 1.5rem; }
@@ -882,6 +886,7 @@ html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-s
   .mode-desktop .grid { grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); }
   .mode-desktop .page.adult > .row { margin-left: -1rem; margin-right: -1rem; }
   .mode-desktop .card__body, .mode-desktop .page, .mode-desktop .watch, .mode-desktop .filmo__head, .mode-desktop .home__section { padding-left: 1rem; padding-right: 1rem; }
+  .mode-desktop .guides { margin-left: 1rem; margin-right: 1rem; }
   .mode-desktop .card__title { font-size: 2rem; }
   .mode-desktop .card .card__title.card__title--long { font-size: 1.35rem; -webkit-line-clamp: 3; }
   .mode-desktop .card__poster { display: none; }

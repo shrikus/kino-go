@@ -69,7 +69,9 @@ func (s *static) setBrand(b Brand) {
 }
 
 // isPage: a page served with the analytics and the brand
-func isPage(name string) bool { return name == "index.html" || name == "apps.html" }
+func isPage(name string) bool {
+	return name == "index.html" || name == "apps.html" || name == "torrserver.html"
+}
 
 // variant: a page or the manifest as the settings have it (f itself when nothing is set)
 func (s *static) variant(name string, f *file) *file {
@@ -133,8 +135,8 @@ func (s *static) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"error":"not found"}`))
 		return
 	}
-	if p == "/apps" {
-		p = "/apps.html" // «Приложения»: how to install the TV apps, a page of its own (client/public/apps.html)
+	if p == "/apps" || p == "/torrserver" {
+		p += ".html" // the guides, pages of their own (client/public): the TV apps, TorrServer
 	}
 	name := strings.TrimPrefix(p, "/")
 	st, err := fs.Stat(s.fsys, name)

@@ -3,7 +3,7 @@
 import { Fragment, type ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, type TgAdmin, type TgPerson, type ProbeWalk, type MasterSettings as MasterConf, type Analytics, type TrackersIndex, type Tunable, type AuthState, type FoundTS, type TrackerAccount, type TsSettings, type TvSource } from '../api'
-import { applyLook, isTV, mode, setMode } from '../platform'
+import { applyLook, inBrowser, isTV, mode, setMode } from '../platform'
 import { framed } from '../shell'
 import { roleName } from '../role'
 import { UsersAdmin } from './users'
@@ -803,6 +803,10 @@ export function Settings({ section, active = true }: { section?: SettingsSection
                   + 'Включите https у TorrServer (порт 8091, MatriX умеет сам). Нажмите — откроется ' + httpsTwin(own.url) + ': примите сертификат, и это устройство станет брать TorrServer по https'}
                 onClick={() => toHttps(httpsTwin(own.url!)!, dts.url ? { user: dts.user, password: dts.password } : loginOf(own.auth))} />
             ) : null}
+            {/* a browser opens the guide; on a TV — its address, for a phone or a computer */}
+            <Param name="Как поставить TorrServer" value={inBrowser ? 'Открыть' : location.host + '/torrserver'}
+              descr={inBrowser ? 'На приставку, компьютер или NAS — по шагам' : 'Откройте этот адрес на телефоне или компьютере: там всё по шагам'}
+              onClick={() => { if (inBrowser) openLink('/torrserver') }} />
             <div class="params__title">Мой TorrServer — на всех моих устройствах</div>
             <Param name="Адрес" value={ts.url || 'Не задан'} warn={!ts.url && !dts.url}
               descr={!ts.url ? 'Задайте адрес своего TorrServer (или найдите его ниже) — без него не посмотреть'
@@ -1157,7 +1161,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
             descr="Новая версия приложения из релизов KinoGo — скачается и предложит установиться"
             onClick={() => (window as any).AndroidJS.checkUpdate()} />
         ) : null}
-        {!isTV && !(window as any).AndroidJS ? (
+        {inBrowser ? (
           <Param name="Приложения для телевизора" descr="Как поставить на Android TV и Samsung и подключить" onClick={() => openLink('/apps')} />
         ) : null}
         {/* settings.reset: the user's half (synced: every device of theirs) and this device's look and player */}

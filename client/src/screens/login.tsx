@@ -11,7 +11,7 @@ import { PairShow } from '../ui/pair'
 import { TgWait } from '../ui/telegram'
 import { BrandLogo } from '../brand'
 import { focus, focused } from '../nav'
-import { isTV } from '../platform'
+import { inBrowser, isTV } from '../platform'
 
 export function Login({ state, onDone }: { state: AuthState; onDone: () => void }) {
   const [pinFor, setPinFor] = useState(false) // a guest from a children's profile: the parents' PIN first
@@ -114,7 +114,7 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
                 <PinAsk hint="Выйти из детского профиля и войти гостем" onClose={() => setPinFor(false)}
                   onPin={(pin) => api.authGuest(pin).then(() => { onDone(); return '' }, (e) => String(e.message || e))} />
               ) : null}
-              {!isTV && !(window as any).AndroidJS ? <a class="login__apps" href="/apps">Как поставить приложение на телевизор</a> : null}
+              {inBrowser ? <a class="login__apps" href="/apps">Как поставить приложение на телевизор</a> : null}
             </>
           )}
         </div>
