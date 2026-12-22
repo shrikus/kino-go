@@ -419,7 +419,6 @@ export function Catalog({ active }: { active: boolean }) {
   )
   return (
     <div class="page">
-      <h1 class="page__title">Каталог</h1>
       {error ? <div class="error">{error}</div> : !genres ? <Spinner /> : (
         <>
           <FilterBar genres={genres} />
@@ -453,7 +452,6 @@ export function Releases({ active }: { active: boolean }) {
     (i) => (i.poster ? img(rowPoster(), i.poster) : ''), '.poster:not(.poster--more)')
   return (
     <div class="page" ref={box}>
-      <h1 class="page__title">Релизы</h1>
       <div class="muted page__hint">
         Вышли в цифре за последние три месяца — их уже раздают в хорошем качестве
         {n > 0 || (shown && shown.page.more) ? ' · страница ' + (n + 1) + (total ? ' из ' + total : '') : ''}

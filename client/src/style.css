@@ -1167,6 +1167,7 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 
 /* lists of the side menu: persons, a person, the catalog, torrents */
 .page__hint { margin: -0.8rem 0 1.4rem; }
+.page__hint:first-child { margin-top: 0; } /* no title over it (Релизы) */
 .card__actors { position: relative; margin-top: 1rem; }
 /* Kinopoisk's facts: tiles of their first lines (a spoiler blurred under its word); OK opens one whole (bio-full) */
 .card__facts { position: relative; margin-top: 1rem; }
