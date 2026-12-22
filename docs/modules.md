@@ -3,8 +3,7 @@
 KinoGo's core (`core/`) is almost empty: config, log, storage (SQLite), cache, HTTP, background jobs, login.
 Everything else is a module in `modules/`: the master (`kinoapi`, over `kinoapi/api`, its HTTP client), the
 catalog (`kinodb`, from the master's API), TMDB's lists through the master and the pictures fetched by the server itself (`tmdb`), trackers (`trackers`), release
-scoring (`rank`), "Watch" (`watch`), TorrServer (`torrserver`), live TV (`iptv`), `radio`, `reactions`, «Клубничка» (`adult`: ThePornDB's catalog through
-the master's `/api/v1/kinogo/tpdb` passthrough, the adult trackers' releases of it through `watch`'s `adult=1`), the web
+scoring (`rank`), "Watch" (`watch`), TorrServer (`torrserver`), live TV (`iptv`), `radio`, `reactions`, the web
 client (`web`). A module is compiled into the binary and registers itself.
 
 ## A module

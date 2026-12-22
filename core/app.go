@@ -191,9 +191,7 @@ func (a *App) coreRoutes() {
 	a.tuneRoutes()
 	a.migrationRoutes() // migrate.go
 	a.timingRoutes()    // timing.go
-	a.mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
-		WriteJSON(w, 200, map[string]any{"version": Version, "modules": a.modules})
-	})
+	a.mux.HandleFunc("GET /api/health", a.handleHealth)
 	a.mux.HandleFunc("GET /api/cache/stats", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := adminOf(w, r); !ok { // the server's own: an admin's (Status)
 			return
@@ -217,6 +215,16 @@ func (a *App) coreRoutes() {
 		rep.FreeBytes = freeSpace(a.cfg.DataDir)
 		WriteJSON(w, 200, rep)
 	})
+}
+
+// handleHealth: the server is up, and its version (the apps look for it) — to anyone; the modules and how they started
+// are an admin's
+func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
+	out := map[string]any{"version": Version}
+	if v, ok := ViewerOf(r.Context()); ok && v.Admin {
+		out["modules"] = a.modules
+	}
+	WriteJSON(w, 200, out)
 }
 
 // dataSizes: the data folder's bytes, and the cache's and each module's database's — walked at most once a minute
