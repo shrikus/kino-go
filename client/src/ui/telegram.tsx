@@ -15,7 +15,7 @@ import { framed } from '../shell'
 export const noOpen = isTV || framed || !!(window as any).AndroidJS
 
 const texts: Record<TgState, string> = {
-  wait: 'Откройте ссылку в Telegram и нажмите «Запустить» (Start).',
+  wait: 'Откроется чат с ботом. Внизу чата нажмите кнопку «Запустить» (Start): без этого вход не начнётся. Писать боту ничего не нужно.',
   pending: 'Заявка отправлена: ждём, когда администратор её одобрит. Окно можно не закрывать — бот спросит вас, когда её одобрят.',
   confirm: 'Бот спрашивает в Telegram: сверьте код с этим экраном и нажмите «Да, это я».',
   ok: 'Готово.',
@@ -95,7 +95,7 @@ export function TgWait({ title, start, poll, onOk, onClose }: {
           {state === 'wait' ? <QR text={code.url} size={220} /> : null}
           <div class="tg__text">
             {code.check && !over ? <div class="tg__check">Код на экране: <b>{code.check}</b></div> : null}
-            <div class={over && state !== 'ok' ? 'error' : 'muted'}>{texts[state]}</div>
+            <div class={over && state !== 'ok' ? 'error' : state === 'wait' ? '' : 'muted'}>{texts[state]}</div>
             {state === 'wait' ? <div class="muted">{noOpen ? 'Наведите' : 'На телевизоре — наведите'} камеру телефона на QR-код. Бот покажет тот же код
               и спросит, вы ли это. Ссылка работает 10 минут и один раз.</div> : null}
           </div>

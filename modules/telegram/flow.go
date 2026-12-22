@@ -198,8 +198,11 @@ func (m *Module) hello(id int64) string {
 	if user != "" {
 		return "Вы — " + user + ". Чтобы войти на устройстве, нажмите там «Войти через Telegram»."
 	}
-	return "Чтобы войти, откройте сервер и нажмите «Войти через Telegram» на экране входа. Ваш id в Telegram: " +
-		strconv.FormatInt(id, 10) + "."
+	return "Я пока не знаю, на каком устройстве вы входите: сообщение пришло без ссылки с экрана входа.\n\n" +
+		"1. Откройте сайт и нажмите «Войти через Telegram».\n" +
+		"2. Нажмите там «Открыть Telegram» или наведите камеру телефона на QR-код.\n" +
+		"3. Здесь, внизу чата, нажмите кнопку «Запустить» (Start). Набирать /start руками не нужно.\n\n" +
+		"Ваш id в Telegram: " + strconv.FormatInt(id, 10) + "."
 }
 
 // question: what the bot asks before a code takes effect (m.mu held): x is set to wait for tg's answer
