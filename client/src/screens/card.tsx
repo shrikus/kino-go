@@ -6,7 +6,7 @@ import { api, catalogOf, fillCard, img, posterSize, rowPoster, sized, type Card 
 import { enterScreen, focus, focused } from '../nav'
 import { cardDim, isTV } from '../platform'
 import { go } from '../router'
-import { asRelease, bookmarks, episodes as epMarks, freshen, history, settings, timecodes, trailerDelay, type Watched } from '../store'
+import { asRelease, bookmarks, episodes as epMarks, freshen, history, settings, timecodes, trailerDelay, whereIn, type Watched } from '../store'
 import { dimTo } from '../glow'
 import { Button, FactTile, Modal, noPoster, Row, Spinner, useDragScroll, Strip } from '../ui/parts'
 import { Behind } from '../ui/layer'
@@ -346,7 +346,8 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
     if (ro && above) ro.observe(above)
     return () => { cancelAnimationFrame(id); window.removeEventListener('resize', check); ro?.disconnect() }
   }, [card && card.overview, plotOpen])
-  const last = history.last(item)
+  const started = history.last(item)
+  const last = started && whereIn(started, (card && card.seasons) || undefined)
   // a series' last release as the index lists it now (continueOf): updated in place, it holds the next episode
   const [lastNow, setLastNow] = useState<Release | null>(null)
   const lastRel = last && last.done && item.type === 'tv' ? last.release : undefined
@@ -583,8 +584,8 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
       ) : null}
       {epMenu ? (
         <MarkMenu title={'Серия ' + epMenu.n + (epMenu.name && !/^Серия \d+$/.test(epMenu.name) ? ' · ' + epMenu.name : '')} part={epMarks.part(c, season, epMenu.n)}
-          onDone={() => { epMarks.done(c, season, epMenu.n); remark((n) => n + 1) }}
-          onClear={() => { epMarks.clear(c, season, epMenu.n); remark((n) => n + 1) }} onClose={() => setEpMenu(null)} />
+          onDone={() => { epMarks.done(c, season, epMenu.n); remark((n) => n + 1); window.dispatchEvent(new Event('kg-seen')) }}
+          onClear={() => { epMarks.clear(c, season, epMenu.n); remark((n) => n + 1); window.dispatchEvent(new Event('kg-seen')) }} onClose={() => setEpMenu(null)} />
       ) : null}
       {still ? <FrameView small={still.small} big={still.big} alt={c.title} onClose={() => setStill(null)} /> : null}
       {award ? (

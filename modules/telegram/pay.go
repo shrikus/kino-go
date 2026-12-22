@@ -28,6 +28,7 @@ type Payment struct {
 	Stars   int
 	Payer   Payer
 	At      int64
+	Back    bool // in Transactions: the Stars went back to the payer at At, whoever gave them back
 }
 
 // Offer: something a person may pay for from the chat
@@ -106,7 +107,7 @@ func Refund(ctx context.Context, payer int64, charge string) error {
 	return api.call(ctx, "refundStarPayment", map[string]any{"user_id": payer, "telegram_payment_charge_id": charge}, nil)
 }
 
-// Transactions: the bot's payments received, from the offset-th (the oldest are first); n — how many of all kinds
+// Transactions: the bot's payments received and given back, from the offset-th (the oldest are first); n — how many of all kinds
 // there were in the answer
 func Transactions(ctx context.Context, offset int) (list []Payment, n int, err error) {
 	_, api, err := liveAPI()
@@ -123,6 +124,10 @@ func Transactions(ctx context.Context, offset int) (list []Payment, n int, err e
 				User    tgUser `json:"user"`
 				Payload string `json:"invoice_payload"`
 			} `json:"source"`
+			Receiver *struct {
+				Type string `json:"type"`
+				User tgUser `json:"user"`
+			} `json:"receiver"`
 		} `json:"transactions"`
 	}
 	if err := api.call(ctx, "getStarTransactions", map[string]any{"offset": offset, "limit": 100}, &out); err != nil {
@@ -132,6 +137,9 @@ func Transactions(ctx context.Context, offset int) (list []Payment, n int, err e
 		if t.Source != nil && t.Source.Type == "user" && t.Source.Payload != "" {
 			list = append(list, Payment{Charge: t.ID, Payload: t.Source.Payload, Stars: t.Amount,
 				Payer: Payer{t.Source.User.ID, t.Source.User.name()}, At: t.Date})
+		} else if t.Receiver != nil && t.Receiver.Type == "user" { // a refund has the id of its payment
+			list = append(list, Payment{Charge: t.ID, Stars: t.Amount,
+				Payer: Payer{t.Receiver.User.ID, t.Receiver.User.name()}, At: t.Date, Back: true})
 		}
 	}
 	return list, len(out.Transactions), nil

@@ -85,11 +85,13 @@ function FilePickList(props: Props) {
     if (tv && r.s && r.e) episodes.done(item, r.s, r.e)
     timecodes.remove(hash, r.f.id)
     redraw((n) => n + 1)
+    window.dispatchEvent(new Event('kg-seen')) // the posters' checks
   }
   const markClear = (r: (typeof rows)[number]) => {
     if (tv && r.s && r.e) episodes.clear(item, r.s, r.e)
     timecodes.remove(hash, r.f.id)
     redraw((n) => n + 1)
+    window.dispatchEvent(new Event('kg-seen')) // the posters' checks
   }
   const menuRow = menu ? rows.find((r) => r.f.id === menu.id) : undefined
 

@@ -92,10 +92,41 @@ func TestPayments(t *testing.T) {
 	}
 
 	list, all, err := Transactions(bg, 0)
-	if err != nil || all != 2 || len(list) != 1 || list[0].Charge != "c1" || list[0].Payer.ID != annTG.ID {
+	if err != nil || all != 2 || len(list) != 2 || list[0].Charge != "c1" || list[0].Payer.ID != annTG.ID || list[0].Back ||
+		!list[1].Back || list[1].Charge != "c1" || list[1].Payer.ID != annTG.ID || list[1].At != 6 {
 		t.Fatal(list, all, err)
 	}
 	if err := Refund(bg, 5, "c1"); err != nil || w.bot.calls[len(w.bot.calls)-1]["telegram_payment_charge_id"] != "c1" {
 		t.Fatal(err)
+	}
+}
+
+// A flood of messages from one person is not answered past the limit; a payment is taken in all the same, and others
+// are answered.
+func TestFlood(t *testing.T) {
+	w, s, bg := newWorld(t), &fakeSeller{}, context.Background()
+	live.Store(w.m)
+	SetSeller(s)
+	t.Cleanup(func() { live.Store(nil); seller.Store(nil) })
+	say := func(from tgUser, paid *tgPaid) {
+		w.m.handle(bg, w.api, tgUpdate{Message: &tgMessage{From: &from, Chat: tgChat{ID: from.ID, Type: "private"}, Text: "hi", Paid: paid}})
+	}
+	for range saysPerMinute + 20 {
+		say(newTG, nil)
+	}
+	if n := len(w.bot.to(newTG.ID)); n != saysPerMinute {
+		t.Fatal(n)
+	}
+	n := len(w.bot.calls)
+	w.press(newTG, "pay:30")
+	if len(w.bot.calls) != n {
+		t.Fatal("a press past the limit answered")
+	}
+	say(newTG, &tgPaid{Currency: "XTR", Total: 100, Payload: "rent:1", Charge: "c1"})
+	if len(s.paid) != 1 {
+		t.Fatal("a payment dropped")
+	}
+	if say(annTG, nil); len(w.bot.to(annTG.ID)) != 1 {
+		t.Fatal("somebody else not answered")
 	}
 }

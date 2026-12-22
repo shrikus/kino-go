@@ -1,13 +1,13 @@
 import { useAmbient } from '../ui/ambient'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, type Item, type Row as RowT } from '../api'
-import { bookmarks, history, settings, timecodes } from '../store'
+import { bookmarks, history, settings, timecodes, episodes, whereIn } from '../store'
 import { arrangeBy, homeRows } from '../menu'
 import { Button, Modal, Row, Spinner } from '../ui/parts'
 import { ErrorView } from '../ui/errors'
 import { go } from '../router'
 import { resumeOf } from './card'
-import { caughtUp, markSeen } from '../ui/seen'
+import { caughtUp, isSeen, markSeen, seriesDone } from '../ui/seen'
 
 // Home is the home screen, or a catalog section (cat): rows of posters over the background gradient
 
@@ -96,6 +96,13 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
   useEffect(() => {
     if (active) refresh((n) => n + 1)
   }, [active])
+  // whether a series that is over was watched to its end has become known (seen.ts): «Продолжить просмотр» again
+  useEffect(() => {
+    if (cat) return
+    const again = () => refresh((n) => n + 1)
+    window.addEventListener('kg-seen', again)
+    return () => window.removeEventListener('kg-seen', again)
+  }, [])
   // the rows rearranged in Settings: redraw
   useEffect(() => {
     const again = () => refresh((n) => n + 1)
@@ -106,7 +113,8 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
   // the series finished up to an episode: their next episodes (when they air), to tell the ones caught up with. A series finished up to an episode stays out of «Продолжить просмотр» until the answer comes: drawn first and taken
   // out a moment later, it jumped out of the row under the viewer's eyes. The answer is kept for this run of the app
   // (upcomingKept): the home screen opened again knows at once
-  const doneTv = cat ? '' : history.list().filter((w) => w.done && w.item.type === 'tv' && !w.hidden).map((w) => w.item.id).slice(0, 20).join(',')
+  const past = cat ? [] : history.list().map((w) => whereIn(w)) // the episodes marked watched by hand counted in
+  const doneTv = past.filter((w) => w.done && w.item.type === 'tv' && !w.hidden).map((w) => w.item.id).slice(0, 20).join(',')
   const [upc, setUpc] = useState<UpcomingAnswer | null>(upcomingKept)
   const answered = new Set(upc ? upc.ids.split(',') : []) // the series the answer covers
   const upcoming = upc ? upc.v : {}
@@ -126,13 +134,19 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
   // built-in player (the box's player and an app say nothing of where they stopped: those stay) — and what was not
   // touched for two months (all of it stays in the history)
   const old = Date.now() - 60 * 24 * 3600 * 1000
-  const watched = cat ? [] : history.list().filter((w) => {
+  const watched = past.filter((w) => {
     if (w.hidden || w.at < old) return false
     if (w.done && w.item.type === 'tv' && (!answered.has(String(w.item.id)) || caughtUp(w, upcoming[w.item.id]))) return false
     if (w.done && w.item.type !== 'tv') return false
+    if (w.done) { // a series with episodes left; one that is over stays out until it is known that it has (isSeen asks)
+      const n = upcoming[w.item.id]
+      return !(n && n.ended) || (!isSeen(w.item) && seriesDone(w) === false)
+    }
     const tc = w.hash && w.file !== undefined ? timecodes.get(w.hash, w.file) : undefined
     if (tc && tc.d && tc.t / tc.d > 0.92 && w.item.type !== 'tv') return false
-    if (tc) return tc.t >= 180 || w.item.type === 'tv' && !!w.done
+    // a series being watched stays, however short the last start was
+    if (w.item.type === 'tv' && episodes.begun(w.item)) return true
+    if (tc) return tc.t >= 180
     // the box's player or an app: it says nothing of how far — kept; the built-in one: under 10 s; an entry from
     // before the player was noted: kept as it was
     return w.outside !== false
@@ -143,7 +157,7 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
   for (const w of watched) {
     const at = resumeOf(w)
     const ep = w.episode ? (w.season ? 'S' + w.season + 'E' + w.episode : 'серия ' + w.episode) : ''
-    const text = [ep, at ? Math.floor(at / 60) + ' мин' : ''].filter(Boolean).join(' · ')
+    const text = [ep && w.done ? ep + ' ✓' : ep, at ? Math.floor(at / 60) + ' мин' : ''].filter(Boolean).join(' · ')
     if (text) contNotes[w.item.type + ':' + w.item.id] = { text }
   }
   const marks = cat ? [] : bookmarks.list().slice(0, 20)

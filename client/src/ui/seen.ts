@@ -4,7 +4,7 @@
 // episode out takes the check away again.
 import { useEffect, useState } from 'preact/hooks'
 import { api, type Item } from '../api'
-import { history, seenMarks, type Watched } from '../store'
+import { history, seenMarks, whereIn, type Watched } from '../store'
 
 type Next = { date?: string; s?: number; e?: number; ended?: boolean }
 
@@ -28,7 +28,8 @@ let asking = false
 
 const key = (i: { type: string; id: number | string }) => i.type + ':' + i.id
 
-function seriesDone(w: Watched): boolean | undefined {
+// seriesDone: every episode out is watched (undefined — not known yet: isSeen asks)
+export function seriesDone(w: Watched): boolean | undefined {
   const id = String(w.item.id)
   const n = nexts.get(id)
   if (!fresh(n)) return undefined
@@ -77,7 +78,8 @@ function index(): Set<string> {
   if (made && made.from === from && Date.now() - made.at < HOUR) return made.set
   const set = new Set<string>()
   const series: Watched[] = []
-  for (const w of from) {
+  for (const x of from) {
+    const w = whereIn(x)
     if (!w.done) continue
     else if (w.item.type !== 'tv') set.add(key(w.item))
     else if (typeof w.item.id === 'number' || String(w.item.id).startsWith('kp-')) series.push(w)

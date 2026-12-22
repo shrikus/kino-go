@@ -9,6 +9,7 @@
 import type { Item, Release } from './api'
 import type { External } from './external'
 import { framed } from './shell'
+import { reached } from './reached'
 
 // With syncing off, the history and the resume points stay on the device, per user (kg_history@anna): one who
 // switches to a child's profile here must not leave their history to it. The plain key is the copy of the account's
@@ -302,9 +303,19 @@ export const episodes = {
     if (keys.length > 3000) keys.sort((a, b) => all[a].at - all[b].at).slice(0, keys.length - 3000).forEach((k) => delete all[k])
     write('episodes', all)
   },
-  // watching: the player's position; at its end (nearEnd), done
+  // begun: some episode of the series was watched through
+  begun(i: Series): boolean {
+    const all = read<Record<string, EpisodeMark>>('episodes', {})
+    const p = i.type + ':' + i.id + ':'
+    return Object.keys(all).some((k) => k.startsWith(p) && !!all[k].done)
+  },
+  // watching: the player's position; at its end (nearEnd), done. A watched one started again stays watched for its
+  // first 3 minutes: a start by mistake
   watching(i: Series, s: number, e: number, t: number, d: number, credits?: number) {
-    episodes.put(i, s, e, { t, d, done: nearEnd(t, d, credits) })
+    const done = nearEnd(t, d, credits)
+    const was = episodes.get(i, s, e)
+    if (!done && t < 180 && was && was.done) return
+    episodes.put(i, s, e, { t, d, done })
   },
   done(i: Series, s: number, e: number) {
     const m = episodes.get(i, s, e)
@@ -316,6 +327,10 @@ export const episodes = {
     write('episodes', all)
   },
 }
+
+// whereIn: a title's history entry with the episodes marked watched since counted in (reached.ts)
+export const whereIn = (w: Watched, seasons?: { n: number; episodes: number }[]): Watched =>
+  w.item.type === 'tv' ? reached(w, (s, e) => episodes.get(w.item, s, e), seasons) : w
 
 // nearEnd: a position that counts as watched through — within the last 4% (90 s at least), or in the end credits
 // (KinoDB's marker: where they start; only one in the last third, a marker of another cut would be anywhere)

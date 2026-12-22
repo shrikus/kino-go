@@ -269,3 +269,36 @@ func TestRefundOfRemoved(t *testing.T) {
 		t.Fatalf("the new bob has %d days", left(m, "bob"))
 	}
 }
+
+// Stars given back not from the panel: Telegram's list says so, and the days go, once.
+func TestRefundOutside(t *testing.T) {
+	m, _ := shop(t)
+	bg := context.Background()
+	pay := func(charge string) telegram.Payment {
+		id := call(t, m.handleOrder, core.Viewer{Name: "ann"}, nil, `{"days":30}`, "", 200)["id"].(string)
+		return telegram.Payment{Charge: charge, Payload: payload + id, Stars: 150, At: time.Now().Unix() - 300}
+	}
+	back := func(charge string) telegram.Payment {
+		return telegram.Payment{Charge: charge, Stars: 150, At: time.Now().Unix() - 100, Back: true}
+	}
+	c1, c2 := pay("c1"), pay("c2")
+	settle := func(want int64, list ...telegram.Payment) {
+		t.Helper()
+		if err := m.settle(bg, list); err != nil || left(m, "ann") != want {
+			t.Fatal(err, left(m, "ann"), "days, want", want)
+		}
+	}
+	settle(60, c1, c2)
+	settle(30, c1, c2, back("c1"))
+	settle(30, c1, c2, back("c1"))
+	c3 := pay("c3")
+	settle(30, c1, c2, back("c1"), c3, back("c3"), back("nobody's")) // paid and given back before we heard of it
+	call(t, m.handleRefund, core.Viewer{Name: "boss", Admin: true}, nil, `{"charge":"c1"}`, "", 400)
+	call(t, m.handleRefund, core.Viewer{Name: "boss", Admin: true}, nil, `{"charge":"c2"}`, "", 200)
+	if err := m.settle(bg, []telegram.Payment{c1, c2, back("c1"), back("c2")}); err != nil || m.terms["ann"].Until > time.Now().Unix()+60 {
+		t.Fatal("refunded in the panel, and taken again or not at all", err, left(m, "ann"))
+	}
+	if left(m, "ann") < 0 {
+		t.Fatal("the days taken twice")
+	}
+}

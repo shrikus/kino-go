@@ -142,6 +142,7 @@ type Module struct {
 	autoed   []time.Time           // when people were let in without an admin, the last hour's
 	autoOnce map[int64]bool        // Telegrams that had their account without an admin: another one is an admin's to give
 	asked    map[int64][]time.Time // questions about payments passed to the admins (pay.go)
+	says     map[int64]*window     // messages and presses of each person this minute (floods)
 	offsets  map[string]int64      // by the bot's id: the next update to ask for (those before it are handled)
 	ctx      context.Context       // the module's life
 }

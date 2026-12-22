@@ -72,7 +72,7 @@ func (m *Module) newCode(kind, device, devName, ip, user string, kidsOK bool) (s
 	defer m.mu.Unlock()
 	m.gc()
 	now := time.Now()
-	if !m.made.allow(now) {
+	if !m.made.allow(now, codesPerMinute) {
 		return "", nil
 	}
 	group := core.AddrGroup(ip)
@@ -113,12 +113,12 @@ type window struct {
 	n     int
 }
 
-// allow counts one more now; false: codesPerMinute made already this minute
-func (w *window) allow(now time.Time) bool {
+// allow counts one more now; false: there were most of them already this minute
+func (w *window) allow(now time.Time, most int) bool {
 	if now.Sub(w.start) >= time.Minute {
 		w.start, w.n = now, 0
 	}
-	if w.n >= codesPerMinute {
+	if w.n >= most {
 		return false
 	}
 	w.n++
@@ -147,6 +147,34 @@ func (m *Module) holdOne(tg int64, c string) {
 }
 
 // handle: one update from Telegram
+// saysPerMinute: messages and presses of one person the bot answers. The updates are taken one by one, and each
+// answer is a request to Telegram: a flood from one would keep the others waiting. The rest is dropped in silence;
+// payments are never counted.
+const saysPerMinute = 30
+
+// floods counts a message or a press of a person; true: too many this minute
+func (m *Module) floods(id int64) bool {
+	now := time.Now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.says == nil {
+		m.says = map[int64]*window{}
+	}
+	w := m.says[id]
+	if w == nil {
+		if len(m.says) >= 1000 {
+			for k, x := range m.says {
+				if now.Sub(x.start) >= time.Minute {
+					delete(m.says, k)
+				}
+			}
+		}
+		w = &window{}
+		m.says[id] = w
+	}
+	return !w.allow(now, saysPerMinute)
+}
+
 func (m *Module) handle(ctx context.Context, api *botAPI, u tgUpdate) {
 	switch {
 	case u.Message != nil:
@@ -156,6 +184,9 @@ func (m *Module) handle(ctx context.Context, api *botAPI, u tgUpdate) {
 		}
 		if msg.Paid != nil {
 			m.paid(ctx, api, msg)
+			return
+		}
+		if m.floods(msg.From.ID) {
 			return
 		}
 		text := strings.TrimSpace(msg.Text)
@@ -168,6 +199,9 @@ func (m *Module) handle(ctx context.Context, api *botAPI, u tgUpdate) {
 		}
 		m.say(ctx, api, msg.Chat.ID, m.hello(msg.From.ID))
 	case u.Callback != nil:
+		if m.floods(u.Callback.From.ID) {
+			return
+		}
 		if d := u.Callback.Data; strings.HasPrefix(d, "y:") || strings.HasPrefix(d, "n:") {
 			m.answer(ctx, api, u.Callback)
 			return

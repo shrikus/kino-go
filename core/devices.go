@@ -158,14 +158,79 @@ func autoName(ua string) string {
 	return "Устройство"
 }
 
+// maxDevices: how many devices a user is noted on; past it the longest unseen is forgotten (it is noted again when
+// it comes back), so a client making up a new device each time fills nothing
+const maxDevices = 200
+
+// oneOff: a one-off client (a script, a health check): one visit, nothing of its own — forgotten after a day (an
+// unlinked one is not: the home network's pass would come back to it)
+func (d *Device) oneOff() bool {
+	return d.Name == "" && d.Settings == nil && !d.Kids && !d.NoHome && d.Seen-d.Created < 60 && time.Since(time.Unix(d.Seen, 0)) > 24*time.Hour
+}
+
+// sweepDevices forgets the one-off devices and the marks touch no longer needs
+func (a *Auth) sweepDevices(ctx context.Context) error {
+	var gone []string
+	a.dev.mu.Lock()
+	for id, d := range a.dev.list {
+		if d.oneOff() {
+			delete(a.dev.list, id)
+			gone = append(gone, id)
+		}
+	}
+	for k, at := range a.dev.touched {
+		if time.Since(at) >= touchEvery {
+			delete(a.dev.touched, k)
+		}
+	}
+	a.dev.mu.Unlock()
+	for _, id := range gone {
+		if err := a.store.DeleteKV(ctx, "device/"+id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// spare (dev.mu held): user has more than maxDevices — the one to forget: their longest unseen, nobody else's, with
+// no settings, not a children's nor an unlinked one; one with a name only when there is no other ("" — none)
+func (a *Auth) spare(user, but string) string {
+	var plain, named *Device
+	n := 0
+	for id, d := range a.dev.list {
+		if d.Users[user] == 0 {
+			continue
+		}
+		n++
+		if id == but || len(d.Users) > 1 || d.Settings != nil || d.Kids || d.NoHome {
+			continue
+		}
+		p := &plain
+		if d.Name != "" {
+			p = &named
+		}
+		if *p == nil || d.Seen < (*p).Seen {
+			*p = d
+		}
+	}
+	switch {
+	case n <= maxDevices:
+		return ""
+	case plain != nil:
+		return plain.ID
+	case named != nil:
+		return named.ID
+	}
+	return ""
+}
+
 func (a *Auth) loadDevices(ctx context.Context) {
 	a.dev.list, a.dev.touched = map[string]*Device{}, map[string]time.Time{}
 	all, _ := a.store.KVPrefix(ctx, "device/")
 	for _, b := range all {
 		var d Device
 		if json.Unmarshal(b, &d) == nil && d.ID != "" {
-			// a one-off client (a script, a health check): one visit, nothing of its own — forgotten after a day
-			if d.Name == "" && d.Settings == nil && !d.Kids && d.Seen-d.Created < 60 && time.Since(time.Unix(d.Seen, 0)) > 24*time.Hour {
+			if d.oneOff() {
 				a.store.DeleteKV(ctx, "device/"+d.ID)
 				continue
 			}
@@ -231,6 +296,9 @@ func (a *Auth) device(id string) *Device {
 	return nil
 }
 
+// touchEvery: how often "seen" is written
+const touchEvery = 5 * time.Minute
+
 // touch: the device was seen with user now (written at most every 5 minutes per user; a new user at once)
 func (a *Auth) touch(r *http.Request, id, user string) {
 	if id == "" || user == "" {
@@ -240,7 +308,7 @@ func (a *Auth) touch(r *http.Request, id, user string) {
 	a.dev.mu.Lock()
 	k := id + "|" + user
 	d := a.dev.list[id]
-	if d != nil && d.Users[user] != 0 && now.Sub(a.dev.touched[k]) < 5*time.Minute {
+	if d != nil && d.Users[user] != 0 && now.Sub(a.dev.touched[k]) < touchEvery {
 		a.dev.mu.Unlock()
 		return
 	}
@@ -252,9 +320,19 @@ func (a *Auth) touch(r *http.Request, id, user string) {
 	d.Auto, d.Kind = autoName(r.UserAgent()), kindOf(r.UserAgent())
 	d.IP = ClientIP(r)
 	d.Seen = now.Unix()
+	added := d.Users[user] == 0
 	d.Users[user] = now.Unix()
+	old := ""
+	if added {
+		if old = a.spare(user, id); old != "" {
+			delete(a.dev.list, old)
+		}
+	}
 	c := d.copied()
 	a.dev.mu.Unlock()
+	if old != "" {
+		a.store.DeleteKV(r.Context(), "device/"+old)
+	}
 	a.saveDevice(r.Context(), &c)
 }
 

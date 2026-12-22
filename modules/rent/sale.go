@@ -519,7 +519,8 @@ func (s seller) Terms() string {
 		"Не работает или нужен возврат: /paysupport и ваш вопрос."
 }
 
-// reconcile: payments the bot took and we did not (we went down between the two): Telegram's own list is asked
+// reconcile: payments the bot took and we did not (we went down between the two), and Stars given back not from the
+// panel: Telegram's own list is asked
 func (m *Module) reconcile(ctx context.Context) error {
 	if !telegram.On() {
 		return nil
@@ -533,16 +534,70 @@ func (m *Module) reconcile(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		for _, p := range list {
-			if err := m.missed(ctx, p); err != nil {
-				return err
-			}
+		if err := m.settle(ctx, list); err != nil {
+			return err
 		}
 		if n < 100 || len(list) > 0 && time.Since(time.Unix(list[len(list)-1].At, 0)) < 2*time.Minute { // the last page, or one with payments left for later: read again the next time
 			return m.store.SetKV(ctx, "star_offset", []byte(strconv.Itoa(offset)))
 		}
 		offset += n
 	}
+}
+
+// settle: a page of Telegram's list, as it happened
+func (m *Module) settle(ctx context.Context, list []telegram.Payment) error {
+	back := map[string]bool{}
+	for _, p := range list {
+		back[p.Charge] = back[p.Charge] || p.Back
+	}
+	for _, p := range list {
+		var err error
+		switch {
+		case p.Back:
+			err = m.returned(ctx, p)
+		case !back[p.Charge]: // one given back already needs nothing: known, it is taken back below; not known, it gives no days
+			err = m.missed(ctx, p)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// returned: the Stars of a payment went back to the payer; one refunded in the panel is noted already
+func (m *Module) returned(ctx context.Context, p telegram.Payment) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var user string
+	var days int
+	err := m.db.QueryRowContext(ctx, `SELECT user, days FROM rent_payments WHERE charge = ? AND refunded = 0`, p.Charge).Scan(&user, &days)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := m.takeBack(ctx, p.Charge, user, days, p.At); err != nil {
+		return err
+	}
+	m.log.Warn("refunded not from the panel", "user", user, "charge", p.Charge)
+	return nil
+}
+
+// takeBack (m.mu held): a payment is noted as given back, and its days go
+func (m *Module) takeBack(ctx context.Context, charge, user string, days int, at int64) error {
+	return m.tx(ctx, func(tx *sql.Tx) (term, error) {
+		if _, err := tx.ExecContext(ctx, `UPDATE rent_payments SET refunded = ? WHERE charge = ?`, at, charge); err != nil {
+			return term{}, err
+		}
+		t, ok := m.terms[user]
+		if !ok {
+			return term{}, nil
+		}
+		t.Until -= int64(days) * 86400
+		return t, putTerm(ctx, tx, t)
+	})
 }
 
 func (m *Module) missed(ctx context.Context, p telegram.Payment) error {
@@ -719,18 +774,7 @@ func (m *Module) handleRefund(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	err := m.tx(ctx, func(tx *sql.Tx) (term, error) {
-		if _, err := tx.ExecContext(ctx, `UPDATE rent_payments SET refunded = ? WHERE charge = ?`, time.Now().Unix(), req.Charge); err != nil {
-			return term{}, err
-		}
-		t, ok := m.terms[user]
-		if !ok {
-			return term{}, nil
-		}
-		t.Until -= int64(days) * 86400
-		return t, putTerm(ctx, tx, t)
-	})
-	if err != nil {
+	if err := m.takeBack(ctx, req.Charge, user, days, time.Now().Unix()); err != nil {
 		broken(w, err)
 		return
 	}

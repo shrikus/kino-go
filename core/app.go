@@ -95,6 +95,7 @@ func New(ctx context.Context, cfg *Config, log *slog.Logger) (*App, error) {
 	setOwnSite(cfg.Listen, cfg.PublicURL, a.auth.siteNames)
 	a.coreRoutes()
 	a.jobs.Every("cache-sweep", 10*time.Minute, time.Minute, c.Sweep)
+	a.jobs.Every("auth-sweep", 6*time.Hour, 5*time.Minute, a.auth.sweep)
 	a.initModules(ctx)
 	return a, nil
 }

@@ -69,6 +69,8 @@ const (
 	sessionCookie  = "kg_session"  // the device's current user
 	sessionsCookie = "kg_sessions" // every user logged in on this device: switching needs no password
 	sessionLife    = 10 * 365 * 24 * time.Hour
+	guestLife      = 90 * 24 * time.Hour // a guest's: no password behind it, a press starts another
+	guestsPerHour  = 30                  // guest logins from one address
 	pbkdfRounds    = 300_000
 )
 
@@ -204,6 +206,7 @@ type Auth struct {
 	users    map[string]*User    // by name, a cache of the store
 	keys     map[string]string   // key -> name
 	fails    map[string]*failure // per client address
+	guests   map[string]*failure // guest logins per client address: how many, and till when they are counted
 	pruned   time.Time           // fails last pruned
 	made     map[string]string   // name -> key: users a module's Create made (Accounts.Discard takes back only them)
 	renaming map[string]bool     // names being renamed now: a second rename of the same user waits its turn
@@ -806,7 +809,11 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request, user string) error 
 	b := make([]byte, 32)
 	rand.Read(b)
 	token := base64.RawURLEncoding.EncodeToString(b)
-	exp := time.Now().Add(sessionLife)
+	life := sessionLife
+	if user == GuestName {
+		life = guestLife
+	}
+	exp := time.Now().Add(life)
 	key := tokenKey(token)
 	dev := ensureDevice(w, r)
 	if err := a.store.SetKV(r.Context(), "session/"+key, []byte(strconv.FormatInt(exp.Unix(), 10)+"|"+user+"|"+dev)); err != nil {
@@ -829,6 +836,8 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request, user string) error 
 	for i, tok := range tokens {
 		if users[i] != user {
 			all = append(all, tok)
+		} else if user == GuestName {
+			a.dropSession(r.Context(), tok) // replaced: nobody holds it now
 		}
 	}
 	a.setCookies(w, r, token, append(all, token))
@@ -972,6 +981,73 @@ func AddrGroup(ip string) string {
 		return ip
 	}
 	return p.Mask(net.CIDRMask(64, 128)).String() + "/64"
+}
+
+// guestAllowed counts a guest login from ip; false: there were guestsPerHour of them this hour already
+func (a *Auth) guestAllowed(ip string) bool {
+	now := time.Now()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.guests == nil {
+		a.guests = map[string]*failure{}
+	}
+	k := AddrGroup(ip)
+	f := a.guests[k]
+	if f == nil || !now.Before(f.until) {
+		f = &failure{until: now.Add(time.Hour)}
+		a.guests[k] = f
+	}
+	if f.n >= guestsPerHour {
+		return false
+	}
+	f.n++
+	return true
+}
+
+// sweep forgets what is over: ended sessions, one-off devices, old counts. A guest's session from when it was kept
+// as long as a user's gets a guest's term.
+func (a *Auth) sweep(ctx context.Context) error {
+	all, err := a.store.KVPrefix(ctx, "session/")
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	last := now.Add(guestLife).Unix()
+	forget := func(k string) {
+		a.mu.Lock()
+		delete(a.sessions, strings.TrimPrefix(k, "session/"))
+		a.mu.Unlock()
+	}
+	for k, v := range all {
+		exp, rest, _ := strings.Cut(string(v), "|")
+		n, err := strconv.ParseInt(exp, 10, 64)
+		if err != nil {
+			continue
+		}
+		name, _, _ := strings.Cut(rest, "|")
+		switch {
+		case n <= now.Unix():
+			if err := a.store.DeleteKV(ctx, k); err != nil {
+				return err
+			}
+			forget(k)
+		case name == GuestName && n > last:
+			// only if it is still there: one ended meanwhile must not come back
+			if _, err := a.store.DB.ExecContext(ctx, `UPDATE kv SET value = ? WHERE ns = ? AND key = ?`,
+				[]byte(strconv.FormatInt(last, 10)+"|"+rest), a.store.ns, k); err != nil {
+				return err
+			}
+			forget(k)
+		}
+	}
+	a.mu.Lock()
+	for k, f := range a.guests {
+		if !now.Before(f.until) {
+			delete(a.guests, k)
+		}
+	}
+	a.mu.Unlock()
+	return a.sweepDevices(ctx)
 }
 
 // throttled: this address is resting after too many wrong guesses (a look only: attempt counts)
@@ -1250,6 +1326,10 @@ func (a *Auth) routes(mux *http.ServeMux) {
 		}
 		if !a.kidsLeave(w, r) {
 			return // a guest sees more than a children's profile
+		}
+		if !a.guestAllowed(ClientIP(r)) {
+			WriteJSON(w, 429, map[string]string{"error": "слишком много гостевых входов с вашего адреса, попробуйте через час"})
+			return
 		}
 		if err := a.login(w, r, GuestName); err != nil {
 			WriteJSON(w, 500, map[string]string{"error": err.Error()})
