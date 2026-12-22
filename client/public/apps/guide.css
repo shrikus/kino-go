@@ -6,7 +6,7 @@
 /* inside the client: its menu and top bar are there already */
 .inside .top { display: none; }
 .light { --bg: #f3f4f6; --line: #d5d9e0; --text: #171a20; --muted: #5b6472; }
-.light a:not(.btn, .brand, .tabs a, .credit a), .light .address b, .light .type { color: #8a6400; }
+.light a:not(.btn, .brand, .tabs a), .light .address b, .light .type { color: #8a6400; }
 .light .btn--quiet, .light .cmd { background: #e4e7ec; }
 .light .sketch { color: #eef0f3; }
 .light details p { color: var(--text); }
@@ -25,9 +25,6 @@ img { display: block; max-width: 100%; height: auto; }
 .hero { padding-top: 32px; padding-bottom: 48px; }
 h1 { margin: 0; font-size: clamp(32px, 5.4vw, 54px); line-height: 1.12; letter-spacing: -0.025em; font-weight: 800; max-width: 17em; text-wrap: balance; }
 .lead { margin: 16px 0 0; color: var(--muted); font-size: 19px; max-width: 36em; }
-.hero__pic { margin: 36px 0 0; border-radius: 18px; overflow: hidden; border: 1px solid var(--line); }
-.credit { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
-.credit a { color: inherit; }
 
 .address { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-top: 28px; }
 .address span { color: var(--muted); }
