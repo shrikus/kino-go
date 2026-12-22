@@ -18,19 +18,23 @@ KinoGo бесплатен. Каталог (общедоступные данны
 ## Как это выглядит
 
 <p align="center">
-  <img src="docs/images/screen-home.jpg" width="900" alt="Главная: закладки и то, что сейчас смотрят">
+  <img src="docs/images/screen-home.jpg" width="900" alt="Главная: что сейчас смотрят и новинки в цифре">
 </p>
 
 <p align="center">
-  <img src="docs/images/screen-card.jpg" width="900" alt="Карточка сериала: рейтинги Кинопоиска, IMDb, TMDB, Rotten Tomatoes и Metacritic">
+  <img src="docs/images/screen-card.jpg" width="900" alt="Карточка фильма: рейтинги Кинопоиска, IMDb, TMDB, Rotten Tomatoes и Metacritic">
 </p>
 
 <p align="center">
   <img src="docs/images/screen-releases.jpg" width="900" alt="Раздачи с дорожками, прочитанными из файла: видео, озвучки, звук и субтитры">
 </p>
 
+<p align="center">
+  <img src="docs/images/screen-desktop.jpg" width="900" alt="Главная на компьютере: меню сбоку, плитки плотнее">
+</p>
+
 Главная, карточка с рейтингами и список раздач. У прочитанных раздач видны дорожки из самого файла: видео, озвучки,
-формат звука и субтитры. Виды экранов для телевизора.
+формат звука и субтитры. Первые три экрана — вид для телевизора, последний — для компьютера.
 
 ## Возможности
 
