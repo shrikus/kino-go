@@ -1,6 +1,7 @@
 package adult
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 )
@@ -17,5 +18,23 @@ func TestSearches(t *testing.T) {
 	scene := tpdbItem{Title: "Hard Day's Work", Performers: []tpdbPerson{{Name: "Aruba Jasmine"}}}
 	if got, _ := searches("scenes", scene); !reflect.DeepEqual(got, []string{"Hard Day's Work", "Aruba Jasmine Hard Day's Work"}) {
 		t.Fatalf("scene: %v", got)
+	}
+}
+
+func TestCastOf(t *testing.T) {
+	for _, c := range []struct{ name, js, id, photo string }{
+		{"a site's performer: the parent's page", `{"id":"s","is_parent":false,"parent":{"id":"p","face":"pf"}}`, "p", "pf"},
+		{"their own photo first", `{"id":"s","thumbnail":"t","image":"i","is_parent":false,"parent":{"id":"p","face":"pf"}}`, "p", "t"},
+		{"a site's performer with no parent: no page", `{"id":"s","face":"f","is_parent":false,"parent":null}`, "", "f"},
+		{"the whole performer", `{"id":"p","is_parent":true}`, "p", ""},
+		{"not said", `{"id":"p"}`, "p", ""},
+	} {
+		var p tpdbPerson
+		if err := json.Unmarshal([]byte(c.js), &p); err != nil {
+			t.Fatal(err)
+		}
+		if id, photo := castOf(p); id != c.id || photo != c.photo {
+			t.Errorf("%s: %q, %q", c.name, id, photo)
+		}
 	}
 }

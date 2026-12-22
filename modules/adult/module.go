@@ -137,6 +137,7 @@ type tpdbPerson struct {
 	Face   string          `json:"face"`
 	Bio    string          `json:"bio"`
 	Parent json.RawMessage `json:"parent"`
+	Whole  *bool           `json:"is_parent"` // false: a site's own performer, not the one kept whole
 	Extras json.RawMessage `json:"extras"`
 }
 
@@ -204,7 +205,7 @@ type Card struct {
 }
 
 type Person struct {
-	ID    string `json:"id"`
+	ID    string `json:"id"` // "" — ThePornDB has no page of them: their scenes are found by the name
 	Name  string `json:"name"`
 	Photo string `json:"photo,omitempty"`
 }
@@ -481,33 +482,36 @@ func (m *Module) handleItem(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, p := range x.Performers {
-		photo := p.Face
-		if photo == "" {
-			photo = p.Thumb
-		}
-		if photo == "" {
-			photo = p.Image
-		}
-		// a site's performer: its parent is the performer ThePornDB keeps whole (their scenes everywhere)
-		pid := p.ID
-		var parent struct {
-			ID    string `json:"id"`
-			Image string `json:"image"`
-			Face  string `json:"face"`
-		}
-		if len(p.Parent) > 0 && json.Unmarshal(p.Parent, &parent) == nil && parent.ID != "" {
-			pid = parent.ID
-			if photo == "" {
-				photo = parent.Face
-			}
-			if photo == "" {
-				photo = parent.Image
-			}
-		}
-		c.Cast = append(c.Cast, Person{ID: pid, Name: p.Name, Photo: m.pic(photo)})
+		id, photo := castOf(p)
+		c.Cast = append(c.Cast, Person{ID: id, Name: p.Name, Photo: m.pic(photo)})
 	}
 	c.Search, c.Code = searches(kind, x)
 	core.WriteJSON(w, 200, c)
+}
+
+// castOf: whose page a card's performer opens, and their photo. A site's performer has a parent, the performer
+// ThePornDB keeps whole (their scenes everywhere); one without it has no page there (performers/<id> is a 404): "".
+func castOf(p tpdbPerson) (id, photo string) {
+	var parent struct {
+		ID    string `json:"id"`
+		Image string `json:"image"`
+		Face  string `json:"face"`
+	}
+	if len(p.Parent) > 0 {
+		_ = json.Unmarshal(p.Parent, &parent) // null or an odd shape: no parent
+	}
+	id = p.ID
+	if parent.ID != "" {
+		id = parent.ID
+	} else if p.Whole != nil && !*p.Whole {
+		id = ""
+	}
+	for _, photo = range []string{p.Face, p.Thumb, p.Image, parent.Face, parent.Image} {
+		if photo != "" {
+			break
+		}
+	}
+	return id, photo
 }
 
 func (m *Module) handlePerformer(w http.ResponseWriter, r *http.Request) {
