@@ -1003,13 +1003,13 @@ export function Settings({ section, active = true }: { section?: SettingsSection
           {toAdmin('sites', 'С какого адреса (зеркала) сервер ходит на каждый трекер')}
           {accounts.some((a) => a.private && a.enabled) ? (
             <>
-              <div class="params__title">Проверка дорожек</div>
+              <div class="params__title">Кнопка «Узнать озвучки»</div>
               {accounts.filter((a) => a.private && a.enabled).map((a) => (
                 <div key={a.id} class="param-row">
-                  <Param name={a.name} value={probeOn(a.id) ? 'Проверять' : 'Нет'}
-                    descr={'«Проверить дорожки» скачивает .torrent каждой раздачи' + (downloadLimit[a.id] ? ' — у ' + a.name + ' ' + downloadLimit[a.id] + ', поэтому по умолчанию выключено' : '') + '; раздачи с magnet-ссылкой проверяются всё равно'}
+                  <Param name={a.name} value={probeOn(a.id) ? 'Да' : 'Нет'}
+                    descr={'«Узнать озвучки» скачивает .torrent каждой раздачи' + (downloadLimit[a.id] ? ' — у ' + a.name + ' ' + downloadLimit[a.id] + ', поэтому по умолчанию выключено' : '') + '; раздачи с magnet-ссылкой читаются всё равно'}
                     onClick={() => set({ probe: { ...(s.probe || {}), [a.id]: !probeOn(a.id) } })} />
-                  <Switch on={probeOn(a.id)} title={probeOn(a.id) ? 'Не проверять' : 'Проверять'}
+                  <Switch on={probeOn(a.id)} title={probeOn(a.id) ? 'Выключить' : 'Включить'}
                     onClick={() => set({ probe: { ...(s.probe || {}), [a.id]: !probeOn(a.id) } })} />
                 </div>
               ))}

@@ -10,7 +10,7 @@ import { longPress } from '../ui/watched'
 
 // The release list. Every release shows its audio: what its file really holds when somebody has read it (a
 // TorrServer's ffprobe, kept on the server for everybody — «из файла»), else what its title lists («по названию»).
-// «Проверить дорожки» reads the files of the releases on screen from this device's TorrServer, a few at a time. A
+// «Узнать озвучки» reads the files of the releases on screen from this device's TorrServer, a few at a time. A
 // long OK (a right click with a pointer) opens a release's menu: watch it, add it to the viewer's TorrServer (kept in
 // its list), read its tracks, or watch it from another tracker: one torrent posted on several trackers is one row
 // (mergeCopies) listing its trackers, the one OK plays first.
@@ -173,7 +173,7 @@ const reasonText: Record<string, string> = {
   'serial release for a movie': 'это сериал', 'movie release for a series': 'это фильм',
 }
 
-// the running «Проверить дорожки» (one over the app) and the screens showing it
+// the running «Узнать озвучки» (one over the app) and the screens showing it
 type Batch = { done: number; total: number; stopping: boolean; ctl: AbortController }
 let running: Batch | null = null
 const batchSubs = new Set<(b: Batch | null) => void>()
@@ -221,7 +221,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
   const probesNow = useRef(probes) // the same, for a batch running across renders
   probesNow.current = probes
   const [probing, setProbing] = useState<Record<string, string>>({}) // ref -> '' while reading, else why it failed
-  // «Проверить дорожки»: one queue over the app (running), outliving its screen — a screen opened again shows it and
+  // «Узнать озвучки»: one queue over the app (running), outliving its screen — a screen opened again shows it and
   // stops it, never starts a second one beside it
   const [batch, setBatch] = useState<{ done: number; total: number } | null>(running ? { done: running.done, total: running.total } : null)
   const [stopping, setStopping] = useState(!!running && running.stopping)
@@ -393,7 +393,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
   const failed = res ? (res.sources || []).filter((s) => s.error && !s.results) : []
   const failedText = failed.map((s) => (trackerNames[s.id] || s.id) + whyNot(s.error || ''))
 
-  const unread = toRead(list).length // what «Проверить дорожки» would read: none — no button
+  const unread = toRead(list).length // what «Узнать озвучки» would read: none — no button
 
   const openMenu = (r: Row) => {
     setAdding(null)
@@ -443,14 +443,16 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
           </button>
           {batch || unread ? (
             <button class={'tab' + (batch ? ' tab--on' : '')} data-f tabIndex={-1}
-              title="Прочитать дорожки из файлов раздач через TorrServer этого устройства (до 20, по 3 сразу)"
+              title="Показать под каждой раздачей, какие в ней озвучки и субтитры: TorrServer откроет до 20 раздач и прочитает их файлы"
               onClick={() => probeAll(list)}>
-              {batch ? (stopping ? 'Останавливаю…' : `Проверяю ${batch.done} из ${batch.total} · стоп`)
-                : <><Mic />Проверить дорожки ({Math.min(unread, 20)}{unread > 20 ? ' из ' + unread : ''})</>}
+              {batch ? (stopping ? 'Останавливаю…' : `Узнаю озвучки: ${batch.done} из ${batch.total} · стоп`)
+                : <><Mic />Узнать озвучки</>}
             </button>
           ) : null}
         </div>
       ) : null}
+      {/* what the reading is for, while it goes on: a TV shows no tooltip */}
+      {batch && !stopping ? <div class="muted watch__probing">TorrServer открывает раздачи и читает их файлы. Под каждой появятся её озвучки и субтитры, выбирать и смотреть можно уже сейчас.</div> : null}
       {!res && !error ? <Spinner text="Ищу на трекерах" /> : null}
       {error ? <ErrorView e={error} /> : null}
       {res && !res.items.length ? (
@@ -522,7 +524,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
             : <Button icon="+" onClick={() => adding !== '' && addToTs(menu)}>{adding === '' ? 'Добавляю…' : 'Добавить в TorrServer'}</Button>}
           {adding && adding !== 'ok' ? <div class="error">{adding}</div> : null}
           {!probes[menu.ref] && stateOf(menu) !== '' ? (
-            <Button icon={<Mic />} onClick={() => { setMenu(null); probeOne(menu.copies.find((c) => c.magnet || probeOn(c.source)) || menu) }}>Проверить дорожки</Button>
+            <Button icon={<Mic />} onClick={() => { setMenu(null); probeOne(menu.copies.find((c) => c.magnet || probeOn(c.source)) || menu) }}>Узнать озвучки и субтитры</Button>
           ) : null}
           {menu.copies.length > 1 ? (
             <div class="mirrors">
@@ -677,7 +679,7 @@ function ReleaseTracks({ r, probe, state }: { r: Release; probe?: Probe; state?:
     )
   }
   // from the title: only who voiced it — the kind (дубляж, MVO) is in the badges above already. Its file is read by
-  // a long OK (a right click, a long touch) or «Проверить дорожки» for all
+  // a long OK (a right click, a long touch) or «Узнать озвучки» for all
   const voices = r.features.voices || []
   if (!voices.length && !state) return null
   return (

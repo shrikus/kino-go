@@ -648,7 +648,7 @@ export const torr = {
 
   // tracks: TorrServer's ffprobe read from here (it fails until the file's head is in: retry a while), parsed by the
   // server; remux is offered only for the user's TorrServer (the server may reach that one, not a device's own)
-  // keep: what was read also goes to the server's shared tracks of releases (as «Проверить дорожки» does)
+  // keep: what was read also goes to the server's shared tracks of releases (as «Узнать озвучки» does)
   async tracks(hash: string, file: number, keep?: { ref?: string; name?: string }): Promise<Tracks> {
     const t = await need()
     let probe = ''

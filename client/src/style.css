@@ -94,6 +94,7 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .mode-tv .home__section, .home__section:empty { font-size: 0; padding-bottom: 0; } /* no name: just the room under the bar */
 .home--section .rows { margin-top: 0; }
 .guide-page { position: absolute; left: 0; top: 4.5rem; width: 100%; height: calc(100% - 4.5rem); border: 0; } /* a guide under the top bar */
+.watch__probing { margin: 0 0 1rem; }
 .settings h2 { margin-top: 1rem; }
 .settings__hint { margin: 0.4rem 0 1rem; }
 .page__tabs { display: flex; gap: 0.6rem; margin-bottom: 1.5rem; }
@@ -173,7 +174,7 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .btn--icon .btn__icon { width: auto; }
 .btn--icon .btn__icon svg { width: 1.45em; height: 1.45em; }
 .tab { padding: 0.5rem 1.1rem; border-radius: 2rem; background: var(--surface); color: var(--muted); font-size: 1.05rem; }
-.tab .vchip__icon { width: 1.1em; height: 1.1em; margin-right: 0.35rem; vertical-align: -0.18em; opacity: 1; } /* «Проверить дорожки»: the tracks' mic */
+.tab .vchip__icon { width: 1.1em; height: 1.1em; margin-right: 0.35rem; vertical-align: -0.18em; opacity: 1; } /* «Узнать озвучки»: the tracks' mic */
 .tab--on { color: #000; background: var(--accent); font-weight: 600; }
 .tab.focused { box-shadow: 0 0 0 0.18rem var(--text); color: var(--text); }
 .tab--on.focused { color: #000; }

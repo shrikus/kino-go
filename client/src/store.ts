@@ -441,7 +441,7 @@ export interface Settings {
   releaseFilter?: Record<string, string> // «Смотреть» → Фильтр: a value per group (watch.tsx), the season left out
   // live TV
   tvPreviews: boolean // tiles show a frame of what is on
-  // «Проверить дорожки» on a private tracker downloads each release's .torrent — a tracker with a daily limit (Kinozal:
+  // «Узнать озвучки» on a private tracker downloads each release's .torrent — a tracker with a daily limit (Kinozal:
   // 30) would spend it: the trackers where that is on or off ("probe" overrides the default, probeDefault)
   probe?: Record<string, boolean>
   // CUB: this user's id there and the reactions they sent, by "movie_550" (ui/reactions.tsx)
@@ -470,7 +470,7 @@ export const downloadLimit: Record<string, string> = {
   pornolab: 'скачивания .torrent ограничены в сутки',
 }
 
-// probeDefault: whether «Проверить дорожки» reads a tracker's releases unless the user said otherwise — not where
+// probeDefault: whether «Узнать озвучки» reads a tracker's releases unless the user said otherwise — not where
 // downloads are counted per day (each check would spend one)
 export const probeDefault = (tracker: string) => !(tracker in downloadLimit)
 export const probeOn = (tracker: string) => {

@@ -1,7 +1,7 @@
 package torrserver
 
 // The tracks walk: the server reads releases' tracks ahead through the owner's TorrServer — as a client does at
-// «Проверить дорожки» (add the release, await its file list, TorrServer's ffprobe of the main file's head, remove it
+// «Узнать озвучки» (add the release, await its file list, TorrServer's ffprobe of the main file's head, remove it
 // again) — so a release list shows its voices and subtitles before anybody opens it. The one place the server talks
 // to TorrServer's API: the owner's own TorrServer, the owner's choice (off until an admin turns it on).
 //
