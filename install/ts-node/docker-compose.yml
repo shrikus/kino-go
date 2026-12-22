@@ -1,0 +1,60 @@
+# Сервер аренды TorrServer для KinoGo: TorrServer, шлюз перед ним и Caddy (https, сертификат получает сам).
+# Как поставить — docs/rent.md. Значения — в файле .env рядом (.env.example).
+#
+# TorrServer без пароля и наружу не выходит: у него открыт только порт для пиров. Не публикуйте его порт 8090.
+name: ts-node
+services:
+  torrserver:
+    image: ghcr.io/yourok/torrserver:${TORRSERVER_VERSION:-MatriX.152}
+    restart: unless-stopped
+    environment:
+      TS_CONF_PATH: /opt/ts/config
+      TS_TORR_DIR: /opt/ts/torrents
+      TS_TORR_ADDR: ":${PEERS_PORT:-32000}"
+      GOMEMLIMIT: ${TS_MEM_MB:-1024}MiB # Go сам старается держаться под ним
+    volumes:
+      - ts-config:/opt/ts/config
+      - ts-cache:/opt/ts/cache
+    networks: [inside]
+    ports:
+      - "${PEERS_PORT:-32000}:${PEERS_PORT:-32000}/tcp"
+      - "${PEERS_PORT:-32000}:${PEERS_PORT:-32000}/udp"
+
+  gate:
+    image: ts-gate:local
+    build:
+      context: ../..
+      dockerfile: install/ts-node/Dockerfile
+    restart: unless-stopped
+    environment:
+      KINO_URL: ${KINO_URL:?}
+      KINO_KEY: ${KINO_KEY:?}
+      TS_URL: http://torrserver:8090
+      # кеш — на диске, на каждую раздачу, которую смотрят; после просмотра TorrServer его удаляет
+      TS_SETTINGS: '{"CacheSize": ${CACHE_MB:-512}000000, "UseDisk": true, "TorrentsSavePath": "/opt/ts/cache", "RemoveCacheOnDrop": true, "PreloadCache": 10, "ReaderReadAHead": 95, "ConnectionsLimit": 50, "DisableUTP": false, "TorrentDisconnectTimeout": 60, "ResponsiveMode": false, "EnableDLNA": false, "DisableUPNP": true, "EnableIPv6": ${IPV6:-false}}'
+    volumes:
+      - gate-data:/data
+    networks: [inside]
+    depends_on: [torrserver]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${DOMAIN:?} --to gate:8080
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy-data:/data
+    networks: [inside]
+    depends_on: [gate]
+
+networks:
+  inside:
+    enable_ipv6: ${IPV6:-false} # без него зрители по IPv6 приходят к шлюзу под одним адресом: не давайте тогда имени AAAA
+
+volumes:
+  ts-config:
+  ts-cache:
+  gate-data:
+  caddy-data:

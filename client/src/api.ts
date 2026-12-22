@@ -427,7 +427,38 @@ export interface TsSettings {
   user?: string
   has_password?: boolean
   save_db: boolean
+  rented?: string // the rented server in use instead of the address above (its name)
   error?: string
+}
+
+// RentMe: the TorrServer this user rents (modules/rent); active false — none (until: when it ended)
+export interface RentMe {
+  active: boolean
+  until?: number
+  streams?: number
+  ips?: number
+  use?: boolean
+  servers?: { id: number; name: string; up: boolean; mbps: number }[]
+  server?: number // the one they are on
+  auto?: boolean // chosen by the server
+  url?: string // for other programs
+  login?: string
+  password?: string
+  sale?: { plans: RentPlan[]; try_days?: number; rub: number; full: string } // while it is sold; full: why not now
+}
+export interface RentPlan { days: number; stars: number }
+export interface RentServer {
+  id: number; name: string; url: string; on: boolean; up: boolean; seen: number
+  report?: { version: string; up: boolean; videos: number; users: number; mbps: number }
+  cert?: { until?: number; error?: string; soon?: boolean } // its https certificate, checked every 6 hours
+}
+export interface RentSale { on: boolean; plans: RentPlan[]; try_days: number; seats: number; rub: number }
+export interface RentPayment { charge: string; user: string; days: number; stars: number; name: string; at: number; refunded?: number }
+export interface RentTerm { user: string; until: number; streams: number; ips: number; use: boolean; server: number }
+export interface RentAdmin {
+  servers: RentServer[]; terms: RentTerm[]; sale: RentSale; payments: RentPayment[]
+  month: number // Stars of the last 30 days
+  bot: boolean // the server's bot works: without it nothing is sold
 }
 
 export class ApiError extends Error {
@@ -854,6 +885,19 @@ export const api = {
   remoteInput: (id: string, body: Record<string, unknown>) => post<{}>('/m/trackers/' + id + '/browser/input', body),
   remoteDone: (id: string, token: string, force?: boolean) => post<TrackerAccount>('/m/trackers/' + id + '/browser/done', { token, force }),
   remoteClose: (id: string, token: string) => post<{}>('/m/trackers/' + id + '/browser/close', { token }),
+  rentMe: () => get<RentMe>('/m/rent/me', false),
+  setRentMe: (body: { use?: boolean; server?: number; new_password?: boolean }) => post<RentMe>('/m/rent/me', body),
+  rentTry: () => post<RentMe>('/m/rent/try', {}),
+  rentOrder: (days: number) => post<{ id: string; url: string; stars: number }>('/m/rent/orders', { days }),
+  rentOrderState: (id: string) => get<{ paid: boolean }>('/m/rent/orders/' + encodeURIComponent(id), false),
+  rentSale: (body: Partial<RentSale>) => post<RentSale>('/m/rent/sale', body),
+  rentRefund: (charge: string) => post<{}>('/m/rent/payments/refund', { charge }),
+  rentAdmin: () => get<RentAdmin>('/m/rent/admin', false),
+  rentAddServer: (body: { name?: string; url: string }) => post<{ id: number; key: string }>('/m/rent/servers', body),
+  rentSetServer: (id: number, body: { name?: string; url?: string; on?: boolean; new_key?: boolean }) => post<{ key?: string }>('/m/rent/servers/' + id, body),
+  rentDropServer: (id: number) => request<{}>('/m/rent/servers/' + id, { method: 'DELETE' }),
+  rentTerm: (user: string, body: { days?: number; streams?: number; ips?: number }) => post<RentTerm>('/m/rent/terms/' + encodeURIComponent(user), body),
+  rentEnd: (user: string) => request<{}>('/m/rent/terms/' + encodeURIComponent(user), { method: 'DELETE' }),
   // user: an admin reads and sets up somebody else's (their card in Users); none — the viewer's own
   tsSettings: (user?: string) => get<TsSettings>('/m/torrserver/settings' + (user ? '?user=' + encodeURIComponent(user) : ''), false),
   setTsSettings(body: { url?: string; public_url?: string; user?: string; password?: string; save_db?: boolean; ts?: Record<string, number | boolean>

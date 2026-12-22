@@ -12,7 +12,7 @@ import { framed } from '../shell'
 
 // noOpen: no «Открыть Telegram» here — a TV or a box (the Tizen app, the Android app, the TV look): the link would
 // open a browser on the screen, not Telegram; the QR code for the phone is the way there
-const noOpen = isTV || framed || !!(window as any).AndroidJS
+export const noOpen = isTV || framed || !!(window as any).AndroidJS
 
 const texts: Record<TgState, string> = {
   wait: 'Откройте ссылку в Telegram и нажмите «Запустить» (Start).',

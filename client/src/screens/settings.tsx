@@ -24,6 +24,7 @@ import { go, type SettingsSection } from '../router'
 import { Button, Measured, Modal, PinAsk, Placeholder, SecretInput, Spinner, SwitchMark, Toggle } from '../ui/parts'
 import { BrowserLogin } from '../ui/browserlogin'
 import { TgWait } from '../ui/telegram'
+import { MyRent, RentAdminPage } from './rent'
 import { Layered } from '../ui/layer'
 import { useAmbient } from '../ui/ambient'
 import { tvShell } from '../shell'
@@ -31,7 +32,7 @@ import { brandMark, productName, setBrand, useBrand } from '../brand'
 
 type Option<T> = { label: string; value: T }
 
-type Ask =
+export type Ask =
   | { kind: 'pick'; title: string; note?: string; options: Option<any>[]; current: any; onPick: (v: any) => void }
   | { kind: 'input'; title: string; value: string; hint: string; link?: { href: string; label: string }; secret?: boolean; onSave: (v: string) => Promise<string | void> }
   | { kind: 'pin'; hint: string; then: (pin: string) => Promise<string> }
@@ -55,7 +56,7 @@ function Switch({ on, title, onClick }: { on: boolean; title: string; onClick: (
 // is wrong is inside: the gear's red dot leads here)
 type Tone = 'ok' | 'mid' | 'high' | 'full'
 
-function Param({ name, value, descr, warn, tone, alert, sub, onClick, children }: { name: string; value?: string; descr?: ComponentChildren; warn?: boolean; tone?: Tone; alert?: boolean; sub?: boolean; onClick: () => void; children?: ComponentChildren }) {
+export function Param({ name, value, descr, warn, tone, alert, sub, onClick, children }: { name: string; value?: string; descr?: ComponentChildren; warn?: boolean; tone?: Tone; alert?: boolean; sub?: boolean; onClick: () => void; children?: ComponentChildren }) {
   return (
     <button class={'param' + (sub ? ' param--sub' : '')} data-f tabIndex={-1} onClick={onClick}>
       <span class="param__name">{name}{alert ? <span class="param__alert" /> : null}</span>
@@ -343,14 +344,14 @@ const imgQualities: Option<string>[] = [{ label: 'Низкое', value: 'low' },
 
 // the Settings' own pages (everybody's), then Администрирование (admins) and its pages
 const sectionOrder: SettingsSection[] = ['interface', 'player', 'releases', 'torrserver', 'trackers', 'tv', 'radio', 'ratings', 'access', 'telegram', 'admin', 'other']
-const adminOrder: SettingsSection[] = ['users', 'sync', 'tgbot', 'brand', 'analytics', 'sites', 'probewalk', 'tvshared', 'stations', 'tuning']
+const adminOrder: SettingsSection[] = ['users', 'sync', 'tgbot', 'brand', 'analytics', 'sites', 'probewalk', 'tvshared', 'stations', 'rent', 'tuning']
 const isAdminPage = (id?: SettingsSection) => !!id && (id === 'admin' || adminOrder.includes(id))
 const sectionTitles: Record<SettingsSection, string> = {
   interface: 'Интерфейс', player: 'Плеер', releases: 'Раздачи', torrserver: 'TorrServer', trackers: 'Трекеры', tv: 'ТВ', radio: 'Радио',
   ratings: 'Картинки', access: 'Профиль', telegram: 'Telegram', other: 'О программе',
   admin: 'Администрирование', users: 'Пользователи', sync: 'Мастер-база', tgbot: 'Telegram-бот', brand: 'Название и логотип',
   analytics: 'Аналитика', sites: 'Адреса трекеров', probewalk: 'Обход дорожек', tvshared: 'Общие плейлисты ТВ', stations: 'Радио сервера',
-  tuning: 'Таймауты и перезапуск',
+  rent: 'Аренда TorrServer', tuning: 'Таймауты и перезапуск',
 }
 const sectionHints: Record<SettingsSection, string> = {
   interface: 'Вид, тема, размер, анимация', player: 'Плеер приставки, буфер перед стартом, дорожки, субтитры',
@@ -368,6 +369,7 @@ const sectionHints: Record<SettingsSection, string> = {
   probewalk: 'Сервер сам читает дорожки раздач через мой TorrServer: когда, сколько, трафик',
   tvshared: 'Мои плейлисты ТВ, общие для пользователей, с которыми вы делитесь ТВ',
   stations: 'Список станций сервера: загрузить файл JSON, очистить',
+  rent: 'Ваши серверы TorrServer для пользователей: адреса, загрузка, сроки',
   tuning: 'Ожидание трекеров и мастер-базы, кеш сервера, перезапуск сервера',
 }
 
@@ -807,9 +809,10 @@ export function Settings({ section, active = true }: { section?: SettingsSection
             <Param name="Как поставить TorrServer" value={inBrowser ? 'Открыть' : location.host + '/apps'}
               descr={inBrowser ? 'На приставку, компьютер или NAS — по шагам' : 'Откройте этот адрес на телефоне или компьютере: там всё по шагам'}
               onClick={() => { if (inBrowser) go({ name: 'guide', at: 'torrserver' }) }} />
+            <MyRent ask={setAsk} flash={flash} onDevice={!!dts.url} changed={async () => { setTs(await api.tsSettings()); torrReset(); await loadOwn() }} />
             <div class="params__title">Мой TorrServer — на всех моих устройствах</div>
-            <Param name="Адрес" value={ts.url || 'Не задан'} warn={!ts.url && !dts.url}
-              descr={!ts.url ? 'Задайте адрес своего TorrServer (или найдите его ниже) — без него не посмотреть'
+            <Param name="Адрес" value={ts.url || 'Не задан'} warn={!ts.url && !dts.url && !ts.rented}
+              descr={ts.rented ? 'Сейчас вместо него — арендованный, выше' : !ts.url ? 'Задайте адрес своего TorrServer (или найдите его ниже) — без него не посмотреть'
                 : dts.url ? 'На этом устройстве — свой, ниже'
                 : (!own || (!own.version && !own.error) ? 'Проверяю…' : own.backup ? 'Не отвечает отсюда — работает запасной' : own.error ? 'Не отвечает отсюда: ' + own.error : 'Работает, ' + own.version) + (ts.default_url && ts.url !== ts.default_url ? ' · по умолчанию ' + ts.default_url : '')}
               onClick={() => setAsk({
@@ -943,7 +946,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
                 })} />
           ) : null}
           <div class="params__title">{dts.url ? 'Настройки TorrServer этого устройства' : 'Настройки TorrServer'}</div>
-          {own && own.ts ? (
+          {ts.rented && !dts.url ? <div class="uadmin__hint muted">Настройки арендованного TorrServer задаёт администратор</div> : own && own.ts ? (
             <>
               {/* TorrServer's «responsive» reads hand a piece not downloaded yet as zeros: the video breaks after a seek
                   (a browser: «cannot play», a box's decoder errors) — said first, with the way out */}
@@ -1135,6 +1138,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
           {admin ? <div class="params">{toAdmin('tgbot', 'Токен бота, кто привязан; заявки — в «Пользователи»')}</div> : null}
         </>
       ) : null}
+      {section === 'rent' && admin ? <RentAdminPage ask={setAsk} flash={flash} /> : null}
       {section === 'tgbot' && admin ? <TelegramSettings flash={flash} ask={setAsk} admin part="bot" /> : null}
       {section === 'brand' && admin ? <BrandSettings flash={flash} ask={setAsk} /> : null}
       {section === 'analytics' && admin ? <AnalyticsSettings flash={flash} ask={setAsk} /> : null}

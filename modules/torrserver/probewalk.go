@@ -146,7 +146,7 @@ func (m *Module) probeWalk(ctx context.Context) error {
 		m.saveProbeWalkState(ctx, st)
 		return nil
 	}
-	c := m.confOf(context.Background()) // the owner's TorrServer
+	c := m.ownConf(context.Background()) // the owner's TorrServer (never a rented one: it is for watching)
 	if c.URL == "" {
 		st.Err, st.ErrAt = errNoAddress.Error(), now.Unix()
 		st.Next = now.Add(10 * time.Minute).Unix()

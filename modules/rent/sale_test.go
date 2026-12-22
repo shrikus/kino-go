@@ -1,0 +1,142 @@
+package rent
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"kino-go/core"
+	"kino-go/gate"
+	"kino-go/modules/telegram"
+)
+
+func shop(t *testing.T) (*Module, *[]string) {
+	m := setup(t)
+	pays, back := []string{}, &[]string{}
+	m.invoice = func(_ context.Context, _, _, p string, _ int) (string, error) {
+		pays = append(pays, p)
+		return "https://t.me/$" + p, nil
+	}
+	m.refund = func(_ context.Context, _ int64, c string) error { *back = append(*back, c); return nil }
+	m.servers[1] = server{ID: 1, Name: "One", URL: "https://ts1.example.com", On: true}
+	m.seen[1] = seen{time.Now(), gate.Report{Up: true}}
+	m.sale.On = true
+	return m, back
+}
+
+func left(m *Module, user string) int64 {
+	return (m.terms[user].Until - time.Now().Unix() + 60) / 86400
+}
+
+func TestSale(t *testing.T) {
+	m, back := shop(t)
+	bg, ann, s := context.Background(), core.Viewer{Name: "ann"}, seller{m}
+	if x := call(t, m.handleMe, ann, nil, "", "", 200)["sale"].(map[string]any); x["try_days"] != 1.0 || x["full"] != "" {
+		t.Fatal(x)
+	}
+	for _, v := range []core.Viewer{{Name: "guest", Guest: true}, {Name: "kid", Kids: true}, {}} {
+		call(t, m.handleTry, v, nil, "", "", 403)
+		call(t, m.handleOrder, v, nil, `{"days":30}`, "", 403)
+		if call(t, m.handleMe, v, nil, "", "", 200)["sale"] != nil {
+			t.Fatal("offered to", v)
+		}
+	}
+	if call(t, m.handleTry, ann, nil, "", "", 200)["active"] != true || left(m, "ann") != 1 {
+		t.Fatal("the try")
+	}
+	call(t, m.handleTry, ann, nil, "", "", 400)
+	m.end(bg, "ann")
+	call(t, m.handleTry, ann, nil, "", "", 400) // once, whatever came after
+
+	call(t, m.handleOrder, ann, nil, `{"days":31}`, "", 400)
+	o := call(t, m.handleOrder, ann, nil, `{"days":30}`, "", 200)
+	id := o["id"].(string)
+	if o["stars"] != 150.0 || s.Check(bg, payload+id, 150) != "" || s.Check(bg, payload+id, 1) == "" || s.Check(bg, payload+"x", 150) == "" || s.Check(bg, id, 150) == "" {
+		t.Fatal("the check before the money")
+	}
+	pay := telegram.Payment{Charge: "c1", Payload: payload + id, Stars: 150, Payer: telegram.Payer{ID: 7, Name: "Friend"}, At: time.Now().Unix()}
+	for range 3 { // Telegram may bring it again
+		if _, err := s.Paid(bg, pay); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if left(m, "ann") != 30 {
+		t.Fatalf("paid once: %d days", left(m, "ann"))
+	}
+	path := map[string]string{"id": id}
+	if call(t, m.handleOrderState, ann, path, "", "", 200)["paid"] != true || s.Check(bg, payload+id, 150) == "" {
+		t.Fatal("the order is paid")
+	}
+	call(t, m.handleOrderState, core.Viewer{Name: "bob"}, path, "", "", 404)
+
+	// another month on top; its refund takes it back, once
+	id = call(t, m.handleOrder, ann, nil, `{"days":30}`, "", 200)["id"].(string)
+	pay.Charge, pay.Payload = "c2", payload+id
+	if err := m.missed(bg, pay); err != nil || left(m, "ann") != 30 {
+		t.Fatal("a payment of this minute is the bot's to bring", err)
+	}
+	pay.At -= 120
+	if err := m.missed(bg, pay); err != nil || left(m, "ann") != 60 {
+		t.Fatal("found late", err, left(m, "ann"))
+	}
+	if list, month, err := m.payments(bg); err != nil || len(list) != 2 || month != 300 {
+		t.Fatal(list, month, err)
+	}
+	m.refund = func(context.Context, int64, string) error { return errors.New("no") }
+	call(t, m.handleRefund, ann, nil, `{"charge":"c2"}`, "", 502)
+	if left(m, "ann") != 60 {
+		t.Fatal("the days went and the Stars did not")
+	}
+	m.refund = func(_ context.Context, _ int64, c string) error { *back = append(*back, c); return nil }
+	call(t, m.handleRefund, ann, nil, `{"charge":"c2"}`, "", 200)
+	call(t, m.handleRefund, ann, nil, `{"charge":"c2"}`, "", 400)
+	if left(m, "ann") != 30 || len(*back) != 1 {
+		t.Fatal("refunded once", left(m, "ann"), *back)
+	}
+	m.missed(bg, pay) // still in Telegram's list
+	if left(m, "ann") != 30 {
+		t.Fatal("a refunded payment counted again")
+	}
+}
+
+func TestSeats(t *testing.T) {
+	m, _ := shop(t)
+	m.sale.Seats = 1
+	bg, s := context.Background(), seller{m}
+	bobs := call(t, m.handleOrder, core.Viewer{Name: "bob"}, nil, `{"days":30}`, "", 200)["id"].(string)
+	call(t, m.handleTry, core.Viewer{Name: "ann"}, nil, "", "", 200)
+	call(t, m.handleTry, core.Viewer{Name: "bob"}, nil, "", "", 400)
+	if s.Check(bg, payload+bobs, 150) == "" {
+		t.Fatal("no seat left: the money must not be taken")
+	}
+	call(t, m.handleOrder, core.Viewer{Name: "ann"}, nil, `{"days":30}`, "", 200) // hers already
+	m.seen[1] = seen{time.Now(), gate.Report{Up: false}}
+	m.sale.Seats = 0
+	call(t, m.handleOrder, core.Viewer{Name: "bob"}, nil, `{"days":30}`, "", 400) // nothing works: nothing sold
+}
+
+func TestSaleSettings(t *testing.T) {
+	m, _ := shop(t)
+	boss := core.Viewer{Name: "boss", Admin: true}
+	call(t, m.handleSale, boss, nil, `{"plans":[]}`, "", 400)
+	call(t, m.handleSale, boss, nil, `{"plans":[{"days":30,"stars":0}]}`, "", 400)
+	call(t, m.handleSale, boss, nil, `{"plans":[{"days":365,"stars":5},{"days":30,"stars":1}],"seats":7}`, "", 200)
+	if m.sale.Plans[0].Days != 30 || len(m.sale.Plans) != 2 || m.sale.Seats != 7 || m.sale.TryDays != 1 || !m.sale.On {
+		t.Fatalf("%+v", m.sale)
+	}
+	m.loadSale(context.Background())
+	if len(m.sale.Plans) != 2 || defSale.Plans[0].Stars != 150 {
+		t.Fatalf("kept: %+v, defaults: %+v", m.sale, defSale)
+	}
+	call(t, m.handleSale, boss, nil, `{"on":false}`, "", 200)
+	call(t, m.handleSale, boss, nil, `{"on":true}`, "", 400) // no bot: nothing to be paid by
+}
+
+func TestPeriod(t *testing.T) {
+	for d, want := range map[int]string{1: "1 день", 3: "3 дня", 7: "7 дней", 30: "1 месяц", 91: "3 месяца", 182: "6 месяцев", 365: "1 год", 730: "2 года", 45: "45 дней"} {
+		if got := period(d); got != want {
+			t.Errorf("%d: %s, want %s", d, got, want)
+		}
+	}
+}

@@ -1,0 +1,323 @@
+// The TorrServers lent to users (modules/rent): MyRent — the viewer's own, in Настройки → TorrServer, with the free try
+// and the plans while it is sold (nothing at all when it is not and they have none); RentAdminPage — the servers, the
+// sale, the payments and the users' terms, in Администрирование.
+import { useEffect, useState } from 'preact/hooks'
+import { api, type RentAdmin, type RentMe, type RentPayment, type RentPlan, type RentSale, type RentServer, type RentTerm } from '../api'
+import { copyText } from '../external'
+import { Button, Modal, Spinner } from '../ui/parts'
+import { QR } from '../ui/qr'
+import { noOpen } from '../ui/telegram'
+import { Param, type Ask } from './settings'
+
+type Props = { ask: (a: Ask) => void; flash: (s: string) => void }
+
+const DAY = 86400
+const date = (at: number) => new Date(at * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })
+const daysLeft = (until: number) => Math.ceil((until - Date.now() / 1000) / DAY)
+const plural = (n: number, one: string, few: string, many: string) => {
+  const a = Math.abs(n) % 100, b = a % 10
+  return n + ' ' + (a > 10 && a < 20 ? many : b === 1 ? one : b > 1 && b < 5 ? few : many)
+}
+const days = (n: number) => plural(n, 'день', 'дня', 'дней')
+const speed = (mbps: number) => (mbps >= 1000 ? (mbps / 1000).toFixed(1).replace('.', ',') + ' Гбит/с' : Math.round(mbps) + ' Мбит/с')
+// a plan's days as words, as the server names them (sale.go, period)
+const period = (n: number) => n % 365 === 0 ? plural(n / 365, 'год', 'года', 'лет')
+  : n >= 28 && n < 365 && n % 30 <= n / 30 ? plural(Math.floor(n / 30), 'месяц', 'месяца', 'месяцев') : days(n)
+const price = (p: RentPlan, rub: number) => p.stars + ' ⭐' + (rub ? ' (около ' + Math.round(p.stars * rub / 10) * 10 + ' ₽)' : '')
+const said = (e: unknown) => String((e as Error).message || e)
+
+// Pay: a plan's invoice in Telegram — the QR code, a button where Telegram can open; waits until it is paid
+function Pay({ plan, rub, onPaid, onClose }: { plan: RentPlan; rub: number; onPaid: () => void; onClose: () => void }) {
+  const [order, setOrder] = useState<{ id: string; url: string; stars: number } | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let gone = false, timer = 0
+    api.rentOrder(plan.days).then((o) => {
+      if (gone) return
+      setOrder(o)
+      const tick = async () => {
+        try {
+          const r = await api.rentOrderState(o.id)
+          if (gone) return
+          if (r.paid) return onPaid()
+        } catch { /* the next one */ }
+        if (!gone) timer = window.setTimeout(tick, 3000)
+      }
+      timer = window.setTimeout(tick, 3000)
+    }, (e) => { if (!gone) setError(said(e)) })
+    return () => { gone = true; clearTimeout(timer) }
+  }, [])
+  return (
+    <Modal settings title={'TorrServer на ' + period(plan.days)} onClose={onClose}>
+      {error ? <div class="error">{error}</div> : !order ? <Spinner /> : (
+        <div class="tg">
+          <QR text={order.url} size={220} />
+          <div class="tg__text">
+            <div><b>{price({ days: plan.days, stars: order.stars }, rub)}</b></div>
+            <div class="muted">{noOpen ? 'Наведите камеру телефона на QR-код' : 'Откройте счёт кнопкой ниже или наведите камеру телефона на QR-код'} и
+              оплатите в Telegram звёздами. Если звёзд не хватает, Telegram предложит их купить.</div>
+            <div class="muted">После оплаты всё включится само. Счёт действует час, подписка сама не продлевается.</div>
+          </div>
+        </div>
+      )}
+      <div class="settings__buttons">
+        {order && !noOpen ? <Button primary onClick={() => window.open(order.url, '_blank', 'noopener')}>Открыть Telegram</Button> : null}
+        <Button onClick={onClose}>Закрыть</Button>
+      </div>
+    </Modal>
+  )
+}
+
+export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: boolean; changed: () => Promise<void> }) {
+  const [me, setMe] = useState<RentMe | null>(null)
+  const [plan, setPlan] = useState<RentPlan | null>(null) // being paid
+  useEffect(() => { api.rentMe().then(setMe, () => {}) }, []) // the module off: nothing to show
+  const sale = me && me.sale
+  if (!me || (!me.until && !sale)) return null
+  const buy = sale ? (
+    <>
+      {sale.full ? <div class="uadmin__hint muted">{sale.full}</div> : (
+        <Param name={me.active ? 'Продлить' : 'Купить'} value={'от ' + price(sale.plans[0], sale.rub)}
+          descr={(me.active ? 'Дни прибавятся к оставшимся' : 'Заработает сразу после оплаты') + '. Оплата звёздами Telegram. Условия и вопросы — у бота: /terms и /paysupport'}
+          onClick={() => ask({
+            kind: 'pick', title: 'На сколько', current: undefined,
+            options: sale.plans.map((p) => ({ label: period(p.days) + ' — ' + price(p, sale.rub), value: p })),
+            onPick: (p: RentPlan) => setPlan(p),
+          })} />
+      )}
+      {plan ? (
+        <Pay plan={plan} rub={sale.rub} onClose={() => setPlan(null)} onPaid={async () => {
+          setPlan(null)
+          flash('Оплачено, спасибо')
+          try { setMe(await api.rentMe()); await changed() } catch { /* seen when the page is opened again */ }
+        }} />
+      ) : null}
+    </>
+  ) : null
+  if (!me.active) {
+    return (
+      <>
+        <div class="params__title">{me.until ? 'Арендованный TorrServer' : 'Аренда TorrServer'}</div>
+        <div class="uadmin__hint muted">{me.until ? 'Аренда закончилась ' + date(me.until) + '.' + (sale ? '' : ' Продлить её может администратор')
+          : 'Нет своего TorrServer? Смотрите через наш: ставить и настраивать ничего не нужно, он включится на всех ваших устройствах.'}</div>
+        {sale && sale.try_days && !sale.full ? (
+          <Param name="Попробовать бесплатно" value={days(sale.try_days)} descr="Один раз, без оплаты"
+            onClick={async () => {
+              try {
+                setMe(await api.rentTry())
+                await changed()
+                flash('Включено на ' + days(sale.try_days!))
+              } catch (e) {
+                flash(said(e))
+              }
+            }} />
+        ) : null}
+        {buy}
+      </>
+    )
+  }
+  const save = async (body: Parameters<typeof api.setRentMe>[0], done: string) => {
+    try {
+      setMe(await api.setRentMe(body))
+      await changed()
+      flash(done)
+    } catch (e) {
+      flash(said(e))
+    }
+  }
+  const copy = (what: string, text: string) => copyText(text).then((ok) => flash(ok ? what + ': скопировано' : text))
+  const servers = me.servers || []
+  const on = servers.find((x) => x.id === me.server)
+  const left = daysLeft(me.until!)
+  return (
+    <>
+      <div class="params__title">Арендованный TorrServer</div>
+      <Param name="Смотреть через него" value={me.use ? 'Да' : 'Нет — через мой'} warn={left <= 3}
+        descr={'До ' + date(me.until!) + ' (' + days(left) + ') · видео одновременно: ' + me.streams + ', из разных мест: ' + me.ips
+          + (onDevice ? ' · на этом устройстве задан свой TorrServer, он важнее' : '')}
+        onClick={() => save({ use: !me.use }, me.use ? 'Теперь мой TorrServer' : 'Теперь арендованный TorrServer')} />
+      {buy}
+      {servers.length > 1 ? (
+        <Param name="Сервер" value={(on ? on.name : '—') + (me.auto ? ' (выбран сам)' : '')} descr="Если выбранный не отвечает, берётся другой"
+          onClick={() => ask({
+            kind: 'pick', title: 'Сервер', current: me.auto ? 0 : me.server,
+            options: [{ label: 'Выбирать автоматически', value: 0 },
+              ...servers.map((x) => ({ label: x.name + (x.up ? ' · загрузка ' + speed(x.mbps) : ' · не отвечает'), value: x.id }))],
+            onPick: (id: number) => save({ server: id }, 'Сервер выбран'),
+          })} />
+      ) : null}
+      {me.login && me.password && me.url ? (
+        <>
+          <Param name="Для других программ" value={me.url} descr="Адрес для Lampa и других программ с TorrServer. Играют раздачи только открытых трекеров"
+            onClick={() => copy('Адрес', me.url!)} />
+          <Param name="Логин" value={me.login} onClick={() => copy('Логин', me.login!)} />
+          <Param name="Пароль" value={me.password} onClick={() => copy('Пароль', me.password!)} />
+          <Param name="Сменить пароль" descr="В KinoGo сменится сам, в других программах нужно ввести новый"
+            onClick={() => ask({
+              kind: 'pick', title: 'Сменить пароль арендованного TorrServer?', note: 'Идущий сейчас просмотр прервётся',
+              options: [{ label: 'Сменить', value: true }, { label: 'Отмена', value: false }], current: false,
+              onPick: (yes: boolean) => { if (yes) save({ new_password: true }, 'Пароль новый: заработает в течение минуты') },
+            })} />
+        </>
+      ) : null}
+    </>
+  )
+}
+
+const terms = [{ label: '1 день (попробовать)', value: 1 }, { label: '1 месяц', value: 30 }, { label: '3 месяца', value: 91 },
+  { label: '6 месяцев', value: 182 }, { label: '1 год', value: 365 }]
+
+export function RentAdminPage({ ask, flash }: Props) {
+  const [a, setA] = useState<RentAdmin | null>(null)
+  const [users, setUsers] = useState<string[]>([])
+  const [error, setError] = useState('')
+  const [key, setKey] = useState<{ name: string; key: string } | null>(null) // shown once
+  const load = () => api.rentAdmin().then((x) => { setA(x); setError('') },
+    (e) => setError(e.status === 404 ? 'Модуль аренды выключен в конфиге сервера' : said(e)))
+  useEffect(() => {
+    load()
+    api.users().then((r) => setUsers(r.users.map((u) => u.name)), () => {})
+    const t = window.setInterval(load, 15000)
+    return () => clearInterval(t)
+  }, [])
+  if (!a) return <div class="params">{error ? <div class="uadmin__hint muted">{error}</div> : <Spinner />}</div>
+
+  const run = async (p: Promise<unknown>, done: string) => {
+    try {
+      await p
+      await load()
+      flash(done)
+    } catch (e) {
+      flash(said(e))
+    }
+  }
+  const pick = (title: string, options: { label: string; value: any }[], onPick: (v: any) => void, note?: string) =>
+    ask({ kind: 'pick', title, note, options, current: undefined, onPick })
+  const sure = (title: string, yes: string, note: string, then: () => void) =>
+    pick(title, [{ label: yes, value: true }, { label: 'Отмена', value: false }], (v) => { if (v) then() }, note)
+
+  const server = (s: RentServer) => pick(s.name, [
+    { label: s.on ? 'Выключить' : 'Включить', value: 'on' }, { label: 'Название', value: 'name' }, { label: 'Адрес', value: 'url' },
+    { label: 'Новый ключ', value: 'key' }, { label: 'Убрать сервер', value: 'drop' },
+  ], (v) => {
+    if (v === 'on') run(api.rentSetServer(s.id, { on: !s.on }), s.on ? 'Сервер выключен' : 'Сервер включён')
+    if (v === 'name' || v === 'url') {
+      ask({
+        kind: 'input', title: v === 'name' ? 'Название сервера' : 'Адрес сервера', value: s[v as 'name' | 'url'],
+        hint: v === 'name' ? 'Его видят пользователи: «Москва», «Европа»' : 'https://ts1.example.com',
+        onSave: async (x) => { try { await api.rentSetServer(s.id, { [v]: x }); await load() } catch (e) { return said(e) } },
+      })
+    }
+    if (v === 'key') {
+      sure('Новый ключ для «' + s.name + '»?', 'Выдать новый', 'Старый перестанет действовать: впишите новый в .env на сервере', () =>
+        run(api.rentSetServer(s.id, { new_key: true }).then((r) => setKey({ name: s.name, key: r.key || '' })), 'Ключ новый'))
+    }
+    if (v === 'drop') sure('Убрать «' + s.name + '»?', 'Убрать', 'Те, кто на нём, перейдут на другой сервер', () => run(api.rentDropServer(s.id), 'Сервер убран'))
+  }, s.url)
+
+  const give = (user: string) => pick('Срок для ' + user, terms, (d: number) => run(api.rentTerm(user, { days: d }), 'Аренда выдана: ' + user))
+  const term = (t: RentTerm) => pick(t.user, [
+    { label: 'Продлить', value: 'more' }, { label: 'Видео одновременно: ' + t.streams, value: 'streams' },
+    { label: 'Из разных мест: ' + t.ips, value: 'ips' }, { label: 'Закончить сейчас', value: 'end' },
+  ], (v) => {
+    if (v === 'more') give(t.user)
+    if (v === 'streams' || v === 'ips') {
+      ask({
+        kind: 'input', title: v === 'streams' ? 'Видео одновременно' : 'Из разных мест одновременно', value: String(t[v as 'streams' | 'ips']), hint: 'От 1 до 100',
+        onSave: async (x) => { try { await api.rentTerm(t.user, { [v]: Number(x) || 0 }); await load() } catch (e) { return said(e) } },
+      })
+    }
+    if (v === 'end') sure('Закончить аренду ' + t.user + '?', 'Закончить', 'Просмотр прервётся, логин и пароль удалятся, оставшийся срок пропадёт', () => run(api.rentEnd(t.user), 'Аренда закончена'))
+  })
+
+  const sale = a.sale
+  const setSale = (body: Partial<RentSale>, done: string) => run(api.rentSale(body), done)
+  const number = (title: string, value: number, hint: string, save: (n: number) => Partial<RentSale>) => ask({
+    kind: 'input', title, value: String(value), hint,
+    onSave: async (v) => {
+      const n = Number(v.trim().replace(',', '.'))
+      if (!v.trim() || !isFinite(n)) return 'Нужно число'
+      try { await api.rentSale(save(n)); await load() } catch (e) { return said(e) }
+    },
+  })
+  // «30=150, 91=450»: days = Stars
+  const plans = () => ask({
+    kind: 'input', title: 'Тарифы', value: sale.plans.map((p) => p.days + '=' + p.stars).join(', '), hint: 'Дни=звёзды через запятую: 30=150, 91=450',
+    onSave: async (v) => {
+      const list = v.split(/[,;]/).map((x) => x.trim()).filter(Boolean).map((x) => /^(\d+)\s*=\s*(\d+)$/.exec(x))
+      if (!list.length || list.some((x) => !x)) return 'Напишите так: 30=150, 91=450'
+      try { await api.rentSale({ plans: list.map((x) => ({ days: Number(x![1]), stars: Number(x![2]) })) }); await load() } catch (e) { return said(e) }
+    },
+  })
+  const payment = (p: RentPayment) => {
+    if (p.refunded) return
+    sure('Вернуть ' + p.stars + ' ⭐?', 'Вернуть', p.user + ', ' + period(p.days) + '. Звёзды вернутся тому, кто платил (' + p.name + '), а дни снимутся с аренды', () =>
+      run(api.rentRefund(p.charge), 'Звёзды возвращены'))
+  }
+  const cert = (s: RentServer) => !s.on || !s.cert ? '' : s.cert.error ? ' · ' + s.cert.error
+    : ' · сертификат до ' + date(s.cert.until!) + (s.cert.soon ? ' и не продлился сам' : '')
+
+  const free = users.filter((u) => !a.terms.some((t) => t.user === u))
+  return (
+    <div class="params">
+      <div class="params__title">Серверы</div>
+      <div class="uadmin__hint muted">Отдельные машины с TorrServer, которыми пользуются те, кто купил срок или получил его от вас. Как поставить — docs/rent.md в репозитории KinoGo.
+        IP сервера виден в раздачах: не ставьте его на машину с самим KinoGo.</div>
+      {a.servers.map((s) => (
+        <Param key={s.id} name={s.name} warn={s.on && (!s.up || !!(s.cert && (s.cert.error || s.cert.soon)))}
+          value={!s.on ? 'выключен' : s.up ? (s.cert && s.cert.error ? 'https не работает' : s.cert && s.cert.soon ? 'сертификат кончается' : 'работает') : !s.seen ? 'ещё не выходил на связь' : s.report && !s.report.up ? 'TorrServer не отвечает' : 'не на связи'}
+          descr={s.url.replace('https://', '') + (s.up && s.report ? ' · видео: ' + s.report.videos + ', зрителей: ' + s.report.users + ', отдаёт ' + speed(s.report.mbps) : '')
+            + (!s.up && s.seen ? ' · последний раз ' + new Date(s.seen * 1000).toLocaleString('ru-RU') : '') + cert(s)}
+          onClick={() => server(s)} />
+      ))}
+      <Param name="Добавить сервер" descr="Дадим ключ, его нужно вписать в .env на сервере"
+        onClick={() => ask({
+          kind: 'input', title: 'Адрес сервера', value: '', hint: 'https://ts1.example.com — имя уже указывает на сервер',
+          onSave: async (v) => {
+            try {
+              const r = await api.rentAddServer({ url: v })
+              setKey({ name: v, key: r.key })
+              await load()
+            } catch (e) {
+              return said(e)
+            }
+          },
+        })} />
+      {key ? (
+        <Param name={'Ключ (KINO_KEY) для ' + key.name} value="Скопировать" descr={key.key + ' · больше он не покажется'}
+          onClick={() => copyText(key.key).then((ok) => flash(ok ? 'Ключ скопирован' : 'Не скопировалось: перепишите вручную'))} />
+      ) : null}
+      <div class="params__title">Продажа за звёзды Telegram</div>
+      <Param name="Продавать" value={sale.on ? 'Да' : 'Нет'} warn={sale.on && !a.bot}
+        descr={!a.bot ? 'Бот сервера не работает, платить некому: Администрирование → Telegram-бот'
+          : 'Пользователь платит боту, дни прибавляются сами, о конце срока бот напоминает'}
+        onClick={() => setSale({ on: !sale.on }, sale.on ? 'Продажа выключена' : 'Продажа включена')} />
+      <Param name="Тарифы" value="Изменить" descr={sale.plans.map((p) => period(p.days) + ' — ' + p.stars + ' ⭐').join(' · ')} onClick={plans} />
+      <Param name="Бесплатный тест" value={sale.try_days ? days(sale.try_days) : 'Нет'} descr="Один раз каждому пользователю"
+        onClick={() => number('Бесплатный тест, дней', sale.try_days, '0 — без теста', (n) => ({ try_days: Math.round(n) }))} />
+      <Param name="Мест на сервер" value={sale.seats ? String(sale.seats) : 'Без ограничения'} descr="Когда всё занято, новым не продаём; продлить можно всегда"
+        onClick={() => number('Мест на один сервер', sale.seats, '0 — без ограничения', (n) => ({ seats: Math.round(n) }))} />
+      <Param name="Рублей за звезду" value={sale.rub ? String(sale.rub).replace('.', ',') : 'Не показывать'} descr="Для подписи «около 300 ₽» рядом с ценой: сколько звезда стоит покупателю"
+        onClick={() => number('Рублей за звезду', sale.rub, '0 — рубли не показывать', (n) => ({ rub: n }))} />
+      <div class="params__title">Оплаты</div>
+      <div class="uadmin__hint muted">За 30 дней: {a.month} ⭐. {a.payments.length ? 'Нажмите на оплату, чтобы вернуть звёзды' : 'Оплат пока нет'}</div>
+      {a.payments.map((p) => (
+        <Param key={p.charge} name={p.user} value={p.refunded ? 'возвращено' : p.stars + ' ⭐'}
+          descr={period(p.days) + ' · ' + new Date(p.at * 1000).toLocaleString('ru-RU') + (p.name ? ' · платил ' + p.name : '')} onClick={() => payment(p)} />
+      ))}
+      <div class="params__title">У кого аренда</div>
+      {!a.terms.length ? <div class="uadmin__hint muted">Пока ни у кого</div> : a.terms.map((t) => {
+        const left = daysLeft(t.until), on = a.servers.find((s) => s.id === t.server)
+        return (
+          <Param key={t.user} name={t.user} value={left > 0 ? days(left) : 'закончилась'} warn={left <= 3}
+            descr={(left > 0 ? 'До ' : 'Была до ') + date(t.until) + ' · видео: ' + t.streams + ', мест: ' + t.ips + (!t.use ? ' · смотрит через свой' : on ? ' · ' + on.name : '')}
+            onClick={() => term(t)} />
+        )
+      })}
+      {a.servers.length ? (
+        <Param name="Дать аренду" descr={free.length ? 'Выберите пользователя и срок' : 'У всех уже есть'}
+          onClick={() => { if (free.length) pick('Кому', free.map((u) => ({ label: u, value: u })), give) }} />
+      ) : null}
+    </div>
+  )
+}

@@ -1,0 +1,101 @@
+package telegram
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+type fakeSeller struct {
+	paid []Payment
+	err  error
+}
+
+func (s *fakeSeller) Check(_ context.Context, payload string, stars int) string {
+	if payload == "rent:1" && stars == 100 {
+		return ""
+	}
+	return "Счёт устарел."
+}
+func (s *fakeSeller) Paid(_ context.Context, p Payment) (string, error) {
+	s.paid = append(s.paid, p)
+	return "Оплачено", s.err
+}
+func (s *fakeSeller) Offers(_ context.Context, user string) (string, []Offer) {
+	if user == "" {
+		return "Привяжите", nil
+	}
+	return "Продлить:", []Offer{{"1 месяц", "30"}}
+}
+func (s *fakeSeller) Order(_ context.Context, user, data string) (string, error) {
+	return Invoice(context.Background(), "T", "D", user+data, 100)
+}
+func (s *fakeSeller) Terms() string { return "Условия" }
+
+func TestPayments(t *testing.T) {
+	w, s, bg := newWorld(t), &fakeSeller{}, context.Background()
+	live.Store(w.m)
+	SetSeller(s)
+	t.Cleanup(func() { live.Store(nil); seller.Store(nil) })
+	w.linkAs(t, "boss", bossTG)
+	w.linkAs(t, "ann", annTG)
+	last := func(chat int64) string { l := w.bot.to(chat); return l[len(l)-1].Text }
+	say := func(from tgUser, text string, paid *tgPaid) {
+		w.m.handle(bg, w.api, tgUpdate{Message: &tgMessage{From: &from, Chat: tgChat{ID: from.ID, Type: "private"}, Text: text, Paid: paid}})
+	}
+
+	for _, c := range []struct {
+		cur  string
+		sum  int
+		want bool
+	}{{"XTR", 100, true}, {"XTR", 1, false}, {"USD", 100, false}} {
+		w.m.handle(bg, w.api, tgUpdate{PreCheckout: &tgPreCheckout{ID: "q", From: annTG, Currency: c.cur, Total: c.sum, Payload: "rent:1"}})
+		x := w.bot.calls[len(w.bot.calls)-1]
+		if x["ok"] != c.want || (x["error_message"] == nil) != c.want {
+			t.Fatal(c, x)
+		}
+	}
+	say(annTG, "", &tgPaid{Currency: "XTR", Total: 100, Payload: "rent:1", Charge: "c1"})
+	if len(s.paid) != 1 || s.paid[0].Charge != "c1" || s.paid[0].Payer.ID != annTG.ID || last(annTG.ID) != "Оплачено" {
+		t.Fatal(s.paid, last(annTG.ID))
+	}
+	s.err = errors.New("no")
+	say(annTG, "", &tgPaid{Currency: "XTR", Total: 100, Payload: "rent:1", Charge: "c2"})
+	if !strings.Contains(last(annTG.ID), "/paysupport") {
+		t.Fatal(last(annTG.ID))
+	}
+
+	say(annTG, "/rent", nil)
+	if l := w.bot.to(annTG.ID); l[len(l)-1].Buttons != 1 {
+		t.Fatal(l[len(l)-1])
+	}
+	w.press(annTG, "pay:30")
+	x := w.bot.calls[len(w.bot.calls)-1]
+	if x["method"] != "createInvoiceLink" || x["currency"] != "XTR" || x["payload"] != "ann30" || !strings.Contains(last(annTG.ID), "ann") {
+		t.Fatal(x)
+	}
+	n := len(w.bot.calls)
+	w.press(newTG, "pay:30") // nobody's Telegram buys nothing
+	if len(w.bot.calls) != n {
+		t.Fatal("an order for nobody")
+	}
+	if say(newTG, "/terms", nil); last(newTG.ID) != "Условия" {
+		t.Fatal(last(newTG.ID))
+	}
+	before := len(w.bot.to(bossTG.ID))
+	for range 5 {
+		say(newTG, "/paysupport где мой месяц", nil)
+	}
+	if got := len(w.bot.to(bossTG.ID)) - before; got != 3 || !strings.Contains(last(bossTG.ID), "где мой месяц") {
+		t.Fatal(got, last(bossTG.ID))
+	}
+
+	list, all, err := Transactions(bg, 0)
+	if err != nil || all != 2 || len(list) != 1 || list[0].Charge != "c1" || list[0].Payer.ID != annTG.ID {
+		t.Fatal(list, all, err)
+	}
+	if err := Refund(bg, 5, "c1"); err != nil || w.bot.calls[len(w.bot.calls)-1]["telegram_payment_charge_id"] != "c1" {
+		t.Fatal(err)
+	}
+}

@@ -45,7 +45,7 @@ export interface Launch {
 // SettingsSection: a page of the Settings. 'admin' — Администрирование, the admins' own page; the sections after it
 // are its pages (an admin's only: the server refuses the others anyway)
 export type SettingsSection = 'interface' | 'player' | 'releases' | 'torrserver' | 'trackers' | 'tv' | 'radio' | 'ratings' | 'access' | 'telegram' | 'other'
-  | 'admin' | 'users' | 'sync' | 'tgbot' | 'brand' | 'analytics' | 'sites' | 'probewalk' | 'tvshared' | 'stations' | 'tuning'
+  | 'admin' | 'users' | 'sync' | 'tgbot' | 'brand' | 'analytics' | 'sites' | 'probewalk' | 'tvshared' | 'stations' | 'rent' | 'tuning'
 
 // Category: a catalog section of the side menu
 export type Category = 'movie' | 'tv' | 'cartoons' | 'anime'

@@ -1,0 +1,300 @@
+package telegram
+
+// Payments in Telegram Stars through the server's bot, and words to people, for a module that sells something
+// (modules/rent). The seller makes an order and gets a link that anybody may pay (a TV shows it as a QR code); the
+// bot asks the seller before the money is taken and tells it when it is. What the bot missed (a crash between the
+// two) the seller finds in Transactions.
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+// Payer: a person on Telegram who pays
+type Payer struct {
+	ID   int64
+	Name string
+}
+
+// Payment: Stars received
+type Payment struct {
+	Charge  string // Telegram's id of it: unique, needed to give it back
+	Payload string // the order's, as the seller named it
+	Stars   int
+	Payer   Payer
+	At      int64
+}
+
+// Offer: something a person may pay for from the chat
+type Offer struct {
+	Text string
+	Data string // the seller's name of it
+}
+
+// Seller: who the payments are for
+type Seller interface {
+	// Check: the order still stands ("" — it does; else why not, for the payer)
+	Check(ctx context.Context, payload string, stars int) string
+	// Paid: the money is here. Called again for the same Charge it changes nothing. text — for the payer.
+	Paid(ctx context.Context, p Payment) (text string, err error)
+	// Offers: what the bot says to /rent of a user ("" — the Telegram is nobody's), and what they may buy
+	Offers(ctx context.Context, user string) (string, []Offer)
+	// Order: a link to pay an offer
+	Order(ctx context.Context, user, data string) (link string, err error)
+	// Terms: what the bot says to /terms
+	Terms() string
+}
+
+var (
+	live   atomic.Pointer[Module]
+	seller atomic.Pointer[Seller]
+)
+
+// SetSeller: the module that sells through the bot
+func SetSeller(s Seller) { seller.Store(&s) }
+
+func theSeller() Seller {
+	if p := seller.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// ErrOff: the server has no bot, or it does not work now
+var ErrOff = errors.New("бот сервера в Telegram не работает")
+
+func liveAPI() (*Module, *botAPI, error) {
+	m := live.Load()
+	if m == nil {
+		return nil, nil, ErrOff
+	}
+	on, _ := m.on()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !on || m.api == nil {
+		return nil, nil, ErrOff
+	}
+	return m, m.api, nil
+}
+
+// On: the bot works
+func On() bool { _, _, err := liveAPI(); return err == nil }
+
+// Invoice: a link to pay so many Stars
+func Invoice(ctx context.Context, title, descr, payload string, stars int) (string, error) {
+	_, api, err := liveAPI()
+	if err != nil {
+		return "", err
+	}
+	var link string
+	err = api.call(ctx, "createInvoiceLink", map[string]any{"title": title, "description": descr, "payload": payload,
+		"provider_token": "", "currency": "XTR", "prices": []map[string]any{{"label": title, "amount": stars}}}, &link)
+	return link, err
+}
+
+// Refund gives a payment back
+func Refund(ctx context.Context, payer int64, charge string) error {
+	_, api, err := liveAPI()
+	if err != nil {
+		return err
+	}
+	return api.call(ctx, "refundStarPayment", map[string]any{"user_id": payer, "telegram_payment_charge_id": charge}, nil)
+}
+
+// Transactions: the bot's payments received, from the offset-th (the oldest are first); n — how many of all kinds
+// there were in the answer
+func Transactions(ctx context.Context, offset int) (list []Payment, n int, err error) {
+	_, api, err := liveAPI()
+	if err != nil {
+		return nil, 0, err
+	}
+	var out struct {
+		Transactions []struct {
+			ID     string `json:"id"`
+			Amount int    `json:"amount"`
+			Date   int64  `json:"date"`
+			Source *struct {
+				Type    string `json:"type"`
+				User    tgUser `json:"user"`
+				Payload string `json:"invoice_payload"`
+			} `json:"source"`
+		} `json:"transactions"`
+	}
+	if err := api.call(ctx, "getStarTransactions", map[string]any{"offset": offset, "limit": 100}, &out); err != nil {
+		return nil, 0, err
+	}
+	for _, t := range out.Transactions {
+		if t.Source != nil && t.Source.Type == "user" && t.Source.Payload != "" {
+			list = append(list, Payment{Charge: t.ID, Payload: t.Source.Payload, Stars: t.Amount,
+				Payer: Payer{t.Source.User.ID, t.Source.User.name()}, At: t.Date})
+		}
+	}
+	return list, len(out.Transactions), nil
+}
+
+// IDOf: the Telegram a user linked (0 — none)
+func IDOf(user string) int64 {
+	m := live.Load()
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if l := m.links[user]; l != nil {
+		return l.TG.ID
+	}
+	return 0
+}
+
+// Tell writes to a person, with what they may buy under it
+func Tell(ctx context.Context, id int64, text string, offers ...Offer) error {
+	_, api, err := liveAPI()
+	if err != nil {
+		return err
+	}
+	return sendOffers(ctx, api, id, text, offers)
+}
+
+// TellAdmins writes to the admins who linked their Telegram
+func TellAdmins(ctx context.Context, text string) {
+	m, api, err := liveAPI()
+	if err != nil {
+		return
+	}
+	m.mu.Lock()
+	chats := m.adminChats()
+	m.mu.Unlock()
+	for _, c := range chats {
+		m.say(ctx, api, c, text)
+	}
+}
+
+// sendOffers: a message with a button per offer, each on a row of its own
+func sendOffers(ctx context.Context, api *botAPI, chat int64, text string, offers []Offer) error {
+	in := map[string]any{"chat_id": chat, "text": text}
+	if len(offers) > 0 {
+		rows := [][]button{}
+		for _, o := range offers {
+			rows = append(rows, []button{{Text: o.Text, Data: "pay:" + o.Data}})
+		}
+		in["reply_markup"] = map[string]any{"inline_keyboard": rows}
+	}
+	return api.call(ctx, "sendMessage", in, nil)
+}
+
+func (m *Module) userOf(id int64) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.byTG[id]
+}
+
+// mayAsk: three questions an hour from one person at most: anybody may write to a bot
+func (m *Module) mayAsk(id int64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.asked == nil {
+		m.asked = map[int64][]time.Time{}
+	}
+	for k, list := range m.asked {
+		if list = slices.DeleteFunc(list, func(t time.Time) bool { return time.Since(t) > time.Hour }); len(list) == 0 {
+			delete(m.asked, k)
+		} else {
+			m.asked[k] = list
+		}
+	}
+	if len(m.asked[id]) >= 3 {
+		return false
+	}
+	m.asked[id] = append(m.asked[id], time.Now())
+	return true
+}
+
+// payCommand: /rent, /terms, /paysupport (Telegram asks a bot that takes Stars for the last two)
+func (m *Module) payCommand(ctx context.Context, api *botAPI, msg *tgMessage, text string) bool {
+	s := theSeller()
+	if s == nil {
+		return false
+	}
+	cmd, rest, _ := strings.Cut(text, " ")
+	switch cmd {
+	case "/rent":
+		words, offers := s.Offers(ctx, m.userOf(msg.From.ID))
+		if err := sendOffers(ctx, api, msg.Chat.ID, words, offers); err != nil {
+			m.log.Warn("telegram: send", "err", err)
+		}
+	case "/terms":
+		m.say(ctx, api, msg.Chat.ID, s.Terms())
+	case "/paysupport", "/support":
+		if rest = strings.TrimSpace(rest); rest == "" {
+			m.say(ctx, api, msg.Chat.ID, "Вопрос по оплате: напишите его в том же сообщении после команды, например:\n/paysupport оплатил, а аренда не началась\n\nЕго получит администратор. Поддержка Telegram по этим покупкам не помогает.")
+			return true
+		}
+		if r := []rune(rest); len(r) > 1500 {
+			rest = string(r[:1500])
+		}
+		if !m.mayAsk(msg.From.ID) {
+			m.say(ctx, api, msg.Chat.ID, "Вопросов уже несколько за час. Администратор их видит, подождите ответа.")
+			return true
+		}
+		who := msg.From.name() + ", id " + strconv.FormatInt(msg.From.ID, 10)
+		if u := m.userOf(msg.From.ID); u != "" {
+			who += ", пользователь " + u
+		}
+		TellAdmins(ctx, "Вопрос по оплате от "+who+":\n\n"+rest)
+		m.say(ctx, api, msg.Chat.ID, "Передал администратору.")
+	default:
+		return false
+	}
+	return true
+}
+
+// payButton: an offer's button in the chat — a link to pay it
+func (m *Module) payButton(ctx context.Context, api *botAPI, cb *tgCallback) {
+	s, user := theSeller(), m.userOf(cb.From.ID)
+	if s == nil || user == "" {
+		api.answer(ctx, cb.ID, "Сначала привяжите Telegram в настройках KinoGo")
+		return
+	}
+	link, err := s.Order(ctx, user, strings.TrimPrefix(cb.Data, "pay:"))
+	if err != nil {
+		api.answer(ctx, cb.ID, err.Error())
+		return
+	}
+	api.answer(ctx, cb.ID, "")
+	m.say(ctx, api, cb.From.ID, "Счёт для пользователя "+user+". Действует час.", button{Text: "Оплатить", URL: link})
+}
+
+func (m *Module) preCheckout(ctx context.Context, api *botAPI, q *tgPreCheckout) {
+	why := "Сейчас оплата не принимается."
+	if s := theSeller(); s != nil && q.Currency == "XTR" {
+		why = s.Check(ctx, q.Payload, q.Total)
+	}
+	in := map[string]any{"pre_checkout_query_id": q.ID, "ok": why == ""}
+	if why != "" {
+		in["error_message"] = why
+	}
+	if err := api.call(ctx, "answerPreCheckoutQuery", in, nil); err != nil {
+		m.log.Warn("telegram: pre-checkout", "err", err)
+	}
+}
+
+func (m *Module) paid(ctx context.Context, api *botAPI, msg *tgMessage) {
+	s := theSeller()
+	if s == nil || msg.Paid.Currency != "XTR" {
+		m.log.Error("telegram: a payment nobody takes", "charge", msg.Paid.Charge)
+		return
+	}
+	p := Payment{Charge: msg.Paid.Charge, Payload: msg.Paid.Payload, Stars: msg.Paid.Total,
+		Payer: Payer{msg.From.ID, msg.From.name()}, At: time.Now().Unix()}
+	text, err := s.Paid(ctx, p)
+	if err != nil {
+		m.log.Error("telegram: a payment not taken in", "charge", p.Charge, "err", err)
+		text = "Оплата получена, но зачислить её сразу не вышло. Попробуем ещё раз через несколько минут; если не получится — /paysupport."
+	}
+	m.say(ctx, api, msg.Chat.ID, text)
+}

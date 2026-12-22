@@ -131,11 +131,12 @@ type Module struct {
 	byTG     map[int64]string // Telegram id -> user
 	requests map[int64]*request
 	rejected map[int64]*rejectedMark
-	pre      map[string]*prelink // an admin's pre-links: by username, lower case
-	codes    map[string]*code    // by the code in the link
-	made     window              // codes made lately (newCode)
-	offsets  map[string]int64    // by the bot's id: the next update to ask for (those before it are handled)
-	ctx      context.Context     // the module's life
+	pre      map[string]*prelink   // an admin's pre-links: by username, lower case
+	codes    map[string]*code      // by the code in the link
+	made     window                // codes made lately (newCode)
+	asked    map[int64][]time.Time // questions about payments passed to the admins (pay.go)
+	offsets  map[string]int64      // by the bot's id: the next update to ask for (those before it are handled)
+	ctx      context.Context       // the module's life
 }
 
 func (m *Module) Manifest() core.Manifest {
@@ -153,6 +154,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	core.OnUserRenamed(m.renamed)
 	core.OnUserRemoved(m.removed)
 	m.routes(h.HTTP())
+	live.Store(m)
 	m.apply()
 	return nil
 }

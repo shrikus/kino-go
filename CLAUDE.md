@@ -39,8 +39,10 @@ Docs: [README.md](README.md), installation — [docs/install.md](docs/install.md
   (TMDB's lists and search through the master, the pictures), `trackers` (tracker drivers, the index, /dl links),
   `rank` (title parsing and release scoring), `watch` ("Watch"), `torrserver` (each user's TorrServer address, file
   picking, track parsing, releases' tracks kept, audio remux, the tracks walk — the client itself talks to
-  TorrServer), `iptv` (live TV playlists, shared ones streamed through the server), `radio`, `reactions`, `web`
+  TorrServer), `rent` (TorrServers the owner lends to users for a term), `iptv` (live TV playlists, shared ones streamed through the server), `radio`, `reactions`, `web`
   (serves the client). A KinoGo walks no site's catalog ([docs/modules.md](docs/modules.md)).
+- `gate/`, `cmd/ts-gate`, `install/ts-node` — the door of a rented TorrServer, on a machine of its own
+  ([docs/rent.md](docs/rent.md)).
 - `client/` — Preact + TypeScript + Vite: screens, remote navigation (`nav.ts`), player, settings.
 - `android/` — the Android TV app: a WebView with the client and the `AndroidJS` bridge to the box's player.
 - `tizen/` — the Samsung TV app: the client in a frame, AVPlay playing with its own player UI (`client/src/shell.ts`

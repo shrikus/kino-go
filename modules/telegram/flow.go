@@ -154,7 +154,14 @@ func (m *Module) handle(ctx context.Context, api *botAPI, u tgUpdate) {
 		if msg.Chat.Type != "private" || msg.From == nil || msg.From.IsBot {
 			return // groups and channels: not ours
 		}
+		if msg.Paid != nil {
+			m.paid(ctx, api, msg)
+			return
+		}
 		text := strings.TrimSpace(msg.Text)
+		if m.payCommand(ctx, api, msg, text) {
+			return
+		}
 		if text == "/start" || strings.HasPrefix(text, "/start ") {
 			m.start(ctx, api, *msg.From, msg.Chat.ID, strings.TrimSpace(strings.TrimPrefix(text, "/start")))
 			return
@@ -165,7 +172,13 @@ func (m *Module) handle(ctx context.Context, api *botAPI, u tgUpdate) {
 			m.answer(ctx, api, u.Callback)
 			return
 		}
+		if strings.HasPrefix(u.Callback.Data, "pay:") {
+			m.payButton(ctx, api, u.Callback)
+			return
+		}
 		m.button(ctx, api, u.Callback)
+	case u.PreCheckout != nil:
+		m.preCheckout(ctx, api, u.PreCheckout)
 	}
 }
 

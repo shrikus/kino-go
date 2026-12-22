@@ -1,0 +1,353 @@
+package gate
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const (
+	hashA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	hashB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	hashF = "ffffffffffffffffffffffffffffffffffffffff"
+)
+
+// fakeTS: a TorrServer that knows no users, as the real one
+type fakeTS struct {
+	mu    sync.Mutex
+	list  map[string]string // hash -> title
+	calls []string
+	hold  chan struct{} // streams wait on it
+	auth  bool          // a login reached it
+}
+
+func (f *fakeTS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.auth = f.auth || r.Header.Get("Authorization") != ""
+	f.mu.Unlock()
+	js := func(v any) { json.NewEncoder(w).Encode(v) }
+	one := func(h string) map[string]any {
+		return map[string]any{"hash": h, "title": f.list[h], "name": "name", "data": "x"}
+	}
+	switch {
+	case r.URL.Path == "/torrents":
+		var q map[string]any
+		json.NewDecoder(r.Body).Decode(&q)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.calls = append(f.calls, fmt.Sprint(q["action"], " ", q["hash"], q["link"]))
+		h, _ := q["hash"].(string)
+		switch q["action"] {
+		case "add":
+			h = magnetHash(q["link"].(string))
+			f.list[h] = fmt.Sprint(q["title"])
+			js(one(h))
+		case "get":
+			js(one(h))
+		case "rem":
+			delete(f.list, h)
+		case "list":
+			out := []any{}
+			for h := range f.list {
+				out = append(out, one(h))
+			}
+			js(out)
+		}
+	case r.URL.Path == "/torrent/upload":
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.list[hashF] = r.FormValue("title")
+		js(one(hashF))
+	case r.URL.Path == "/settings":
+		js(map[string]any{"CacheSize": 1, "SslKey": "secret"})
+	case strings.HasPrefix(r.URL.Path, "/stream"):
+		io.WriteString(w, "video")
+		w.(http.Flusher).Flush()
+		if f.hold != nil {
+			select {
+			case <-f.hold:
+			case <-r.Context().Done():
+			}
+		}
+	default:
+		io.WriteString(w, "MatriX.152")
+	}
+}
+
+func acc(login string) Account {
+	return Account{Login: login, Pass: hashPass("p-" + login), Until: time.Now().Unix() + 3600, Streams: 2, IPs: 2}
+}
+
+func setup(t *testing.T) (*Gate, *fakeTS) {
+	ts := &fakeTS{list: map[string]string{}}
+	up := httptest.NewServer(ts)
+	t.Cleanup(up.Close)
+	g, err := New(Config{Upstream: up.URL, Dir: t.TempDir()}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.setAccounts([]Account{acc("ann"), acc("bob")})
+	return g, ts
+}
+
+func req(user, ip, method, target, body string) *http.Request {
+	r := httptest.NewRequest(method, target, strings.NewReader(body))
+	r.RemoteAddr = ip + ":1000"
+	if user != "" {
+		r.SetBasicAuth(user, "p-"+user)
+	}
+	return r
+}
+
+func do(g *Gate, user, method, target, body string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, req(user, "8.8.8.8", method, target, body))
+	return w
+}
+
+func want(t *testing.T, w *httptest.ResponseRecorder, code int) {
+	t.Helper()
+	if w.Code != code {
+		t.Fatalf("HTTP %d, want %d: %s", w.Code, code, w.Body)
+	}
+}
+
+func add(t *testing.T, g *Gate, user, hash, title string) {
+	t.Helper()
+	want(t, do(g, user, "POST", "/torrents", `{"action":"add","link":"magnet:?xt=urn:btih:`+hash+`","title":"`+title+`"}`), 200)
+}
+
+func TestLogin(t *testing.T) {
+	g, ts := setup(t)
+	want(t, do(g, "", "GET", "/echo", ""), 401)
+	want(t, do(g, "eve", "GET", "/echo", ""), 401)
+	want(t, do(g, "ann", "GET", "/echo", ""), 200)
+	want(t, do(g, "", "OPTIONS", "/torrents", ""), 204)
+	if ts.auth {
+		t.Fatal("the viewer's login went to TorrServer")
+	}
+	old := acc("ann")
+	old.Until = time.Now().Unix() - 1
+	g.setAccounts([]Account{old})
+	want(t, do(g, "ann", "GET", "/echo", ""), 402)
+	for range maxTries {
+		do(g, "eve", "GET", "/echo", "")
+	}
+	want(t, do(g, "eve", "GET", "/echo", ""), 429)
+}
+
+func TestApart(t *testing.T) {
+	g, ts := setup(t)
+	add(t, g, "ann", hashA, "Ann's")
+	add(t, g, "ann", hashB, "Ann's")
+	add(t, g, "bob", hashB, "Bob's")
+	var list []map[string]any
+	json.Unmarshal(do(g, "bob", "POST", "/torrents", `{"action":"list"}`).Body.Bytes(), &list)
+	if len(list) != 1 || list[0]["hash"] != hashB || list[0]["title"] != "Bob's" || list[0]["data"] != nil {
+		t.Fatalf("bob's list: %v", list)
+	}
+	for _, x := range [][3]string{
+		{"POST", "/torrents", `{"action":"get","hash":"` + hashA + `"}`}, {"POST", "/torrents", `{"action":"rem","hash":"` + hashA + `"}`},
+		{"POST", "/cache", `{"action":"get","hash":"` + hashA + `"}`}, {"GET", "/ffp/" + hashA + "/1", ""}, {"GET", "/play/" + hashA + "/1", ""},
+		{"GET", "/stream/x.mkv?link=" + hashA + "&index=1&play", ""}, {"GET", "/stream?link=magnet:?xt=urn:btih:" + hashA + "&index=1&play", ""},
+		{"GET", "/stream?link=http://torrserver/x.torrent&play", ""}, {"GET", "/shutdown", ""}, {"GET", "/playlistall/all.m3u", ""},
+		{"POST", "/waf", "{}"}, {"GET", "/", ""}, {"GET", "/ffp/" + hashB + "/../../shutdown", ""},
+	} {
+		want(t, do(g, "bob", x[0], x[1], x[2]), 404)
+	}
+	want(t, do(g, "bob", "POST", "/torrents", `{"action":"rem","hash":"`+hashB+`"}`), 200)
+	if _, ok := ts.list[hashB]; !ok {
+		t.Fatal("bob removed what ann still has")
+	}
+	want(t, do(g, "ann", "POST", "/torrents", `{"action":"wipe"}`), 200)
+	if len(ts.list) != 0 {
+		t.Fatalf("left on TorrServer: %v", ts.list)
+	}
+}
+
+func TestSettings(t *testing.T) {
+	g, _ := setup(t)
+	w := do(g, "ann", "POST", "/settings", `{"action":"get"}`)
+	if want(t, w, 200); strings.Contains(w.Body.String(), "secret") || !strings.Contains(w.Body.String(), "CacheSize") {
+		t.Fatal(w.Body)
+	}
+	want(t, do(g, "ann", "POST", "/settings", `{"action":"set","sets":{}}`), 403)
+	want(t, do(g, "ann", "POST", "/settings", `{"action":"def"}`), 403)
+}
+
+func TestStreams(t *testing.T) {
+	g, ts := setup(t)
+	ts.hold = make(chan struct{})
+	add(t, g, "ann", hashA, "")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = r.Header.Get("X-Test-IP") + ":1"
+		g.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	play := func(ip string, id int) *http.Response {
+		r, _ := http.NewRequest("GET", fmt.Sprintf("%s/stream/a.mkv?link=%s&index=%d&play", srv.URL, hashA, id), nil)
+		r.SetBasicAuth("ann", "p-ann")
+		r.Header.Set("X-Test-IP", ip)
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { res.Body.Close() })
+		return res
+	}
+	first := play("1.1.1.1", 1)
+	if first.StatusCode != 200 || play("1.1.1.1", 1).StatusCode != 200 { // the same video's second connection
+		t.Fatal("one video")
+	}
+	if play("2.2.2.2", 1).StatusCode != 200 {
+		t.Fatal("the second device")
+	}
+	if c := play("1.1.1.1", 2).StatusCode; c != 429 {
+		t.Fatalf("a third video: %d", c)
+	}
+	if v, u := g.live.counts(); v != 2 || u != 1 {
+		t.Fatal(v, u)
+	}
+	g.setAccounts(nil) // the account ended by the admin: its streams end
+	done := make(chan struct{})
+	go func() { io.Copy(io.Discard, first.Body); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream of an ended account goes on")
+	}
+	for i := 0; ; i++ {
+		if v, _ := g.live.counts(); v == 0 {
+			break
+		} else if i > 100 {
+			t.Fatal("places not given back")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	a := acc("ann")
+	a.IPs, a.Streams = 1, 5
+	if _, why := g.live.open(video{"ann", "1.1.1.1", hashA, "1"}, a, func() {}); why != "" {
+		t.Fatal(why)
+	}
+	if _, why := g.live.open(video{"ann", "2.2.2.2", hashA, "1"}, a, func() {}); why == "" {
+		t.Fatal("a second address let in")
+	}
+}
+
+const (
+	public  = "d8:announce3:udp4:infod6:lengthi5e4:name1:a12:piece lengthi1e6:pieces0:ee"
+	private = "d8:announce3:udp4:infod6:lengthi5e4:name1:a12:piece lengthi1e6:pieces0:7:privatei1eee"
+)
+
+func TestTorrentFiles(t *testing.T) {
+	g, ts := setup(t)
+	files := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/public":
+			io.WriteString(w, public)
+		case "/private":
+			io.WriteString(w, private)
+		case "/magnet":
+			w.Header().Set("Location", "magnet:?xt=urn:btih:"+hashA)
+			w.WriteHeader(302)
+		default:
+			io.WriteString(w, "<html>")
+		}
+	}))
+	defer files.Close()
+	link := func(p string) string { return `{"action":"add","title":"T","link":"` + files.URL + p + `"}` }
+	w := do(g, "ann", "POST", "/torrents", link("/public"))
+	if want(t, w, 400); !strings.Contains(w.Body.String(), "домашн") {
+		t.Fatalf("a loopback address fetched: %s", w.Body)
+	}
+	g.fetch = fetcher(nil)
+	want(t, do(g, "ann", "POST", "/torrents", link("/public")), 200)
+	want(t, do(g, "ann", "POST", "/torrents", link("/magnet")), 200)
+	if !g.own.has("ann", hashF) || !g.own.has("ann", hashA) {
+		t.Fatal("not noted as hers")
+	}
+	w = do(g, "ann", "POST", "/torrents", link("/private"))
+	if want(t, w, 400); !strings.Contains(w.Body.String(), "закрытого трекера") {
+		t.Fatal(w.Body)
+	}
+	want(t, do(g, "ann", "POST", "/torrents", link("/html")), 400)
+	ts.mu.Lock()
+	n := len(ts.list)
+	ts.mu.Unlock()
+	if n != 2 {
+		t.Fatal(n)
+	}
+	var b strings.Builder
+	mw := multipart.NewWriter(&b)
+	f, _ := mw.CreateFormFile("file", "x")
+	io.WriteString(f, private)
+	mw.Close()
+	r := req("bob", "8.8.8.8", "POST", "/torrent/upload", b.String())
+	r.Header.Set("Content-Type", mw.FormDataContentType())
+	rec := httptest.NewRecorder()
+	g.ServeHTTP(rec, r)
+	want(t, rec, 400)
+}
+
+func TestPlace(t *testing.T) {
+	if place("2001:db8:1:2:aaaa::1") != place("2001:db8:1:2:bbbb::2") || place("2001:db8:1:2::1") == place("2001:db8:1:3::1") || place("8.8.8.8") != "8.8.8.8" {
+		t.Fatal("an IPv6 home is one place, an IPv4 address is one")
+	}
+}
+
+func TestMagnet(t *testing.T) {
+	m, h := cleanMagnet("magnet:?xt=urn:btih:" + strings.ToUpper(hashA) + "&dn=A+b&ws=http://10.0.0.1/&xs=http://x.y/&tr=" +
+		url.QueryEscape("http://torrserver:8090/shutdown") + "&tr=" + url.QueryEscape("http://127.0.0.1/a") + "&tr=" + url.QueryEscape("udp://t.example.org:1/ann"))
+	if h != hashA || strings.Contains(m, "ws=") || strings.Contains(m, "xs=") || strings.Contains(m, "8090") || strings.Contains(m, "127.0") || !strings.Contains(m, "t.example.org") {
+		t.Fatal(m)
+	}
+}
+
+func FuzzBencode(f *testing.F) {
+	f.Add([]byte(public))
+	f.Add([]byte("d4:infod4:name1:a"))
+	f.Fuzz(func(t *testing.T, b []byte) { checkTorrent(b) })
+}
+
+func TestSync(t *testing.T) {
+	g, _ := setup(t)
+	answer := `{"accounts":[]}`
+	kino := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer k" {
+			w.WriteHeader(401)
+			return
+		}
+		io.WriteString(w, answer)
+	}))
+	defer kino.Close()
+	g.cfg.Kino = kino.URL
+	if g.sync(context.Background(), Report{}) == nil || len(g.accs) != 2 {
+		t.Fatal("a refusal must leave the accounts")
+	}
+	g.cfg.Key = "k"
+	answer = `{}`
+	if g.sync(context.Background(), Report{}) == nil || len(g.accs) != 2 {
+		t.Fatal("an answer without accounts must leave them")
+	}
+	b, _ := json.Marshal(map[string]any{"accounts": []Account{acc("eve")}})
+	answer = string(b)
+	if err := g.sync(context.Background(), Report{}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := New(g.cfg, g.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, do(again, "eve", "GET", "/echo", ""), 200) // kept over a restart
+	want(t, do(again, "ann", "GET", "/echo", ""), 401)
+}

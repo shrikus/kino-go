@@ -140,8 +140,8 @@ func (m *Module) localOf(ctx context.Context, name string, owner bool) local {
 	return l
 }
 
-// confOf: ctx's user's TorrServer (URL "" — none)
-func (m *Module) confOf(ctx context.Context) conf {
+// ownConf: ctx's user's own TorrServer (URL "" — none); the one in use may be a rented one (rented.go)
+func (m *Module) ownConf(ctx context.Context) conf {
 	name, owner := whose(ctx)
 	l := m.localOf(ctx, name, owner)
 	c := conf{URL: l.URL, Public: l.PublicURL, SaveDB: l.SaveDB}
@@ -174,7 +174,7 @@ func (m *Module) confOf(ctx context.Context) conf {
 func (m *Module) settingsView(ctx context.Context) map[string]any {
 	name, owner := whose(ctx)
 	l := m.localOf(ctx, name, owner)
-	c := m.confOf(ctx)
+	c := m.ownConf(ctx)
 	out := map[string]any{"url": c.URL, "save_db": c.SaveDB, "public_url": l.PublicURL, "user": c.User,
 		"has_password": c.Password != ""}
 	if owner {
@@ -182,6 +182,9 @@ func (m *Module) settingsView(ctx context.Context) map[string]any {
 	}
 	if b := c.Backup; b != nil {
 		out["backup_url"], out["backup_public_url"], out["backup_user"], out["backup_has_password"] = b.URL, b.Public, b.User, b.Password != ""
+	}
+	if x := rentedOf(ctx, name); x != nil {
+		out["rented"] = x.Name // in use instead of the address above
 	}
 	return out
 }
@@ -276,7 +279,7 @@ func (m *Module) handleSetSettings(w http.ResponseWriter, r *http.Request) {
 		next.PublicURL = pub
 	}
 	if req.User != nil || req.Pass != nil {
-		c := m.confOf(ctx)
+		c := m.ownConf(ctx)
 		next.Login, next.User, next.Password = true, c.User, c.Password
 		if req.User != nil {
 			next.User = strings.TrimSpace(*req.User)

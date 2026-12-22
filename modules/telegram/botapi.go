@@ -53,6 +53,24 @@ type tgMessage struct {
 	From *tgUser `json:"from"`
 	Chat tgChat  `json:"chat"`
 	Text string  `json:"text"`
+	Paid *tgPaid `json:"successful_payment"`
+}
+
+// tgPaid: a payment that went through (Stars: currency XTR)
+type tgPaid struct {
+	Currency string `json:"currency"`
+	Total    int    `json:"total_amount"`
+	Payload  string `json:"invoice_payload"`
+	Charge   string `json:"telegram_payment_charge_id"`
+}
+
+// tgPreCheckout: Telegram asks, before it takes the money, whether the invoice still stands (10 s to answer)
+type tgPreCheckout struct {
+	ID       string `json:"id"`
+	From     tgUser `json:"from"`
+	Currency string `json:"currency"`
+	Total    int    `json:"total_amount"`
+	Payload  string `json:"invoice_payload"`
 }
 
 type tgCallback struct {
@@ -66,12 +84,15 @@ type tgUpdate struct {
 	ID       int64       `json:"update_id"`
 	Message  *tgMessage  `json:"message"`
 	Callback *tgCallback `json:"callback_query"`
+
+	PreCheckout *tgPreCheckout `json:"pre_checkout_query"`
 }
 
 // button: an inline keyboard's button
 type button struct {
 	Text string `json:"text"`
-	Data string `json:"callback_data"`
+	Data string `json:"callback_data,omitempty"`
+	URL  string `json:"url,omitempty"` // instead of Data: opens it
 }
 
 // call makes one Bot API call; out gets its result
@@ -141,7 +162,7 @@ func (b *botAPI) getMe(ctx context.Context) (tgUser, error) {
 func (b *botAPI) updates(ctx context.Context, offset int64, wait time.Duration) ([]tgUpdate, error) {
 	var u []tgUpdate
 	err := b.call(ctx, "getUpdates", map[string]any{"offset": offset, "timeout": int(wait.Seconds()),
-		"allowed_updates": []string{"message", "callback_query"}}, &u)
+		"allowed_updates": []string{"message", "callback_query", "pre_checkout_query"}}, &u)
 	return u, err
 }
 

@@ -27,6 +27,7 @@ type fakeBot struct {
 	edits   []string
 	answers []string
 	next    int64
+	calls   []map[string]any // the payment methods called, with "method"
 }
 
 type sent struct {
@@ -69,6 +70,17 @@ func (f *fakeBot) serve(t *testing.T) *httptest.Server {
 			f.sent = append(f.sent, sent{Chat: int64(in["chat_id"].(float64)), Text: in["text"].(string), Buttons: n})
 			f.next++
 			res = map[string]any{"message_id": f.next, "chat": map[string]any{"id": in["chat_id"], "type": "private"}}
+		case "answerPreCheckoutQuery", "createInvoiceLink", "refundStarPayment":
+			in["method"] = method
+			f.calls = append(f.calls, in)
+			if method == "createInvoiceLink" {
+				res = "https://t.me/$invoice"
+			}
+		case "getStarTransactions":
+			res = map[string]any{"transactions": []any{
+				map[string]any{"id": "c1", "amount": 100, "date": 5, "source": map[string]any{"type": "user", "user": annTG, "invoice_payload": "rent:1"}},
+				map[string]any{"id": "c1", "amount": 100, "date": 6, "receiver": map[string]any{"type": "user", "user": annTG}}, // given back
+			}}
 		case "editMessageText":
 			f.edits = append(f.edits, in["text"].(string))
 		case "answerCallbackQuery":

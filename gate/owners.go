@@ -1,0 +1,161 @@
+package gate
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// maxOwned: torrents one account keeps in its list; the longest unused goes first
+const maxOwned = 200
+
+// owned: a torrent as one account added it (its title and poster are theirs, whatever TorrServer keeps)
+type owned struct {
+	Title  string `json:"title,omitempty"`
+	Poster string `json:"poster,omitempty"`
+	Used   int64  `json:"used"`
+}
+
+// owners: which account added which torrent, kept in a file
+type owners struct {
+	mu    sync.Mutex
+	path  string
+	m     map[string]map[string]owned // login -> hash
+	dirty bool
+}
+
+func loadOwners(path string) (*owners, error) {
+	o := &owners{path: path, m: map[string]map[string]owned{}}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return o, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return o, json.Unmarshal(b, &o.m)
+}
+
+// writeFile: whole or not at all
+func writeFile(path string, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path+".tmp", b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
+}
+
+func (o *owners) save() error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !o.dirty {
+		return nil
+	}
+	if err := writeFile(o.path, o.m); err != nil {
+		return err
+	}
+	o.dirty = false
+	return nil
+}
+
+func (o *owners) add(login, hash, title, poster string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	l := o.m[login]
+	if l == nil {
+		l = map[string]owned{}
+		o.m[login] = l
+	}
+	l[hash] = owned{Title: title, Poster: poster, Used: time.Now().Unix()}
+	for len(l) > maxOwned {
+		oldest, at := "", int64(0)
+		for h, x := range l {
+			if h != hash && (oldest == "" || x.Used < at) {
+				oldest, at = h, x.Used
+			}
+		}
+		delete(l, oldest)
+	}
+	o.dirty = true
+}
+
+// has: the account added it (and uses it now)
+func (o *owners) has(login, hash string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	x, ok := o.m[login][hash]
+	if ok && time.Now().Unix()-x.Used > 600 {
+		x.Used = time.Now().Unix()
+		o.m[login][hash] = x
+		o.dirty = true
+	}
+	return ok
+}
+
+func (o *owners) of(login string) map[string]owned {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	out := make(map[string]owned, len(o.m[login]))
+	for h, x := range o.m[login] {
+		out[h] = x
+	}
+	return out
+}
+
+func (o *owners) set(login, hash, title, poster string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if x, ok := o.m[login][hash]; ok {
+		x.Title, x.Poster = title, poster
+		o.m[login][hash] = x
+		o.dirty = true
+	}
+}
+
+// remove: no longer theirs; others: somebody else still has it
+func (o *owners) remove(login, hash string) (others bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if _, ok := o.m[login][hash]; ok {
+		delete(o.m[login], hash)
+		o.dirty = true
+	}
+	return o.sharedLocked(login, hash)
+}
+
+// shared: somebody else has it too
+func (o *owners) shared(login, hash string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.sharedLocked(login, hash)
+}
+
+func (o *owners) sharedLocked(login, hash string) bool {
+	for l, hs := range o.m {
+		if _, ok := hs[hash]; ok && l != login {
+			return true
+		}
+	}
+	return false
+}
+
+// keep: the accounts that are gone take their lists with them
+func (o *owners) keep(login func(string) bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for l := range o.m {
+		if !login(l) {
+			delete(o.m, l)
+			o.dirty = true
+		}
+	}
+}
