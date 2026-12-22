@@ -150,8 +150,9 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		if r.Header.Get("Authorization") != "" {
 			g.fails.fail(ip)
+		} else { // a login that does not fit (its term is over) is not asked for again: a browser would show its window
+			h.Set("WWW-Authenticate", `Basic realm="TorrServer"`)
 		}
-		h.Set("WWW-Authenticate", `Basic realm="TorrServer"`)
 		fail(w, http.StatusUnauthorized, "нужны логин и пароль")
 		return
 	}

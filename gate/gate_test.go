@@ -131,6 +131,9 @@ func TestLogin(t *testing.T) {
 	g, ts := setup(t)
 	want(t, do(g, "", "GET", "/echo", ""), 401)
 	want(t, do(g, "eve", "GET", "/echo", ""), 401)
+	if do(g, "", "GET", "/echo", "").Header().Get("WWW-Authenticate") == "" || do(g, "eve", "GET", "/echo", "").Header().Get("WWW-Authenticate") != "" {
+		t.Fatal("a login is asked for once: a player needs it, a second time a browser shows its window")
+	}
 	want(t, do(g, "ann", "GET", "/echo", ""), 200)
 	want(t, do(g, "", "OPTIONS", "/torrents", ""), 204)
 	if ts.auth {

@@ -128,12 +128,14 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
           </>
         ) : null}
         <div class="ucard__label">TorrServer</div>
-        <button class={'ucard__ts' + (tsOf[u.name] && !tsOf[u.name].url ? ' ucard__ts--none' : '')} data-f tabIndex={-1} onClick={() => setTsEdit(u)}>
-          <span class="ucard__lend-title">{!tsOf[u.name] ? 'Загрузка…' : tsOf[u.name].url
+        <button class={'ucard__ts' + (tsOf[u.name] && !tsOf[u.name].url && !tsOf[u.name].rented ? ' ucard__ts--none' : '')} data-f tabIndex={-1} onClick={() => setTsEdit(u)}>
+          <span class="ucard__lend-title">{!tsOf[u.name] ? 'Загрузка…' : tsOf[u.name].rented ? 'Арендован: ' + tsOf[u.name].rented : tsOf[u.name].url
             ? tsOf[u.name].url + (u.owner && tsOf[u.name].url === tsOf[u.name].default_url ? ' (из конфига)' : '')
             : 'Не задан'}</span>
           <span class="ucard__lend-note">
-            {tsOf[u.name]?.url
+            {tsOf[u.name]?.rented
+              ? (tsOf[u.name].url ? 'Его собственный: ' + tsOf[u.name].url : 'Своего нет, нажмите, чтобы задать') + '. Срок: Администрирование → Аренда TorrServer'
+              : tsOf[u.name]?.url
               ? 'На всех его устройствах, где не задан свой' + (tsOf[u.name].backup_url ? ' · запасной: ' + tsOf[u.name].backup_url : '')
               : 'Без него «Смотреть» не работает на его устройствах, где не задан свой. Нажмите, чтобы задать'}
           </span>
@@ -221,7 +223,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
         {list.users.map((u) => {
           const t = tsOf[u.name]
           const meta = [
-            'TorrServer: ' + (!t ? '…' : t.url || 'не задан'),
+            'TorrServer: ' + (!t ? '…' : t.rented ? 'арендован (' + t.rented + ')' : t.url || 'не задан'),
             u.kids ? 'до ' + (u.age ?? 12) + '+' : '',
             lend[u.name] ? 'делится аккаунтами' : '',
             tgOf(u.name)?.text ? 'Telegram: ' + tgOf(u.name)!.text : '',

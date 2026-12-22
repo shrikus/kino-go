@@ -182,6 +182,7 @@ func (m *Module) handleTry(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	m.await(r.Context(), v.Name)
 	m.handleMe(w, r)
 }
 
@@ -323,6 +324,9 @@ func (m *Module) handleOrderState(w http.ResponseWriter, r *http.Request) {
 	if err != nil || o.User != v.Name {
 		fail(w, http.StatusNotFound, "нет такого счёта")
 		return
+	}
+	if o.Paid > 0 {
+		m.await(r.Context(), v.Name) // «оплачено» — when it works already
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	core.WriteJSON(w, 200, map[string]any{"paid": o.Paid > 0})

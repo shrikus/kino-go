@@ -94,6 +94,8 @@ func TestRent(t *testing.T) {
 		t.Fatal("chosen by hand")
 	}
 	pass := x.Password
+	defer func(d time.Duration) { awaitFor = d }(awaitFor)
+	awaitFor = 0
 	if call(t, m.handleSetMe, ann, nil, `{"new_password":true}`, "", 200)["password"] == pass {
 		t.Fatal("the same password")
 	}

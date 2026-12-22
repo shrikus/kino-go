@@ -16,7 +16,7 @@ import (
 	"kino-go/core"
 )
 
-const syncEvery = 20 * time.Second
+const syncEvery = 5 * time.Second // KinoGo sends a user here once we know them
 
 // Report: what the gate tells KinoGo of itself (modules/rent keeps it)
 type Report struct {

@@ -100,6 +100,35 @@ func TestSale(t *testing.T) {
 	}
 }
 
+// a new login is given out once the servers know it: before that they would ask for a password
+func TestReady(t *testing.T) {
+	m, _ := shop(t)
+	ctx, ann := context.Background(), core.Viewer{Name: "ann"}
+	s := m.servers[1]
+	s.key = sum("k")
+	m.servers[1] = s
+	sync := func() { call(t, m.handleSync, core.Viewer{}, nil, `{"up":true}`, "k", 200) }
+	was := awaitFor
+	t.Cleanup(func() { awaitFor = was })
+	sync()
+	awaitFor = 300 * time.Millisecond
+	call(t, m.handleTry, ann, nil, "", "", 200)
+	if m.rented(ctx, "ann") != nil {
+		t.Fatal("sent to a server that does not know her")
+	}
+	sync()
+	if m.rented(ctx, "ann") == nil {
+		t.Fatal("known, and not sent")
+	}
+	awaitFor = 10 * time.Second
+	go func() { time.Sleep(400 * time.Millisecond); sync() }()
+	start := time.Now()
+	call(t, m.handleSetMe, ann, nil, `{"new_password":true}`, "", 200)
+	if d := time.Since(start); d < 300*time.Millisecond || d > 5*time.Second || m.rented(ctx, "ann") == nil {
+		t.Fatal("answered when the new password works", d)
+	}
+}
+
 func TestSeats(t *testing.T) {
 	m, _ := shop(t)
 	m.sale.Seats = 1

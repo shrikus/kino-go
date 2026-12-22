@@ -51,9 +51,12 @@ const (
 	defStreams = 3
 	defIPs     = 3
 	maxDays    = 3660
-	// aliveFor: a server that did not report for longer is not given (a gate reports every 20 s)
+	// aliveFor: a server that did not report for longer is not given (a gate reports every 5 s)
 	aliveFor = 90 * time.Second
 )
+
+// awaitFor: a new login reaches the gates in 5 s, when they are there
+var awaitFor = 12 * time.Second
 
 const schema = `
 CREATE TABLE IF NOT EXISTS rent_servers (
@@ -116,7 +119,8 @@ type Module struct {
 	mu      sync.Mutex // the state below; the tables follow it
 	servers map[int64]server
 	terms   map[string]term
-	seen    map[int64]seen // the reports: not kept over a restart
+	seen    map[int64]seen              // the reports: not kept over a restart
+	known   map[int64]map[string]string // the accounts each gate took last: login -> sum(password)
 	started time.Time
 
 	sale      sale
@@ -168,6 +172,7 @@ func (m *Module) open(ctx context.Context, store *core.Store, log *slog.Logger) 
 	m.db, m.store, m.log, m.started = db, store, log, time.Now()
 	m.certs, m.downSince = map[int64]cert{}, map[int64]down{}
 	m.servers, m.terms, m.seen = map[int64]server{}, map[string]term{}, map[int64]seen{}
+	m.known = map[int64]map[string]string{}
 	err := core.Migrate(ctx, db, "kino.db", "rent", []core.Migration{{Version: 1, Name: "servers and terms",
 		Up: func(ctx context.Context, q core.Execer) error { _, err := q.ExecContext(ctx, schema); return err }},
 		{Version: 2, Name: "the sale: orders, payments, tries", Up: func(ctx context.Context, q core.Execer) error {
@@ -329,11 +334,40 @@ func (m *Module) place(ctx context.Context, t term) (main, backup *server) {
 }
 
 // rented: torrserver's question — the user's rented server in use now (nil: none)
+// ready (m.mu held): every gate at work took the term's login. Before that a server knows nobody by it and would ask for
+// a password. A gate not heard since our own start knew it before.
+func (m *Module) ready(t term) bool {
+	for id := range m.servers {
+		if k := m.known[id]; k != nil && m.alive(id) && k[t.login] != sum(t.password) {
+			return false
+		}
+	}
+	return true
+}
+
+// await: until the user's login is taken by the servers, for a while at most
+func (m *Module) await(ctx context.Context, user string) {
+	for stop := time.Now().Add(awaitFor); time.Now().Before(stop); {
+		m.mu.Lock()
+		t, ok := m.terms[user]
+		done := !ok || !t.active() || m.ready(t)
+		m.mu.Unlock()
+		if done {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
 func (m *Module) rented(ctx context.Context, user string) *torrserver.Rented {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t, ok := m.terms[user]
-	if !ok || !t.active() || !t.Use {
+	if !ok || !t.active() || !t.Use || !m.ready(t) {
 		return nil
 	}
 	s, b := m.place(ctx, t)
@@ -484,6 +518,9 @@ func (m *Module) handleSetMe(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if req.New {
+		m.await(r.Context(), v.Name)
+	}
 	m.handleMe(w, r)
 }
 
@@ -624,6 +661,7 @@ func (m *Module) handleDropServer(w http.ResponseWriter, r *http.Request) {
 	}
 	delete(m.servers, id)
 	delete(m.seen, id)
+	delete(m.known, id)
 	delete(m.certs, id)
 	delete(m.downSince, id)
 	core.WriteJSON(w, 200, map[string]any{})
@@ -706,14 +744,16 @@ func (m *Module) handleSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.seen[id] = seen{time.Now(), rep}
-	list := []gate.Account{}
+	list, known := []gate.Account{}, map[string]string{}
 	if m.servers[id].On {
 		for _, t := range m.terms {
 			if t.active() {
 				list = append(list, gate.Account{Login: t.login, Pass: sum(t.password), Until: t.Until, Streams: t.Streams, IPs: t.IPs})
+				known[t.login] = sum(t.password)
 			}
 		}
 	}
+	m.known[id] = known
 	sort.Slice(list, func(i, j int) bool { return list[i].Login < list[j].Login })
 	core.WriteJSON(w, 200, map[string]any{"accounts": list})
 }
