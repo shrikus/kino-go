@@ -32,6 +32,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"regexp"
 	"sort"
@@ -206,6 +207,14 @@ func (a *Auth) imgHighOnce(ctx context.Context) {
 	a.store.SetKV(ctx, mark, []byte("1"))
 }
 
+// copied: the record with a Users map of its own (dev.mu held): one shared with the list would be read while another
+// request writes it, which ends the whole process
+func (d *Device) copied() Device {
+	c := *d
+	c.Users = maps.Clone(d.Users)
+	return c
+}
+
 func (a *Auth) saveDevice(ctx context.Context, d *Device) {
 	b, _ := json.Marshal(d)
 	a.store.SetKV(ctx, "device/"+d.ID, b)
@@ -216,7 +225,7 @@ func (a *Auth) device(id string) *Device {
 	a.dev.mu.Lock()
 	defer a.dev.mu.Unlock()
 	if d := a.dev.list[id]; d != nil {
-		c := *d
+		c := d.copied()
 		return &c
 	}
 	return nil
@@ -244,7 +253,7 @@ func (a *Auth) touch(r *http.Request, id, user string) {
 	d.IP = ClientIP(r)
 	d.Seen = now.Unix()
 	d.Users[user] = now.Unix()
-	c := *d
+	c := d.copied()
 	a.dev.mu.Unlock()
 	a.saveDevice(r.Context(), &c)
 }
@@ -258,7 +267,7 @@ func (a *Auth) changeDevice(ctx context.Context, id string, fn func(d *Device)) 
 		a.dev.list[id] = d
 	}
 	fn(d)
-	c := *d
+	c := d.copied()
 	a.dev.mu.Unlock()
 	a.saveDevice(ctx, &c)
 	return &c
@@ -286,7 +295,7 @@ func (a *Auth) devicesOf(user string, all bool) []Device {
 	var out []Device
 	for _, d := range a.dev.list {
 		if (all && len(d.Users) > 0) || d.Users[user] != 0 {
-			out = append(out, *d)
+			out = append(out, d.copied())
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Seen > out[j].Seen })

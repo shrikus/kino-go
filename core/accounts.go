@@ -152,6 +152,8 @@ func (x *Accounts) DeviceName(r *http.Request) string { return autoName(r.UserAg
 // Only the very user Create made under that name goes (its key matched): a user of the same name made otherwise —
 // by an admin, after this one was gone — stays.
 func (x *Accounts) Discard(ctx context.Context, name string) error {
+	x.a.saveMu.Lock()
+	defer x.a.saveMu.Unlock()
 	x.a.mu.Lock()
 	u := x.a.users[name]
 	key, made := x.a.made[name]

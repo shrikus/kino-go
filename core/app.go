@@ -92,6 +92,7 @@ func New(ctx context.Context, cfg *Config, log *slog.Logger) (*App, error) {
 	}
 	a.auth = newAuth(&Store{DB: db, Dir: cfg.DataDir, ns: "core.auth"}, log.With("part", "auth"))
 	a.auth.public = cfg.PublicURL
+	setOwnSite(cfg.Listen, cfg.PublicURL, a.auth.siteNames)
 	a.coreRoutes()
 	a.jobs.Every("cache-sweep", 10*time.Minute, time.Minute, c.Sweep)
 	a.initModules(ctx)

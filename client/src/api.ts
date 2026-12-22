@@ -521,6 +521,7 @@ export interface TgPerson { id: number; username: string; name: string }
 export interface TgAdmin {
   enabled: boolean
   token: boolean // a token is saved (the token itself never comes back)
+  auto: boolean // new people are let in without an admin
   bot: string // the bot's @username, once Telegram answered
   error: string
   requests: (TgPerson & { at: number })[]
@@ -644,7 +645,7 @@ export const api = {
   pairStart: (pin?: string) => post<{ code: string; token: string; expires: number }>('/api/auth/pair', pin ? { pin } : {}),
   pairPoll: (token: string) => get<{ state: 'wait' | 'ok' | 'gone' }>('/api/auth/pair/' + token, false),
   // Telegram (modules/telegram): the login through the server's own bot, a user's link, the admin's part
-  tgState: () => get<{ on: boolean; bot: string }>('/api/auth/telegram', false),
+  tgState: () => get<{ on: boolean; bot: string; auto?: boolean }>('/api/auth/telegram', false),
   tgLoginStart: (pin?: string) => post<TgCode>('/api/auth/telegram', pin ? { pin } : {}),
   tgLoginPoll: (token: string) => get<{ state: TgState }>('/api/auth/telegram/' + token, false),
   tgMe: () => get<{ on: boolean; bot: string; linked: TgPerson | null }>('/m/telegram/me', false),
@@ -652,7 +653,7 @@ export const api = {
   tgLinkPoll: (token: string) => get<{ state: TgState }>('/m/telegram/link/' + token, false),
   tgUnlink: () => post<{}>('/m/telegram/unlink', {}),
   tgAdmin: () => get<TgAdmin>('/m/telegram/admin', false),
-  tgSetAdmin: (body: { enabled?: boolean; token?: string }) => post<TgAdmin>('/m/telegram/admin', body),
+  tgSetAdmin: (body: { enabled?: boolean; token?: string; auto?: boolean }) => post<TgAdmin>('/m/telegram/admin', body),
   // an existing account's Telegram, by an admin: a numeric id (linked now), @username (on its first Start), '' (none)
   tgSetUser: (user: string, telegram: string) => post<TgAdmin>('/m/telegram/users/' + encodeURIComponent(user), { telegram }),
   tgDecide: (id: number, action: 'approve' | 'reject' | 'clear') => post<TgAdmin>('/m/telegram/requests/' + id, { action }),

@@ -52,7 +52,10 @@ func (m *Module) startURL(c string) string {
 // handleState: the login screen asks whether to offer the bot
 func (m *Module) handleState(w http.ResponseWriter, r *http.Request) {
 	on, bot := m.on()
-	core.WriteJSON(w, 200, map[string]any{"on": on, "bot": bot})
+	m.mu.Lock()
+	auto := m.set.Auto
+	m.mu.Unlock()
+	core.WriteJSON(w, 200, map[string]any{"on": on, "bot": bot, "auto": auto})
 }
 
 // handleLoginLink: a login link for the asking device
@@ -239,7 +242,7 @@ func (m *Module) adminView() map[string]any {
 	sort.Slice(rej, func(i, j int) bool { return rej[i].At > rej[j].At })
 	sort.Slice(linked, func(i, j int) bool { return linked[i].User < linked[j].User })
 	bot := m.bot
-	return map[string]any{"enabled": m.set.Enabled, "token": m.set.Token != "", "bot": bot, "error": m.botErr,
+	return map[string]any{"enabled": m.set.Enabled, "token": m.set.Token != "", "auto": m.set.Auto, "bot": bot, "error": m.botErr,
 		"requests": reqs, "rejected": rej, "linked": linked, "pre": pre}
 }
 
@@ -258,6 +261,7 @@ func (m *Module) handleSetAdmin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Enabled *bool   `json:"enabled"`
 		Token   *string `json:"token"`
+		Auto    *bool   `json:"auto"`
 	}
 	if json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req) != nil {
 		fail(w, 400, "bad request")
@@ -268,6 +272,9 @@ func (m *Module) handleSetAdmin(w http.ResponseWriter, r *http.Request) {
 	m.mu.Unlock()
 	if req.Enabled != nil {
 		s.Enabled = *req.Enabled
+	}
+	if req.Auto != nil {
+		s.Auto = *req.Auto
 	}
 	if req.Token != nil {
 		s.Token = strings.TrimSpace(*req.Token)
@@ -297,7 +304,11 @@ func (m *Module) handleSetAdmin(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	m.set = s
 	m.mu.Unlock()
-	m.log.Info("telegram: settings", "enabled", s.Enabled, "token", s.Token != "", "by", v.Name)
+	m.log.Info("telegram: settings", "enabled", s.Enabled, "token", s.Token != "", "auto", s.Auto, "by", v.Name)
+	if req.Enabled == nil && req.Token == nil {
+		core.WriteJSON(w, 200, m.adminView()) // nothing the bot must be restarted for
+		return
+	}
 	m.apply()
 	// the bot's name comes from getMe in the poller: a moment
 	deadline := time.Now().Add(5 * time.Second)

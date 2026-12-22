@@ -242,20 +242,23 @@ func (m *Module) handleTry(w http.ResponseWriter, r *http.Request) {
 	m.handleMe(w, r)
 }
 
-func tryKeys(user string) []string {
+// idOf: the Telegram a user linked, 0 — none (a fake in tests)
+var idOf = telegram.IDOf
+
+func tryKeys(user string, id int64) []string {
 	keys := []string{"user:" + user}
-	if id := telegram.IDOf(user); id != 0 {
+	if id != 0 {
 		keys = append(keys, "tg:"+strconv.FormatInt(id, 10))
 	}
 	return keys
 }
 
 // tried: the user, or their Telegram, had the free try or a term already
-func (m *Module) tried(ctx context.Context, user string) bool {
+func (m *Module) tried(ctx context.Context, user string, id int64) bool {
 	if _, ok := m.terms[user]; ok {
 		return true
 	}
-	for _, k := range tryKeys(user) {
+	for _, k := range tryKeys(user, id) {
 		n := 0
 		if m.db.QueryRowContext(ctx, `SELECT count(*) FROM rent_tries WHERE who = ?`, k).Scan(&n) != nil || n > 0 {
 			return true
@@ -270,14 +273,19 @@ func (m *Module) try(ctx context.Context, user string) error {
 	if !m.sale.On || m.sale.TryDays == 0 {
 		return errors.New("теста сейчас нет")
 	}
-	if m.tried(ctx, user) {
+	id := idOf(user) // once: unlinked meanwhile, the mark is still written
+	if m.tried(ctx, user, id) {
 		return errors.New("тест уже был")
+	}
+	if id == 0 {
+		// the try is one per Telegram: without one, new accounts would take it again and again
+		return errors.New("сначала привяжите Telegram: Настройки → Telegram")
 	}
 	if why := m.room(user); why != "" {
 		return errors.New(why)
 	}
 	return m.tx(ctx, func(tx *sql.Tx) (term, error) {
-		for _, k := range tryKeys(user) {
+		for _, k := range tryKeys(user, id) {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO rent_tries (who, at) VALUES (?, ?)`, k, time.Now().Unix()); err != nil {
 				return term{}, err
 			}

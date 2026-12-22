@@ -20,8 +20,10 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -50,6 +52,80 @@ func RefusePrivate(network, address string, _ syscall.RawConn) error {
 		return ErrPrivate
 	}
 	return nil
+}
+
+// ownSite: how this server itself is reached — a request it sends there for a user would come back to it from its own
+// address, which the home network's pass (auth.go, homePass) takes for the owner at home
+type ownSite struct {
+	names func(ctx context.Context) []string // the public_url's host and the names an admin listed
+	ports map[string]bool                    // the ports it answers on, 80 and 443 for a proxy before it
+	port  string                             // its own one
+
+	mu  sync.Mutex
+	ips map[string]bool // what the names resolve to
+	at  time.Time
+}
+
+var own atomic.Pointer[ownSite]
+
+func setOwnSite(listen, public string, names func(ctx context.Context) []string) {
+	_, port, _ := net.SplitHostPort(listen)
+	o := &ownSite{names: names, port: port, ports: map[string]bool{"80": true, "443": true, port: true}}
+	if u, err := url.Parse(public); err == nil && u.Port() != "" {
+		o.ports[u.Port()] = true
+	}
+	own.Store(o)
+}
+
+// OwnSite: host:port, as it is asked for (before DNS), is this server's own site: one of its names, or an address by
+// itself that its names resolve to. By the name asked for: the pass looks at the Host, and a stranger's name that
+// points here gets nothing by it. Another port of the same machine is another service (a TorrServer at home).
+func OwnSite(ctx context.Context, hostport string) bool {
+	o := own.Load()
+	host, port, err := net.SplitHostPort(hostport)
+	if o == nil || err != nil || !o.ports[port] {
+		return false
+	}
+	host = hostOnly(host)
+	ip := net.ParseIP(host)
+	if ip != nil && port == o.port {
+		return true // an address by itself on the server's own port: which addresses are its it cannot know (Docker)
+	}
+	names := o.names(ctx)
+	if ip == nil {
+		return contains(names, host)
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if time.Since(o.at) > 5*time.Minute {
+		o.at, o.ips = time.Now(), map[string]bool{}
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		for _, n := range names {
+			if list, err := net.DefaultResolver.LookupIP(ctx, "ip", n); err == nil {
+				for _, x := range list {
+					o.ips[x.String()] = true
+				}
+			}
+		}
+	}
+	return o.ips[ip.String()]
+}
+
+// DialOut: d's DialContext that does not dial this server's own site (OwnSite)
+func DialOut(d *net.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if OwnSite(ctx, addr) {
+			return nil, ErrPrivate
+		}
+		return d.DialContext(ctx, network, addr)
+	}
+}
+
+// RefuseOwn: net.Dialer.Control for the addresses in an admin's list (somebody else's playlist): the home network may
+// be reached, this server itself, the containers beside it and link-local addresses (a cloud's metadata) may not
+func RefuseOwn(network, address string, c syscall.RawConn) error {
+	return refuseExcept(nil, AnyHome)(network, address, c)
 }
 
 // refuseExcept: RefusePrivate but for the addresses allowed (the owner's own TorrServer on the home network) and,
@@ -178,9 +254,19 @@ func serverSide(a, client netip.Addr) bool {
 		if client != AnyHome && p.Contains(a) && !p.Contains(client) {
 			return true
 		}
+		if client == AnyHome && inContainer() && dockerNets.Contains(p.Addr()) && p.Contains(a) {
+			return true // the containers beside this one
+		}
 	}
 	return false
 }
+
+var dockerNets = netip.MustParsePrefix("172.16.0.0/12") // Docker's own networks, by default
+
+var inContainer = sync.OnceValue(func() bool {
+	_, err := os.Stat("/.dockerenv")
+	return err == nil
+})
 
 // ownNets: this server's interfaces' addresses with their networks (read once a minute)
 var ownNets = func() func() []netip.Prefix {
@@ -317,7 +403,7 @@ func outbound(lan bool, home netip.Addr, allow []netip.AddrPort, timeout time.Du
 		d.Control = refuseExcept(set, home)
 	}
 	t := &http.Transport{
-		DialContext:           d.DialContext,
+		DialContext:           DialOut(d),
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          4,
 		IdleConnTimeout:       30 * time.Second,

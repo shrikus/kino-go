@@ -13,6 +13,9 @@ import (
 
 func shop(t *testing.T) (*Module, *[]string) {
 	m := setup(t)
+	was := idOf
+	t.Cleanup(func() { idOf = was })
+	idOf = func(user string) int64 { return int64(sum(user)[0]) + 1 } // everybody has a Telegram of their own
 	pays, back := []string{}, &[]string{}
 	m.invoice = func(_ context.Context, _, _, p string, _ int) (string, error) {
 		pays = append(pays, p)
@@ -224,5 +227,45 @@ func TestPeriod(t *testing.T) {
 		if got := period(d); got != want {
 			t.Errorf("%d: %s, want %s", d, got, want)
 		}
+	}
+}
+
+// the free try is one per Telegram, whatever accounts it makes; without a Telegram there is none
+func TestTryNeedsTelegram(t *testing.T) {
+	m, _ := shop(t)
+	ids := map[string]int64{"bob": 7, "bob-2": 7}
+	idOf = func(user string) int64 { return ids[user] }
+	try := func(name string, code int) {
+		t.Helper()
+		call(t, m.handleTry, core.Viewer{Name: name}, nil, "", "", code)
+	}
+	try("ann", 400) // none linked
+	if left(m, "ann") > 0 {
+		t.Fatal("a try without a Telegram")
+	}
+	try("bob", 200)
+	delete(ids, "bob") // unlinked; the same Telegram made another account
+	try("bob", 400)
+	try("bob-2", 400)
+	delete(ids, "bob-2")
+	try("bob-2", 400)
+}
+
+// A removed user's payment given back takes no days of a later user of the same name.
+func TestRefundOfRemoved(t *testing.T) {
+	m, _ := shop(t)
+	bg, boss := context.Background(), core.Viewer{Name: "boss", Admin: true}
+	pay := func(charge string) {
+		id := call(t, m.handleOrder, core.Viewer{Name: "bob"}, nil, `{"days":30}`, "", 200)["id"].(string)
+		if _, err := (seller{m}).Paid(bg, telegram.Payment{Charge: charge, Payload: payload + id, Stars: 150, At: time.Now().Unix()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pay("old")
+	m.removed(bg, "bob")
+	pay("new")
+	call(t, m.handleRefund, boss, nil, `{"charge":"old"}`, "", 200)
+	if left(m, "bob") != 30 {
+		t.Fatalf("the new bob has %d days", left(m, "bob"))
 	}
 }

@@ -74,7 +74,7 @@ func testModule(t *testing.T) *Module {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	return &Module{store: core.NewStore(db, t.TempDir(), "iptv"), http: newClient(false), lanHTTP: newClient(true),
+	return &Module{store: core.NewStore(db, t.TempDir(), "iptv"), http: newClient(false, false), lanHTTP: newClient(true, true),
 		sources: map[string]*source{}}
 }
 

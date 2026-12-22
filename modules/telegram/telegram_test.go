@@ -982,3 +982,118 @@ func TestPersistFollowsMemory(t *testing.T) {
 		t.Fatal("a cleared link came back after a restart")
 	}
 }
+
+// settings.Auto: a new person gets their user at once; the device still waits for their «Да, это я»; the admins are
+// told; a turned-down one is not let in; above autoPerHour people wait for an admin
+func TestAutoApprove(t *testing.T) {
+	w := newWorld(t)
+	w.linkAs(t, "boss", bossTG)
+	boss := core.Viewer{Name: "boss", Admin: true}
+	if rec := w.do("POST", "/m/telegram/admin", `{"auto":true}`, "x", core.Viewer{Name: "ann"}); rec.Code != 403 || w.m.set.Auto {
+		t.Fatalf("a non-admin switched it: %d", rec.Code)
+	}
+	// one who waits already stays until an admin or their next Start
+	early := tgUser{ID: 301, Username: "early"}
+	code, _ := w.loginLink(t, "early")
+	w.startFrom(early, code)
+	// and one turned down
+	bad := tgUser{ID: 302, Username: "bad"}
+	code, _ = w.loginLink(t, "bad")
+	w.startFrom(bad, code)
+	w.press(bossTG, "no:302")
+
+	api := w.m.api
+	out := decode(t, w.do("POST", "/m/telegram/admin", `{"auto":true}`, "x", boss))
+	if out["auto"] != true || out["enabled"] != true || out["token"] != true || w.m.api != api {
+		t.Fatalf("switched on: %v, bot restarted %v", out, w.m.api != api)
+	}
+	if st := decode(t, w.do("GET", "/api/auth/telegram", "", "x", core.Viewer{})); st["auto"] != true {
+		t.Fatalf("the login screen: %v", st)
+	}
+	if _, ok := w.acc.Get("early"); ok {
+		t.Fatal("a waiting one was let in by the switch")
+	}
+	w.m.mu.Lock()
+	clear(w.m.codes) // one address makes 3 at most
+	w.m.mu.Unlock()
+	code, token := w.loginLink(t, "tv")
+	w.startFrom(newTG, code)
+	if _, ok := w.acc.Get("newbie"); !ok || w.m.requests[newTG.ID] != nil {
+		t.Fatal("not let in")
+	}
+	if st := w.poll(t, "tv", token); st != "confirm" || w.acc.logins["tv"] != "" {
+		t.Fatalf("the device: %s", st)
+	}
+	toBoss := w.bot.to(bossTG.ID)
+	if last := toBoss[len(toBoss)-1]; last.Buttons != 0 || !strings.Contains(last.Text, "пущен как newbie автоматически") {
+		t.Fatalf("admin's notice %+v", last)
+	}
+	w.press(newTG, "y:"+code)
+	if st := w.poll(t, "tv", token); st != "ok" || w.acc.logins["tv"] != "newbie" {
+		t.Fatalf("after the answer: %s", st)
+	}
+	code, token = w.loginLink(t, "bad")
+	w.startFrom(bad, code)
+	if _, ok := w.acc.Get("bad"); ok || w.poll(t, "bad", token) != "rejected" {
+		t.Fatal("a turned-down one came in")
+	}
+	code, _ = w.loginLink(t, "early")
+	w.startFrom(early, code)
+	if _, ok := w.acc.Get("early"); !ok {
+		t.Fatal("the waiting one's next Start")
+	}
+	// kept over a restart
+	w.m.load(context.Background())
+	if !w.m.set.Auto {
+		t.Fatal("the setting is lost")
+	}
+	// unlinked (or removed): the same Telegram gets no second account by itself
+	w.do("POST", "/m/telegram/unlink", "", "tv", core.Viewer{Name: "newbie"})
+	w.m.mu.Lock()
+	clear(w.m.codes)
+	w.m.mu.Unlock()
+	code, token = w.loginLink(t, "again")
+	w.startFrom(newTG, code)
+	if _, ok := w.acc.Get("newbie-2"); ok || w.poll(t, "again", token) != "pending" {
+		t.Fatal("a second account without an admin")
+	}
+	// the hour's share is used up: a request, with buttons
+	w.m.autoed = nil
+	for i := 0; i < autoPerHour; i++ {
+		w.m.autoed = append(w.m.autoed, time.Now())
+	}
+	late := tgUser{ID: 303, Username: "late"}
+	code, token = w.loginLink(t, "late")
+	w.startFrom(late, code)
+	toBoss = w.bot.to(bossTG.ID)
+	if _, ok := w.acc.Get("late"); ok || w.poll(t, "late", token) != "pending" || toBoss[len(toBoss)-1].Buttons != 2 {
+		t.Fatal("above the hour's share")
+	}
+	w.m.autoed[0] = time.Now().Add(-time.Hour)
+	w.startFrom(late, code)
+	if _, ok := w.acc.Get("late"); !ok {
+		t.Fatal("an hour later")
+	}
+}
+
+// A link asked for by a user removed since binds nothing: a later user of the name would be the old one's Telegram.
+// The Telegram a user had is told when another takes its place.
+func TestLinkOfRemoved(t *testing.T) {
+	w := newWorld(t)
+	ann := core.Viewer{Name: "ann"}
+	out := decode(t, w.do("POST", "/m/telegram/link", "{}", "d1", ann))
+	code := strings.TrimPrefix(out["url"].(string), "https://t.me/test_kino_bot?start=")
+	w.startFrom(annTG, code)
+	w.acc.Discard(context.Background(), "ann")
+	w.press(annTG, "y:"+code)
+	if w.m.links["ann"] != nil {
+		t.Fatal("bound to a user who is gone")
+	}
+	w.acc.users["ann"] = core.Account{Name: "ann"}
+	w.linkAs(t, "ann", annTG)
+	w.linkAs(t, "ann", newTG)
+	got := w.bot.to(annTG.ID)
+	if last := got[len(got)-1].Text; !strings.Contains(last, "привязан другой Telegram") {
+		t.Fatalf("the old Telegram was told %q", last)
+	}
+}

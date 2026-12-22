@@ -256,7 +256,7 @@ func (m *Module) forget(ctx context.Context, user string) {
 }
 
 // dropCached removes what the cache keeps under a user's name: their own search results ("…|@user", query) and their
-// .torrent files ("ref@user", download — with their passkey), so a new user of the same name never gets them.
+// .torrent files ("ref#title@user", download — with their passkey), so a new user of the same name never gets them.
 func (t *Tracker) dropCached(ctx context.Context, user string) {
 	for _, c := range []struct {
 		ns     *cache.Namespace

@@ -2,7 +2,7 @@ package iptv
 
 // The way out to providers. A playlist's address comes from a device, so the server must not become a scanner of
 // its own network: playlists and guides at loopback, link-local or private addresses (the home network, the
-// server itself) are loaded only for an admin. The address is checked after DNS and on every connection, redirects
+// server itself) are loaded only for an admin, and of those not the server itself (Config.OwnServer lets it). The address is checked after DNS and on every connection, redirects
 // included (net.Dialer.Control); connections are not shared between the two ways. Errors leave without addresses
 // (redact): a provider's links carry the subscription's login.
 
@@ -30,15 +30,19 @@ func refusePrivate(network, address string, c syscall.RawConn) error {
 	return core.RefusePrivate(network, address, c)
 }
 
-// newClient: the way to providers; lan — private addresses too (an admin's playlists)
-func newClient(lan bool) *http.Client {
+// newClient: the way to providers; lan — the home network too (an admin's playlists: whoever writes the list names the
+// addresses in it, so this server itself and the containers beside it only with own — Config.OwnServer)
+func newClient(lan, own bool) *http.Client {
 	d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
-	if !lan {
+	switch {
+	case !lan:
 		d.Control = refusePrivate
+	case !own:
+		d.Control = core.RefuseOwn
 	}
 	t := &http.Transport{
 		// no proxy from the environment: the address checked must be the provider's own
-		DialContext:           d.DialContext,
+		DialContext:           core.DialOut(d),
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          20,
 		IdleConnTimeout:       90 * time.Second,

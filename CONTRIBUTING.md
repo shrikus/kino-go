@@ -8,8 +8,8 @@
 - **Tests:** tracker page parsing is tested on saved pages, release title parsing in `modules/rank`. A new tracker
   driver comes with a test. Saved tracker pages are not part of the public repository (they are the sites' own,
   with their users' names); tests that need them skip when they are missing. Take them through the tracker's own
-  session, as an admin: `GET /m/trackers/<id>/page?path=<path>&q=<query>` (or `&post=<form>&from=<page>` for what a
-  page's script posts), gzip them into `modules/trackers/testdata/<name>.html.gz`.
+  session, as an admin: `GET /m/trackers/<id>/page?path=<path>&q=<query>` (or a `POST` there
+  with `{"post": "<form>", "from": "<page>"}` for what a page's script posts), gzip them into `modules/trackers/testdata/<name>.html.gz`.
 - **No secrets:** no logins, keys or addresses of your own network in code, tests or docs — they belong in the config
   or in Settings. Enable the commit hook with `git config core.hooksPath .githooks`.
 - **Trackers:** requests go through KinoGo's `Session` (a browser User-Agent, limited concurrency). A KinoGo

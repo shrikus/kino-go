@@ -9,7 +9,8 @@
 // The bot is the owner's: made in @BotFather, its token given in Settings → Администрирование → Telegram-бот (or the config) and kept on the
 // server. It asks Telegram for its updates (long polling: a server at home has no address Telegram could call).
 //
-//	GET  /api/auth/telegram            {"on", "bot"}  the login screen: the bot is on (open)
+//	GET  /api/auth/telegram            {"on", "bot", "auto"}  the login screen: the bot is on; new people are
+//	                                   let in without an admin (open)
 //	POST /api/auth/telegram            {"pin"?} -> {"token", "url", "check", "expires"}  a login link for this device
 //	                                   (open; from a children's profile: the parents' PIN); 3 per address, 500 in
 //	                                   all (the oldest goes); check: 4 digits the bot's question repeats
@@ -23,7 +24,8 @@
 //	POST /m/telegram/unlink            one's own Telegram unbound
 //	GET  /m/telegram/admin             (admin) {"enabled", "token", "bot", "error", "requests", "rejected", "linked",
 //	                                   "pre"}
-//	POST /m/telegram/admin             (admin) {"enabled"?, "token"?}  "" clears the token; a token is checked first
+//	POST /m/telegram/admin             (admin) {"enabled"?, "token"?, "auto"?}  "" clears the token; a token is checked
+//	                                   first; auto: new people are let in without an admin
 //	POST /m/telegram/requests/{id}     (admin) {"action": "approve" | "reject" | "clear"}  clear: a turned-down
 //	                                   request forgotten (that person may ask again)
 //	POST /m/telegram/users/{name}      (admin) {"telegram": "123456789" | "@username" | ""}  an existing account's
@@ -58,6 +60,7 @@ type Config struct {
 type settings struct {
 	Enabled bool   `json:"enabled"`
 	Token   string `json:"token"`
+	Auto    bool   `json:"auto"` // new people are let in at once, without an admin (autoPerHour of them)
 }
 
 // accounts: the users (core.Accounts; a fake in tests)
@@ -112,6 +115,8 @@ const (
 	codeIdle = 2 * time.Minute
 	// codesPerMinute: new codes in all per minute (a flood from many addresses is refused, not let in)
 	codesPerMinute = 120
+	// autoPerHour: people let in without an admin per hour; the ones above it wait for an admin as usual
+	autoPerHour = 30
 )
 
 type Module struct {
@@ -134,6 +139,8 @@ type Module struct {
 	pre      map[string]*prelink   // an admin's pre-links: by username, lower case
 	codes    map[string]*code      // by the code in the link
 	made     window                // codes made lately (newCode)
+	autoed   []time.Time           // when people were let in without an admin, the last hour's
+	autoOnce map[int64]bool        // Telegrams that had their account without an admin: another one is an admin's to give
 	asked    map[int64][]time.Time // questions about payments passed to the admins (pay.go)
 	offsets  map[string]int64      // by the bot's id: the next update to ask for (those before it are handled)
 	ctx      context.Context       // the module's life
@@ -166,6 +173,7 @@ func (m *Module) load(ctx context.Context) {
 	m.links, m.byTG = map[string]*link{}, map[int64]string{}
 	m.requests, m.rejected, m.codes = map[int64]*request{}, map[int64]*rejectedMark{}, map[string]*code{}
 	m.pre, m.offsets = map[string]*prelink{}, map[string]int64{}
+	m.autoOnce = map[int64]bool{}
 	m.set = settings{Enabled: m.cfg.Token != "", Token: m.cfg.Token}
 	if b, ok, _ := m.store.KV(ctx, "settings"); ok {
 		var s settings
@@ -177,6 +185,12 @@ func (m *Module) load(ctx context.Context) {
 	for k, b := range all {
 		if n, err := strconv.ParseInt(string(b), 10, 64); err == nil {
 			m.offsets[strings.TrimPrefix(k, "offset/")] = n
+		}
+	}
+	all, _ = m.store.KVPrefix(ctx, "auto/")
+	for k := range all {
+		if id, err := strconv.ParseInt(strings.TrimPrefix(k, "auto/"), 10, 64); err == nil {
+			m.autoOnce[id] = true
 		}
 	}
 	all, _ = m.store.KVPrefix(ctx, "link/")
@@ -281,6 +295,11 @@ func (m *Module) removed(ctx context.Context, user string) {
 		delete(m.links, user)
 		delete(m.byTG, l.TG.ID)
 	}
+	for c, x := range m.codes { // what was asked of them is not a later user's of the same name
+		if x.user == user && x.live() {
+			delete(m.codes, c)
+		}
+	}
 	m.mu.Unlock()
 	m.persist(ctx, []string{user}, []string{pre}, nil)
 }
@@ -377,6 +396,11 @@ func (m *Module) poll(ctx context.Context, api *botAPI) {
 		}
 		m.mu.Unlock()
 		was := offset
+		for _, u := range ups { // Telegram waits 10 s for these: not behind everybody's messages
+			if u.PreCheckout != nil && u.ID >= offset {
+				go m.handle(ctx, api, u)
+			}
+		}
 		for _, u := range ups {
 			if ctx.Err() != nil {
 				break // stopped: the rest is the next poller's
@@ -384,7 +408,9 @@ func (m *Module) poll(ctx context.Context, api *botAPI) {
 			if u.ID < offset {
 				continue
 			}
-			m.handle(ctx, api, u)
+			if u.PreCheckout == nil {
+				m.handle(ctx, api, u)
+			}
 			offset = u.ID + 1
 			m.mu.Lock()
 			m.offsets[bot] = offset

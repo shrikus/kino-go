@@ -207,8 +207,9 @@ func (m *Module) handleRemoteStart(w http.ResponseWriter, r *http.Request) {
 	b := make([]byte, 12)
 	rand.Read(b)
 	token := hex.EncodeToString(b)
+	x := &remote{fx: fx, a: a, tracker: t.ID(), user: a.user, site: site, login: login, seen: time.Now()}
 	remotes.Lock()
-	remotes.m[token] = &remote{fx: fx, a: a, tracker: t.ID(), user: a.user, site: site, login: login, seen: time.Now()}
+	remotes.m[token] = x
 	remotes.Unlock()
 	go func() { // its life ended: gone from the list
 		<-fx.exited
@@ -224,22 +225,20 @@ func (m *Module) handleRemoteStart(w http.ResponseWriter, r *http.Request) {
 		}
 		closeRemote(token)
 	}()
+	go x.watchSite()
 	t.log.Info("a browser for a login opened", "user", a.user)
 	core.WriteJSON(w, 200, map[string]any{"token": token, "width": remoteW, "height": remoteH})
 }
 
 // keepOnSite: the page left the tracker's site (a link elsewhere): back (a new tab closed, else the browser's Back)
 // — the address read from the session Firefox keeps of itself (under x.mu)
-func (x *remote) keepOnSite() string {
+func (x *remote) keepOnSite() (on bool) {
 	href, tabs := x.fx.pageURL()
-	u, err := url.Parse(href)
-	if err != nil || href == "" || href == "about:blank" {
-		return href
+	if x.onSite(href) {
+		return true
 	}
-	host := strings.TrimPrefix(u.Hostname(), "www.")
-	site := strings.TrimPrefix(x.site.Hostname(), "www.")
-	if host == site || strings.HasSuffix(host, "."+site) || time.Since(x.backAt) < 3*time.Second {
-		return href
+	if time.Since(x.backAt) < 3*time.Second {
+		return false
 	}
 	x.backAt = time.Now()
 	if s, err := x.screen(); err == nil {
@@ -249,7 +248,37 @@ func (x *remote) keepOnSite() string {
 			s.chord(xKeyAlt, xKeyLeft)
 		}
 	}
-	return href
+	return false
+}
+
+// onSite: the page is the tracker's (or none yet)
+func (x *remote) onSite(href string) bool {
+	if href == "" || href == "about:blank" {
+		return true
+	}
+	u, err := url.Parse(href)
+	if err != nil {
+		return false
+	}
+	host := strings.TrimPrefix(u.Hostname(), "www.")
+	site := strings.TrimPrefix(x.site.Hostname(), "www.")
+	return host == site || strings.HasSuffix(host, "."+site)
+}
+
+// watchSite keeps the browser on the site for as long as it lives, whether or not anybody asks for its frames
+func (x *remote) watchSite() {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-x.fx.exited:
+			return
+		case <-t.C:
+			x.mu.Lock()
+			x.keepOnSite()
+			x.mu.Unlock()
+		}
+	}
 }
 
 func (m *Module) handleRemoteFrame(w http.ResponseWriter, r *http.Request) {
@@ -354,6 +383,10 @@ func (m *Module) handleRemoteInput(w http.ResponseWriter, r *http.Request) {
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if !x.keepOnSite() { // no clicks and no typing on somebody else's page
+		core.WriteJSON(w, http.StatusConflict, map[string]string{"error": "это уже не сайт трекера — возвращаемся"})
+		return
+	}
 	scr, err := x.screen()
 	if err != nil {
 		core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})

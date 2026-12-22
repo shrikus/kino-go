@@ -212,6 +212,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	r.HandleFunc("POST /{tracker}/site", m.handleSite)
 	r.HandleFunc("GET /{tracker}/sites", m.handleSites)
 	r.HandleFunc("GET /{tracker}/page", m.handlePage)
+	r.HandleFunc("POST /{tracker}/page", m.handlePage)
 	return nil
 }
 
@@ -305,8 +306,9 @@ func (m *Module) handleCookies(w http.ResponseWriter, r *http.Request) {
 
 // handlePage: one page of a tracker's site as the server's own session gets it (its cookies, User-Agent and pace),
 // decoded to UTF-8 — for an admin writing or fixing a driver: the saved pages its tests read are taken so
-// (?path=forum/viewforum.php&q=f=1&start=50; &post=<form>&from=<page> posts as that page's script, the answer
-// as it is), never with curl.
+// (?path=forum/viewforum.php&q=f=1&start=50; a POST with ?path= and {"post": "<form>", "from": "<page>"} posts as that
+// page's script, the answer as it is), never with curl. Posting is a POST of ours too: a link of another site's page
+// must not make an admin's browser do it.
 func (m *Module) handlePage(w http.ResponseWriter, r *http.Request) {
 	if !m.adminOnly(r) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -320,10 +322,15 @@ func (m *Module) handlePage(w http.ResponseWriter, r *http.Request) {
 	}
 	var body []byte
 	var err error
-	if form := r.URL.Query().Get("post"); form != "" { // what a page's script posts (&post=act%3Dserial…&from=series/)
+	if r.Method == http.MethodPost { // what a page's script posts ({"post": "act=serial…", "from": "series/"})
+		var req struct{ Post, From string }
+		if json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req) != nil || req.Post == "" {
+			core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
+			return
+		}
 		var v url.Values
-		if v, err = url.ParseQuery(form); err == nil {
-			body, err = t.s.PostXHR(r.Context(), path, r.URL.Query().Get("from"), v)
+		if v, err = url.ParseQuery(req.Post); err == nil {
+			body, err = t.s.PostXHR(r.Context(), path, req.From, v)
 		}
 	} else {
 		var p *Page

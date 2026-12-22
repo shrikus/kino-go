@@ -2096,7 +2096,7 @@ function TelegramSettings({ flash, ask, admin, part }: { flash: (s: string) => v
   if (off) return part === 'requests' ? null : <div class="params"><div class="uadmin__hint muted">{off}</div></div>
   if (part === 'me' ? !me : !a) return part === 'requests' ? null : <div class="params"><Spinner /></div>
   const who = (p: TgPerson) => (p.name || '') + (p.username ? (p.name ? ' · ' : '') + '@' + p.username : '') || 'id ' + p.id
-  const saveAdmin = async (body: { enabled?: boolean; token?: string }) => {
+  const saveAdmin = async (body: { enabled?: boolean; token?: string; auto?: boolean }) => {
     setBusy(true)
     try {
       setA(await api.tgSetAdmin(body))
@@ -2146,7 +2146,7 @@ function TelegramSettings({ flash, ask, admin, part }: { flash: (s: string) => v
           <div class="params__title">Бот</div>
           <div class="uadmin__hint muted">Свой бот этого сервера: создайте его в Telegram у @BotFather командой /newbot и вставьте сюда токен,
             который он выдаст. Новый человек открывает бота с экрана входа — к вам приходит заявка, и после «Пустить» у него свой
-            пользователь. Заявки приходят и в Telegram — тем администраторам, у кого он привязан.</div>
+            пользователь (пускать всех сразу — Пользователи → «Одобрять новых автоматически»). Заявки приходят и в Telegram — тем администраторам, у кого он привязан.</div>
           <Param name="Вход через Telegram" value={busy ? '…' : onOff(a.enabled)} descr={a.token ? '' : 'Сначала токен бота'}
             onClick={() => { if (a.token) saveAdmin({ enabled: !a.enabled }) }} />
           <Param name="Токен бота" value={a.token ? 'есть' : 'нет'} warn={!a.token}
@@ -2165,6 +2165,10 @@ function TelegramSettings({ flash, ask, admin, part }: { flash: (s: string) => v
       {part === 'requests' && a && (a.enabled || a.requests.length || a.rejected.length) ? (
         <div class="params">
           <div class="params__title">Заявки через Telegram{a.requests.length ? ' · ' + a.requests.length : ''}</div>
+          <Param name="Одобрять новых автоматически" value={busy ? '…' : onOff(a.auto)}
+            descr={a.auto ? 'Новый человек получает аккаунт сразу, без вас; бот напишет вам, кто пришёл. Отклонённые раньше сами не войдут. Больше 30 новых за час — остальные ждут вас'
+              : 'Сейчас каждого нового пускаете вы'}
+            onClick={() => { if (!busy) saveAdmin({ auto: !a.auto }).then((e) => { if (e) flash(e) }) }} />
           {!a.requests.length ? <div class="uadmin__hint muted">Нет новых заявок</div> : a.requests.map((q) => (
             <div key={q.id} class="tg-row">
               <div class="tg-row__who">

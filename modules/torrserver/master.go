@@ -186,8 +186,8 @@ func (m *Module) fromMaster(ctx context.Context, hashes, refs []string) (map[str
 	}
 	keep := func(raw json.RawMessage) (Probe, bool) {
 		var p Probe
-		if len(raw) > 64<<10 || json.Unmarshal(raw, &p) != nil || !hashRe.MatchString(strings.ToLower(p.Hash)) ||
-			p.At <= 0 || p.At > time.Now().Unix()+3600 || len(p.Audio) > 64 || len(p.Subs) > 128 {
+		if len(raw) > maxTracks || json.Unmarshal(raw, &p) != nil || !hashRe.MatchString(strings.ToLower(p.Hash)) ||
+			p.At <= 0 || p.At > time.Now().Unix()+3600 || len(p.Audio) > maxAudio || len(p.Subs) > maxSubs {
 			return p, false
 		}
 		p.Hash = strings.ToLower(p.Hash)

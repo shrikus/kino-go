@@ -29,6 +29,8 @@ const lasts = (until: number, trial?: boolean) => trial ? 'Тест до ' + dat
   : 'До ' + date(until) + ' (' + days(daysLeft(until)) + ')' + (daysLeft(until) <= 3 ? ', скоро закончится' : '')
 // green while it lasts, red in its last 3 days and after; a free try is green to its end: it is a day long anyway
 const tone = (until: number, trial?: boolean) => daysLeft(until) > (trial ? 0 : 3) ? 'ok' as const : 'full' as const
+// Term: until when, in the colour of its state
+const Term = ({ until, trial }: { until: number; trial?: boolean }) => <span class={'term--' + tone(until, trial)}>{lasts(until, trial)}</span>
 const said = (e: unknown) => String((e as Error).message || e)
 
 // Pay: a plan's invoice in Telegram — the QR code, a button where Telegram can open; waits until it is paid
@@ -137,8 +139,8 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
     <>
       <div class="params__title">Арендованный TorrServer</div>
       <Param name="Смотреть через него" value={me.use ? 'Да' : 'Нет — через мой'} tone={me.use ? tone(me.until!, me.trial) : undefined}
-        descr={lasts(me.until!, me.trial) + ' · видео одновременно: ' + me.streams + ', из разных мест: ' + me.ips
-          + (onDevice ? ' · на этом устройстве задан свой TorrServer, он важнее' : '')}
+        descr={<><Term until={me.until!} trial={me.trial} />{' · видео одновременно: ' + me.streams + ', из разных мест: ' + me.ips
+          + (onDevice ? ' · на этом устройстве задан свой TorrServer, он важнее' : '')}</>}
         onClick={() => save({ use: !me.use }, me.use ? 'Теперь мой TorrServer' : 'Теперь арендованный TorrServer')} />
       {buy}
       {servers.length > 1 ? (
@@ -320,7 +322,7 @@ export function RentAdminPage({ ask, flash }: Props) {
         const left = daysLeft(t.until), on = a.servers.find((s) => s.id === t.server)
         return (
           <Param key={t.user} name={t.user} value={left <= 0 ? 'закончилась' : t.trial ? 'тест' : days(left)} tone={tone(t.until, t.trial)}
-            descr={(left > 0 ? lasts(t.until, t.trial) : (t.trial ? 'Тест был до ' : 'Была до ') + date(t.until)) + ' · видео: ' + t.streams + ', мест: ' + t.ips + (!t.use ? ' · смотрит через свой' : on ? ' · ' + on.name : '')}
+            descr={<>{left > 0 ? <Term until={t.until} trial={t.trial} /> : (t.trial ? 'Тест был до ' : 'Была до ') + date(t.until)}{' · видео: ' + t.streams + ', мест: ' + t.ips + (!t.use ? ' · смотрит через свой' : on ? ' · ' + on.name : '')}</>}
             onClick={() => term(t)} />
         )
       })}

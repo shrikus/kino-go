@@ -300,7 +300,11 @@ func (m *Module) start(ctx context.Context, api *botAPI, from tgUser, chat int64
 		x.tg, x.state = from.ID, "pending"
 		m.holdOne(from.ID, c)
 		q.code = c
+		auto := m.autoNow(from.ID)
 		m.mu.Unlock()
+		if auto && m.letInAuto(ctx, api, from) {
+			return
+		}
 		m.say(ctx, api, chat, "Заявка уже отправлена — ждём администратора. Как только он ответит, я напишу сюда.")
 		return
 	}
@@ -314,8 +318,12 @@ func (m *Module) start(ctx context.Context, api *botAPI, from tgUser, chat int64
 	x.tg, x.state = from.ID, "pending"
 	m.holdOne(from.ID, c)
 	admins := m.adminChats()
+	auto := m.autoNow(from.ID)
 	m.mu.Unlock()
 	m.log.Info("telegram: a request to come in", "tg", from.ID)
+	if auto && m.letInAuto(ctx, api, from) {
+		return
+	}
 	m.say(ctx, api, chat, "Заявка отправлена. Как только администратор её одобрит, я напишу сюда.")
 	text := "Заявка на вход: " + from.name() + "."
 	id := strconv.FormatInt(from.ID, 10)
@@ -329,6 +337,42 @@ func (m *Module) start(ctx context.Context, api *botAPI, from tgUser, chat int64
 	q.Notes = notes
 	m.mu.Unlock()
 	m.persist(ctx, nil, nil, []int64{from.ID})
+}
+
+// autoNow: a person asking now is let in without an admin (m.mu held); it counts them. Above autoPerHour — no: a
+// flood of new Telegrams waits for an admin. Once per Telegram: one whose account was removed, or who unlinked to
+// get another, asks an admin
+func (m *Module) autoNow(id int64) bool {
+	if !m.set.Auto || m.autoOnce[id] {
+		return false
+	}
+	now := time.Now()
+	for len(m.autoed) > 0 && now.Sub(m.autoed[0]) >= time.Hour {
+		m.autoed = m.autoed[1:]
+	}
+	if len(m.autoed) >= autoPerHour {
+		return false
+	}
+	m.autoed = append(m.autoed, now)
+	return true
+}
+
+// letInAuto lets a request just made in, and tells the admins; false: it could not be — the request waits for an
+// admin as usual
+func (m *Module) letInAuto(ctx context.Context, api *botAPI, from tgUser) bool {
+	if _, err := m.approve(ctx, from.ID, ""); err != nil {
+		m.log.Warn("telegram: not let in by itself", "tg", from.ID, "err", err)
+		return false
+	}
+	m.store.SetKV(ctx, "auto/"+idKey(from.ID), []byte("1"))
+	m.mu.Lock()
+	m.autoOnce[from.ID] = true
+	user, admins := m.byTG[from.ID], m.adminChats()
+	m.mu.Unlock()
+	for _, a := range admins {
+		m.say(ctx, api, a, "Новый пользователь: "+from.name()+" — пущен как "+user+" автоматически.")
+	}
+	return true
 }
 
 // answer: the person's «Да, это я» (y:<code>) or «Это не я» (n:<code>) — only the Telegram that Started the code,
@@ -362,6 +406,12 @@ func (m *Module) answer(ctx context.Context, api *botAPI, cb *tgCallback) {
 		return
 	}
 	if x.kind == "link" {
+		if a, ok := m.acc.Get(user); !ok || a.Kids { // removed or renamed since: a later user of the name is another
+			x.state = "denied"
+			m.mu.Unlock()
+			done("", "Пользователя "+user+" больше нет: Telegram не привязан.")
+			return
+		}
 		if other := m.byTG[cb.From.ID]; other != "" && other != user {
 			x.state = "taken"
 			m.mu.Unlock()
@@ -373,8 +423,12 @@ func (m *Module) answer(ctx context.Context, api *botAPI, cb *tgCallback) {
 			done("Заявку сейчас решают — попробуйте через минуту", "")
 			return
 		}
+		was := int64(0)
 		if old := m.links[user]; old != nil {
 			delete(m.byTG, old.TG.ID)
+			if old.TG.ID != cb.From.ID {
+				was = old.TG.ID
+			}
 		}
 		l := &link{User: user, TG: cb.From, At: time.Now().Unix()}
 		m.links[user], m.byTG[cb.From.ID] = l, user
@@ -389,6 +443,10 @@ func (m *Module) answer(ctx context.Context, api *botAPI, cb *tgCallback) {
 		m.persist(ctx, []string{user}, []string{pre}, []int64{cb.From.ID})
 		m.log.Info("telegram: linked", "user", user)
 		done("Привязан", "Telegram привязан к пользователю "+user+".")
+		if was != 0 {
+			m.say(ctx, api, was, "К пользователю "+user+" привязан другой Telegram: "+cb.From.name()+". Через этот войти больше нельзя.\n\n"+
+				"Если это сделали не вы, смените пароль и привяжите свой Telegram заново: Настройки → Telegram.")
+		}
 		return
 	}
 	// a login: still theirs, still a user who may log in so
@@ -486,7 +544,7 @@ var errBusy = fmt.Errorf("заявку сейчас одобряют — поп�
 
 // approve lets a request in: a new regular user linked to that Telegram; its device, if it still waits, is asked
 // about in the bot. The request is marked busy while the user is made: a second approve, a reject, an admin's link
-// of that id wait it out, so one request never makes two users.
+// of that id wait it out, so one request never makes two users. by: the admin, "" — nobody (settings.Auto).
 func (m *Module) approve(ctx context.Context, id int64, by string) (string, error) {
 	m.mu.Lock()
 	q := m.requests[id]
@@ -525,12 +583,16 @@ func (m *Module) approve(ctx context.Context, id int64, by string) (string, erro
 	m.mu.Unlock()
 	m.persist(ctx, []string{user}, nil, []int64{id})
 	m.log.Info("telegram: request let in", "user", user, "by", by)
+	done := "Заявка одобрена: вы — "
+	if by == "" {
+		by, done = "автоматически", "Аккаунт создан: вы — "
+	}
 	m.decided(ctx, q, "Заявка: "+q.TG.name()+" — пущен как "+user+" ("+by+").")
 	if text != "" {
-		m.notify(ctx, id, "Заявка одобрена: вы — "+user+".")
+		m.notify(ctx, id, done+user+".")
 		m.notify(ctx, id, text, buttons...)
 	} else {
-		m.notify(ctx, id, "Заявка одобрена: вы — "+user+". Нажмите «Войти через Telegram» на устройстве ещё раз.")
+		m.notify(ctx, id, done+user+". Нажмите «Войти через Telegram» на устройстве ещё раз.")
 	}
 	return "Пущен как " + user, nil
 }

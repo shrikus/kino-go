@@ -127,6 +127,8 @@ func firefoxPrefs(proxy, ua string) string {
 		{"extensions.pocket.enabled", "false"}, {"browser.newtabpage.enabled", "false"},
 		{"browser.sessionstore.interval", "1000"},
 		{"browser.sessionstore.resume_session_once", "false"},
+		// no file dialogs: Firefox runs as KinoGo does and could be told to upload the database (Firefox 124+)
+		{"widget.disable_file_pickers", "true"},
 		{"browser.tabs.closeWindowWithLastTab", "false"}, // a Ctrl+W on the last tab never ends the browser
 	}
 	var b strings.Builder

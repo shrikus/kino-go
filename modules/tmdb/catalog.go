@@ -579,10 +579,13 @@ func (m *Module) handleSeason(w http.ResponseWriter, r *http.Request) {
 var imgSizes = map[string]bool{"w92": true, "w154": true, "w185": true, "w300": true, "w342": true, "w500": true,
 	"w780": true, "w1280": true, "original": true}
 
+// imgFile: a picture's name as TMDB has them — nothing that would make one picture many (a «?n=1» after it)
+var imgFile = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}\.(jpg|jpeg|png|svg|webp)$`)
+
 // handleImage: /img/{size}/{file} — TMDB images from the pictures' folder or our disk cache, immutable for clients.
 func (m *Module) handleImage(w http.ResponseWriter, r *http.Request) {
 	size, file := r.PathValue("size"), r.PathValue("file")
-	if !imgSizes[size] || strings.ContainsAny(file, "/\\") || file == "" {
+	if !imgSizes[size] || !imgFile.MatchString(file) {
 		http.NotFound(w, r)
 		return
 	}

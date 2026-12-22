@@ -26,10 +26,11 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
     }
   }
   const [tg, setTg] = useState(false) // the server's bot is on
+  const [auto, setAuto] = useState(false) // …and lets new people in without an admin
   const [tgOpen, setTgOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (!state.setup) api.tgState().then((x) => setTg(x.on), () => setTg(false))
+    if (!state.setup) api.tgState().then((x) => { setTg(x.on); setAuto(!!x.auto) }, () => setTg(false))
   }, [])
   // the bot's answer comes after the screen took its focus (the name): on a TV the Telegram button takes it, unless
   // the viewer has moved on already (a computer keeps the name, to type in)
@@ -99,7 +100,7 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
               <h1 class="login__title">Вход</h1>
               {/* first, above the fields: with a remote, Down onto the password opens the on-screen keyboard */}
               {tg ? <Button primary autofocus onClick={() => setTgOpen(true)}>Войти через Telegram</Button> : null}
-              {tg ? <div class="login__hint muted">Нет аккаунта? Войдите через Telegram — администратор одобрит заявку, и аккаунт появится сам.</div> : null}
+              {tg ? <div class="login__hint muted">Нет аккаунта? {auto ? 'Войдите через Telegram, и он появится сам.' : 'Войдите через Telegram — администратор одобрит заявку, и аккаунт появится сам.'}</div> : null}
               {tg ? <div class="login__or muted">или по паролю</div> : null}
               {field('Имя', name, setName, 'text', !tg)}
               {field('Пароль', pw, setPw, 'password')}

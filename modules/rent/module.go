@@ -141,7 +141,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	users := h.Accounts()
 	m.exists = func(user string) bool { _, ok := users.Get(user); return ok }
 	m.grown = func(user string) bool { a, ok := users.Get(user); return ok && !a.Kids }
-	core.OnUserRemoved(func(ctx context.Context, user string) { m.end(ctx, user) })
+	core.OnUserRemoved(m.removed)
 	core.OnUserRenamed(m.rename)
 	torrserver.SetRented(m.rented)
 	telegram.SetSeller(seller{m})
@@ -240,13 +240,21 @@ func (m *Module) end(ctx context.Context, user string) error {
 	return err
 }
 
+// removed: a user is gone — their term too; their payments stay under a name nobody can have, so giving one back never
+// takes the days of a later user of the same name
+func (m *Module) removed(ctx context.Context, user string) {
+	m.end(ctx, user)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, err := m.db.ExecContext(ctx, `UPDATE rent_payments SET user = user || ' (удалён)' WHERE user = ?`, user); err != nil {
+		m.log.Error("removed", "err", err)
+	}
+}
+
 func (m *Module) rename(ctx context.Context, from, to string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t, ok := m.terms[from]
-	if !ok {
-		return
-	}
 	if _, err := m.db.ExecContext(ctx, `UPDATE rent_terms SET user = ? WHERE user = ?`, to, from); err != nil {
 		m.log.Error("rename", "err", err)
 		return
@@ -255,6 +263,9 @@ func (m *Module) rename(ctx context.Context, from, to string) {
 		if _, err := m.db.ExecContext(ctx, q, to, from); err != nil {
 			m.log.Error("rename", "err", err)
 		}
+	}
+	if !ok {
+		return
 	}
 	delete(m.terms, from)
 	t.User = to
@@ -475,7 +486,7 @@ func (m *Module) addSale(ctx context.Context, out map[string]any, user string) {
 	}
 	list, why := m.plans(user)
 	x := map[string]any{"plans": list, "rub": m.sale.Rub, "full": why}
-	if m.sale.TryDays > 0 && !m.tried(ctx, user) {
+	if m.sale.TryDays > 0 && !m.tried(ctx, user, idOf(user)) {
 		x["try_days"] = m.sale.TryDays
 	}
 	out["sale"] = x
@@ -733,20 +744,29 @@ func (m *Module) handleEnd(w http.ResponseWriter, r *http.Request) {
 func (m *Module) handleSync(w http.ResponseWriter, r *http.Request) {
 	key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	h := sum(key)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	id := int64(0)
-	for _, s := range m.servers {
-		if ok && subtle.ConstantTimeCompare([]byte(h), []byte(s.key)) == 1 {
-			id = s.ID
+	whose := func() (id int64) {
+		for _, s := range m.servers {
+			if ok && subtle.ConstantTimeCompare([]byte(h), []byte(s.key)) == 1 {
+				id = s.ID
+			}
 		}
+		return id
 	}
+	m.mu.Lock()
+	id := whose()
+	m.mu.Unlock()
 	if id == 0 {
 		fail(w, http.StatusUnauthorized, "unknown key")
 		return
 	}
 	var rep gate.Report
-	if !read(w, r, &rep) {
+	if !read(w, r, &rep) { // not under the lock: a gate that sends its report slowly would hold everybody
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if whose() != id {
+		fail(w, http.StatusUnauthorized, "unknown key") // removed meanwhile
 		return
 	}
 	m.seen[id] = seen{time.Now(), rep}

@@ -49,6 +49,8 @@ type Config struct {
 	Playlist string        `json:"playlist"` // offered to the owner's (the first admin's) devices to take over
 	EPG      string        `json:"epg"`      // its TV guide; empty: the playlist's url-tvg
 	Refresh  core.Duration `json:"refresh"`  // playlists and guides in use, default 24h
+	// OwnServer: an admin's playlist may name this very server and the containers beside it (a udpxy on the same machine)
+	OwnServer bool `json:"own_server"`
 }
 
 // Playlist: a playlist's address (and, from before, as the server kept it for a user — see /legacy)
@@ -152,7 +154,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 		return err
 	}
 	m.h, m.store = h, h.Store()
-	m.http, m.lanHTTP = newClient(false), newClient(true)
+	m.http, m.lanHTTP = newClient(false, false), newClient(true, m.cfg.OwnServer)
 	m.sources = map[string]*source{}
 	m.loadShares(ctx)
 	h.Jobs().Every("iptv-refresh", tick, time.Minute, m.refreshAll)

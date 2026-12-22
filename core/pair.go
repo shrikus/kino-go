@@ -55,6 +55,17 @@ func (p *pairings) gc() {
 	}
 }
 
+// drop: the codes confirmed for user log nobody in any more (their password changed, they were removed)
+func (p *pairings) drop(user string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for c, x := range p.byCode {
+		if x.user == user {
+			delete(p.byCode, c)
+		}
+	}
+}
+
 func digitsOf(s string) string {
 	return strings.Map(func(c rune) rune {
 		if c >= '0' && c <= '9' {
@@ -65,7 +76,8 @@ func digitsOf(s string) string {
 }
 
 func (a *Auth) pairRoutes(mux *http.ServeMux) {
-	p := &pairings{byCode: map[string]*pairing{}}
+	p := &a.pairs
+	p.byCode = map[string]*pairing{}
 	mux.HandleFunc("POST /api/auth/pair", func(w http.ResponseWriter, r *http.Request) {
 		if a.throttled(ClientIP(r)) {
 			WriteJSON(w, 429, map[string]string{"error": "слишком много попыток, подождите 15 минут"})

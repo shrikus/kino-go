@@ -95,6 +95,13 @@ func (m *Module) handleProbe(w http.ResponseWriter, r *http.Request) {
 	core.WriteJSON(w, 200, p)
 }
 
+// what is kept of one torrent at most: its tracks go to everybody who sees the release
+const (
+	maxAudio  = 64
+	maxSubs   = 128
+	maxTracks = 64 << 10 // as JSON, bytes
+)
+
 // saveProbe: a release's tracks from TorrServer's ffprobe answer and its file list — kept for everybody when keep
 // (a guest's are parsed, not kept); found false: no tracks in the answer
 func (m *Module) saveProbe(ctx context.Context, hash, ref, file string, raw json.RawMessage, files []tsFile, clpi []byte, keep bool) (Probe, bool) {
@@ -105,6 +112,12 @@ func (m *Module) saveProbe(ctx context.Context, hash, ref, file string, raw json
 	t := tracksFrom(raw, files, false)
 	if len(t.Audio) == 0 && t.Video == "" {
 		return Probe{}, false
+	}
+	if len(t.Audio) > maxAudio || len(t.Subs) > maxSubs {
+		keep = false // no film has so many: not for everybody
+	}
+	if b, err := json.Marshal(t); err != nil || len(b) > maxTracks {
+		keep = false
 	}
 	if keep {
 		submit(probeIn{Hash: hash, Ref: ref, File: file, Probe: orig, Files: files, Clpi: clpi}) // master.go: to the master too

@@ -103,20 +103,33 @@ func (a *Auth) setAvatar(ctx context.Context, name, avatar string) error {
 	if avatar != "" && !validAvatar(avatar) {
 		return fmt.Errorf("bad picture")
 	}
-	a.mu.Lock()
-	u := a.users[name]
+	return a.changeUser(ctx, name, func(u *User) error { u.Avatar = avatar; return nil })
+}
+
+// changeUser: fn changes a user's record, which is saved and kept — one change of the users at a time, so a change
+// under way never brings back a user removed meanwhile, or the rights or the password they had
+func (a *Auth) changeUser(ctx context.Context, name string, fn func(u *User) error) error {
+	a.saveMu.Lock()
+	defer a.saveMu.Unlock()
+	u := a.user(name)
 	if u == nil {
-		a.mu.Unlock()
 		return fmt.Errorf("нет пользователя %s", name)
 	}
 	next := *u
-	next.Avatar = avatar
-	a.mu.Unlock()
+	if err := fn(&next); err != nil {
+		return err
+	}
 	if err := a.saveUser(ctx, &next); err != nil {
 		return err
 	}
 	a.mu.Lock()
 	a.users[name] = &next
+	if u.Key != next.Key {
+		if a.keys[u.Key] == name {
+			delete(a.keys, u.Key)
+		}
+		a.keys[next.Key] = name
+	}
 	a.mu.Unlock()
 	return nil
 }
@@ -183,6 +196,9 @@ type Auth struct {
 	log    *slog.Logger
 	public string // the configured public_url: its host is ours too (crossSite)
 
+	saveMu sync.Mutex // held over a whole change of the users (read, saved, kept): taken before mu, never inside it
+	pairs  pairings   // the codes devices wait with (pair.go)
+
 	mu       sync.Mutex
 	sessions map[string]session  // sha256(token) -> session, a cache of the store
 	users    map[string]*User    // by name, a cache of the store
@@ -195,9 +211,10 @@ type Auth struct {
 }
 
 type failure struct {
-	n     int       // guesses counted since the last right one or the last rest
-	until time.Time // resting till then
-	last  time.Time // the last guess (old entries are dropped)
+	n     int            // guesses counted since the last right one or the last rest
+	until time.Time      // resting till then
+	last  time.Time      // the last guess (old entries are dropped)
+	of    map[string]int // of n: the wrong passwords of each name
 }
 
 func newAuth(store *Store, log *slog.Logger) *Auth {
@@ -642,6 +659,15 @@ func (a *Auth) hosts(ctx context.Context) []string {
 	return out
 }
 
+// siteNames: the public_url's host and the names an admin listed
+func (a *Auth) siteNames(ctx context.Context) []string {
+	out := a.hosts(ctx)
+	if p, err := url.Parse(a.public); err == nil && p.Hostname() != "" {
+		out = append(out, hostOnly(p.Host))
+	}
+	return out
+}
+
 // cleanHosts: an admin's list as kept — names only (a pasted address loses its scheme, path and port)
 func cleanHosts(list []string) ([]string, error) {
 	out := []string{}
@@ -973,7 +999,7 @@ func (a *Auth) attempt(ip string) bool {
 		return false
 	}
 	if f.n >= maxTries {
-		f.n, f.until = 0, now.Add(restFor)
+		f.n, f.until, f.of = 0, now.Add(restFor), nil
 		a.log.Warn("auth: too many wrong guesses, resting", "ip", k)
 		return false
 	}
@@ -990,10 +1016,26 @@ func (a *Auth) undo(ip string) {
 	a.mu.Unlock()
 }
 
-// cleared: a right password — the address starts over
-func (a *Auth) cleared(ip string) {
+// cleared: name's right password — this guess and the wrong ones of the same name are forgiven, not those of others:
+// a login of one's own between them would make guessing somebody else's password free
+func (a *Auth) cleared(ip, name string) {
 	a.mu.Lock()
-	delete(a.fails, AddrGroup(ip))
+	if f := a.fails[AddrGroup(ip)]; f != nil {
+		f.n = max(f.n-1-f.of[name], 0)
+		delete(f.of, name)
+	}
+	a.mu.Unlock()
+}
+
+// wrong: the guess just counted was at name's password
+func (a *Auth) wrong(ip, name string) {
+	a.mu.Lock()
+	if f := a.fails[AddrGroup(ip)]; f != nil && f.n > 0 {
+		if f.of == nil {
+			f.of = map[string]int{}
+		}
+		f.of[name]++
+	}
 	a.mu.Unlock()
 }
 
@@ -1056,6 +1098,8 @@ func (a *Auth) createUser(ctx context.Context, name, password string, admin bool
 		return nil, err
 	}
 	u := &User{Name: name, Hash: h, Admin: admin, Key: newKey(), Created: time.Now().Unix(), Kids: len(kids) > 0 && kids[0] && !admin}
+	a.saveMu.Lock()
+	defer a.saveMu.Unlock()
 	a.mu.Lock()
 	if a.users[name] != nil {
 		a.mu.Unlock()
@@ -1184,11 +1228,14 @@ func (a *Auth) routes(mux *http.ServeMux) {
 			return
 		}
 		if u == nil || !ok {
+			if u != nil {
+				a.wrong(ip, u.Name)
+			}
 			a.failed(ip)
 			WriteJSON(w, 403, map[string]string{"error": "неверное имя или пароль"})
 			return
 		}
-		a.cleared(ip)
+		a.cleared(ip, u.Name)
 		if err := a.login(w, r, u.Name); err != nil {
 			WriteJSON(w, 500, map[string]string{"error": err.Error()})
 			return
@@ -1302,9 +1349,14 @@ func (a *Auth) routes(mux *http.ServeMux) {
 			WriteJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		// the other devices' sessions end: a session stolen before goes with the old password
-		here := deviceOf(r)
-		ended := a.dropSessions(r.Context(), func(user, dev string) bool { return user == u.Name && (here == "" || dev != here) })
+		// every session ends, this device's too, which gets a new one: a session stolen before (this device's cookies
+		// copied) goes with the old password
+		ended := a.dropSessions(r.Context(), func(user, _ string) bool { return user == u.Name })
+		a.pairs.drop(u.Name)
+		if err := a.login(w, r, u.Name); err != nil {
+			WriteJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
 		a.log.Info("auth: password changed", "user", u.Name, "ip", ip, "sessions_ended", ended)
 		WriteJSON(w, 200, map[string]any{})
 	})
@@ -1364,27 +1416,11 @@ func (a *Auth) setPassword(ctx context.Context, name, pw string) error {
 	if err != nil {
 		return err
 	}
-	a.mu.Lock()
-	u := a.users[name]
-	if u == nil {
-		a.mu.Unlock()
-		return fmt.Errorf("нет пользователя %s", name)
-	}
-	next := *u
-	next.Hash = h
-	next.Key = newKey() // the /dl links' key too: one read with a stolen session dies with the old password
-	a.mu.Unlock()
-	if err := a.saveUser(ctx, &next); err != nil {
-		return err
-	}
-	a.mu.Lock()
-	a.users[name] = &next
-	if a.keys[u.Key] == name {
-		delete(a.keys, u.Key)
-	}
-	a.keys[next.Key] = name
-	a.mu.Unlock()
-	return nil
+	return a.changeUser(ctx, name, func(u *User) error {
+		u.Hash = h
+		u.Key = newKey() // the /dl links' key too: one read with a stolen session dies with the old password
+		return nil
+	})
 }
 
 // usersSorted: the users by name

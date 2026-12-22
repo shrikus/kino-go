@@ -1051,6 +1051,12 @@ html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-s
 .theme-light .param:not(.focused) .param__value--ok { color: #23853a; }
 .theme-light .param:not(.focused) .param__value--mid { color: #a87a00; }
 .theme-light .param:not(.focused) .param__value--high { color: #c4600a; }
+/* a rental's term in the row's description; on a remote's highlighted row it keeps the row's own colour */
+.param:not(.focused) .term--ok, .mode-desktop:not(.kbd) .term--ok { color: #5cc96b; }
+.param:not(.focused) .term--full, .mode-desktop:not(.kbd) .term--full { color: #ff5a4e; }
+.theme-light .param .term--ok { color: #23853a; }
+.theme-light .param.focused .term--ok { color: inherit; }
+.theme-light.mode-desktop:not(.kbd) .param.focused .term--ok { color: #23853a; }
 .mode-desktop .param:hover { background: var(--surface2); }
 /* settings: a rating source as one card — its row, then its keys as lines and a small button for one more */
 .keybox { border-radius: var(--radius); background: var(--surface); }

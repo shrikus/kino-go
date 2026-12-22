@@ -26,6 +26,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -57,6 +58,9 @@ func (a *Auth) rename(ctx context.Context, from, to string) error {
 	if a.user(to) != nil {
 		return fmt.Errorf("пользователь %s уже есть", to)
 	}
+	a.saveMu.Lock()
+	var saved sync.Once
+	defer saved.Do(a.saveMu.Unlock) // on an early return
 	a.mu.Lock()
 	u := a.users[from]
 	if u == nil {
@@ -101,6 +105,7 @@ func (a *Auth) rename(ctx context.Context, from, to string) error {
 		}
 	}
 	a.mu.Unlock()
+	saved.Do(a.saveMu.Unlock)
 	// sessions in the store: "exp|name|device"
 	if all, err := a.store.KVPrefix(ctx, "session/"); err == nil {
 		for k, v := range all {
@@ -163,6 +168,17 @@ func (a *Auth) adminsBesides(name string) int {
 		}
 	}
 	return n
+}
+
+var errLastAdmin = errors.New("должен остаться хотя бы один администратор")
+
+// changeFailed answers a change of a user that was not made
+func changeFailed(w http.ResponseWriter, err error) {
+	code := 500
+	if errors.Is(err, errLastAdmin) {
+		code = 400
+	}
+	WriteJSON(w, code, map[string]string{"error": err.Error()})
 }
 
 func (a *Auth) userRoutes(mux *http.ServeMux) {
@@ -294,30 +310,26 @@ func (a *Auth) userRoutes(mux *http.ServeMux) {
 				keep = deviceOf(r)
 			}
 			a.dropSessions(r.Context(), func(user, dev string) bool { return user == name && (keep == "" || dev != keep) })
+			a.pairs.drop(name)
 		}
 		if req.Kids != nil {
 			if *req.Kids && !a.pinSet(r.Context()) {
 				WriteJSON(w, 400, map[string]string{"error": "сначала задайте родительский PIN"})
 				return
 			}
-			if *req.Kids && a.user(name).Admin && a.adminsBesides(name) == 0 {
-				WriteJSON(w, 400, map[string]string{"error": "должен остаться хотя бы один администратор"})
+			if err := a.changeUser(r.Context(), name, func(u *User) error {
+				if *req.Kids && u.Admin && a.adminsBesides(name) == 0 {
+					return errLastAdmin
+				}
+				u.Kids = *req.Kids
+				if u.Kids {
+					u.Admin = false // a children's profile is never an admin
+				}
+				return nil
+			}); err != nil {
+				changeFailed(w, err)
 				return
 			}
-			a.mu.Lock()
-			next := *a.users[name]
-			next.Kids = *req.Kids
-			if next.Kids {
-				next.Admin = false // a children's profile is never an admin
-			}
-			a.mu.Unlock()
-			if err := a.saveUser(r.Context(), &next); err != nil {
-				WriteJSON(w, 500, map[string]string{"error": err.Error()})
-				return
-			}
-			a.mu.Lock()
-			a.users[name] = &next
-			a.mu.Unlock()
 		}
 		if req.Age != nil {
 			age := *req.Age
@@ -328,37 +340,25 @@ func (a *Auth) userRoutes(mux *http.ServeMux) {
 			if age == 0 {
 				age = -1 // 0+, as opposed to "not chosen"
 			}
-			a.mu.Lock()
-			next := *a.users[name]
-			next.KidsAge = age
-			a.mu.Unlock()
-			if err := a.saveUser(r.Context(), &next); err != nil {
-				WriteJSON(w, 500, map[string]string{"error": err.Error()})
+			if err := a.changeUser(r.Context(), name, func(u *User) error { u.KidsAge = age; return nil }); err != nil {
+				changeFailed(w, err)
 				return
 			}
-			a.mu.Lock()
-			a.users[name] = &next
-			a.mu.Unlock()
 		}
 		if req.Admin != nil {
-			if !*req.Admin && a.adminsBesides(name) == 0 {
-				WriteJSON(w, 400, map[string]string{"error": "должен остаться хотя бы один администратор"})
+			if err := a.changeUser(r.Context(), name, func(u *User) error {
+				if !*req.Admin && a.adminsBesides(name) == 0 {
+					return errLastAdmin
+				}
+				u.Admin = *req.Admin
+				if u.Admin {
+					u.Kids = false
+				}
+				return nil
+			}); err != nil {
+				changeFailed(w, err)
 				return
 			}
-			a.mu.Lock()
-			next := *a.users[name]
-			next.Admin = *req.Admin
-			if next.Admin {
-				next.Kids = false
-			}
-			a.mu.Unlock()
-			if err := a.saveUser(r.Context(), &next); err != nil {
-				WriteJSON(w, 500, map[string]string{"error": err.Error()})
-				return
-			}
-			a.mu.Lock()
-			a.users[name] = &next
-			a.mu.Unlock()
 		}
 		WriteJSON(w, 200, map[string]any{})
 	})
@@ -368,6 +368,9 @@ func (a *Auth) userRoutes(mux *http.ServeMux) {
 			return
 		}
 		name := r.PathValue("name")
+		a.saveMu.Lock()
+		var saved sync.Once
+		defer saved.Do(a.saveMu.Unlock) // on an early return
 		u := a.user(name)
 		switch {
 		case u == nil:
@@ -389,6 +392,8 @@ func (a *Auth) userRoutes(mux *http.ServeMux) {
 		delete(a.keys, u.Key)
 		delete(a.users, name)
 		a.mu.Unlock()
+		saved.Do(a.saveMu.Unlock)
+		a.pairs.drop(name)
 		// their sessions end with them: a user added later under the same name must not find them alive
 		a.dropSessions(ctx, func(user, _ string) bool { return user == name })
 		a.me().DeletePrefix(ctx, name+"/")

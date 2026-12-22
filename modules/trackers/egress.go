@@ -3,7 +3,8 @@ package trackers
 // The server's own browser (a tracker's login by a person, browser.go/remote.go) goes out through egress: a proxy on
 // loopback that dials public addresses only. A page in it — a tracker's, an ad's, a link a user clicks — cannot open
 // anything of the server's own network (its other services, the containers next to it, the home network): the
-// address is checked after DNS on every connection, plain HTTP and CONNECT (https, WebSockets) alike.
+// address is checked after DNS on every connection, plain HTTP and CONNECT (https, WebSockets) alike. Nor KinoGo's
+// own site by its public name (core.OwnSite).
 
 import (
 	"context"
@@ -39,7 +40,7 @@ func egressAddr() string {
 var egressDialer = &net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second, Control: core.RefusePrivate}
 
 var egressTransport = &http.Transport{
-	DialContext:           egressDialer.DialContext,
+	DialContext:           core.DialOut(egressDialer),
 	MaxIdleConns:          20,
 	IdleConnTimeout:       60 * time.Second,
 	ResponseHeaderTimeout: time.Minute,
@@ -86,7 +87,7 @@ func egressConnect(w http.ResponseWriter, r *http.Request) {
 		host += ":443"
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	up, err := egressDialer.DialContext(ctx, "tcp", host)
+	up, err := core.DialOut(egressDialer)(ctx, "tcp", host)
 	cancel()
 	if err != nil {
 		http.Error(w, "blocked or unreachable", http.StatusBadGateway)
