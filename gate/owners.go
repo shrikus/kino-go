@@ -25,11 +25,12 @@ type owners struct {
 	mu    sync.Mutex
 	path  string
 	m     map[string]map[string]owned // login -> hash
+	away  map[string]time.Time        // accounts not there any more, since when we see it
 	dirty bool
 }
 
 func loadOwners(path string) (*owners, error) {
-	o := &owners{path: path, m: map[string]map[string]owned{}}
+	o := &owners{path: path, m: map[string]map[string]owned{}, away: map[string]time.Time{}}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return o, nil
@@ -37,7 +38,12 @@ func loadOwners(path string) (*owners, error) {
 	if err != nil {
 		return nil, err
 	}
-	return o, json.Unmarshal(b, &o.m)
+	if err := json.Unmarshal(b, &o.m); err != nil || o.m == nil {
+		// cut short by a lost power, say: the lists are gone, the server is not
+		o.m = map[string]map[string]owned{}
+		return o, os.Rename(path, path+".bad")
+	}
+	return o, nil
 }
 
 // writeFile: whole or not at all
@@ -49,7 +55,18 @@ func writeFile(path string, v any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(path+".tmp", b, 0o600); err != nil {
+	f, err := os.OpenFile(path+".tmp", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync() // else a lost power may leave the new name with nothing in it
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
 		return err
 	}
 	return os.Rename(path+".tmp", path)
@@ -168,14 +185,22 @@ func (o *owners) sharedLocked(login, hash string) bool {
 	return false
 }
 
-// keep: the accounts that are gone take their lists with them; gone: the torrents nobody has now
-func (o *owners) keep(login func(string) bool) (gone []string) {
+// awayFor: how long a list waits for its owner: a term is often paid for a day or two after its end
+const awayFor = 3 * 24 * time.Hour
+
+// keep: the accounts gone for awayFor take their lists with them; gone: the torrents nobody has now
+func (o *owners) keep(accs map[string]Account, now time.Time) (gone []string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	left := map[string]bool{}
 	for l, hs := range o.m {
-		if !login(l) {
+		if _, ok := accs[l]; ok {
+			delete(o.away, l)
+		} else if since, ok := o.away[l]; !ok {
+			o.away[l] = now
+		} else if now.Sub(since) >= awayFor {
 			delete(o.m, l)
+			delete(o.away, l)
 			o.dirty = true
 			for h := range hs {
 				left[h] = true

@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,8 +20,14 @@ const subLimit = 16 << 20
 type video struct{ login, ip, hash, id string }
 
 type watching struct {
-	n      int // open connections
-	cancel map[int]context.CancelFunc
+	n     int // open connections
+	first int // the number of the first one: who came earlier
+	conns map[int]conn
+}
+
+type conn struct {
+	pass   string // the password's hash it was let in with
+	cancel context.CancelFunc
 }
 
 type streams struct {
@@ -51,7 +58,7 @@ func (s *streams) open(v video, a Account, cancel context.CancelFunc) (done func
 		if a.IPs > 0 && len(ips) > a.IPs {
 			return nil, "на этой аренде уже смотрят из слишком многих мест"
 		}
-		x = &watching{cancel: map[int]context.CancelFunc{}}
+		x = &watching{first: s.next + 1, conns: map[int]conn{}}
 		s.m[v] = x
 	}
 	if x.n >= maxConns {
@@ -60,26 +67,49 @@ func (s *streams) open(v video, a Account, cancel context.CancelFunc) (done func
 	s.next++
 	id := s.next
 	x.n++
-	x.cancel[id] = cancel
+	x.conns[id] = conn{a.Pass, cancel}
 	return func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		delete(x.cancel, id)
+		delete(x.conns, id)
 		if x.n--; x.n == 0 {
 			delete(s.m, v)
 		}
 	}, ""
 }
 
-// stop: the streams of accounts that are gone end now
-func (s *streams) stop(keep func(login string) bool) {
+// check: the streams of those who may not watch (any more) end now — gone, their term over, another password; and the
+// latest ones past the limits, when these became smaller
+func (s *streams) check(accs map[string]Account, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	by := map[string][]video{}
 	for v, x := range s.m {
-		if !keep(v.login) {
-			for _, c := range x.cancel {
-				c()
+		a, ok := accs[v.login]
+		left := false
+		for _, c := range x.conns {
+			if !ok || c.pass != a.Pass || now.Unix() >= a.Until {
+				c.cancel()
+			} else {
+				left = true
 			}
+		}
+		if left {
+			by[v.login] = append(by[v.login], v)
+		}
+	}
+	for login, l := range by {
+		slices.SortFunc(l, func(x, y video) int { return s.m[x].first - s.m[y].first })
+		a, n, ips := accs[login], 0, map[string]bool{}
+		for _, v := range l {
+			if (a.Streams > 0 && n >= a.Streams) || (a.IPs > 0 && !ips[v.ip] && len(ips) >= a.IPs) {
+				for _, c := range s.m[v].conns {
+					c.cancel()
+				}
+				continue
+			}
+			n++
+			ips[v.ip] = true
 		}
 	}
 }
@@ -122,7 +152,8 @@ const (
 	maxConns = 16 // connections to one video
 	maxSub   = 6  // subtitle files, HEADs
 	maxFfp   = 4  // ffprobe runs, each a process on the server for up to a minute
-	maxAdd   = 3  // torrents being added, each up to maxTorrent in memory a few times over
+	maxAdd   = 3  // torrents being added
+	maxAsk   = 16 // small questions: the list, the cache, a stream's state
 )
 
 // slots: how many of a kind go on now
@@ -173,7 +204,10 @@ func (g *Gate) stream(w http.ResponseWriter, r *http.Request, a Account, ip stri
 	}
 	if in.Has("stat") {
 		q.Set("stat", "")
-		g.pass(w, r, "/stream", q)
+		if done, ok := g.asked(w, a); ok {
+			defer done()
+			g.pass(w, r, "/stream", q)
+		}
 		return
 	}
 	for _, k := range []string{"play", "preload"} {
@@ -210,6 +244,9 @@ func (g *Gate) play(w http.ResponseWriter, r *http.Request, a Account, ip, hash,
 			return
 		}
 		defer done()
+	}
+	if hash != "" && !g.ready(ctx, w, r, hash) {
+		return
 	}
 	res, err := g.send(r.WithContext(ctx), r.Method, path, q, "", nil)
 	if err != nil {

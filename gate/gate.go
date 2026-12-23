@@ -64,6 +64,12 @@ type Gate struct {
 	upOK   bool // TorrServer answered at the last sync
 	fails  *throttle
 	busy   slots
+	sizes  known   // torrents fit for TorrServer's arithmetic (check.go)
+	large  weights // large ones added lately
+	locks  hashLocks
+	left   orphans
+	off    bool // KinoGo has this server switched off: nobody comes in, the lists wait (syncLoop only)
+	stale  bool // the accounts are not on the disk yet (syncLoop only)
 	synced time.Time
 }
 
@@ -131,6 +137,15 @@ func (g *Gate) account(r *http.Request) (Account, bool) {
 	return a, found && same
 }
 
+// asked: a turn for a small question to TorrServer; false: too many at once, answered already
+func (g *Gate) asked(w http.ResponseWriter, a Account) (done func(), ok bool) {
+	done, ok = g.busy.take(a.Login+" ask", maxAsk)
+	if !ok {
+		fail(w, http.StatusTooManyRequests, "слишком много запросов сразу")
+	}
+	return done, ok
+}
+
 func fail(w http.ResponseWriter, code int, msg string) {
 	core.WriteJSON(w, code, map[string]string{"error": msg})
 }
@@ -151,6 +166,9 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// any page may ask (KinoGo's, Lampa's): the login travels in a header the page must know, no cookies are used
 	h.Set("Access-Control-Allow-Origin", "*")
 	h.Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
+	// a torrent's file may be a web page, and its link opens it at this server's name: no scripts, no forms there. A
+	// player does not look at it.
+	h.Set("Content-Security-Policy", "sandbox")
 	if r.Method == http.MethodOptions {
 		h.Set("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
 		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Range, X-Requested-With")
@@ -192,7 +210,10 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "/torrent/upload" && post:
 		g.upload(w, r, a)
 	case p == "/cache" && post:
-		g.cache(w, r, a)
+		if done, ok := g.asked(w, a); ok {
+			defer done()
+			g.cache(w, r, a)
+		}
 	case p == "/settings" && post:
 		g.settings(w, r)
 	case p == "/viewed" && post: // one list for everybody on TorrServer: none here
@@ -217,7 +238,9 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// TorrServer's ffprobe goes on for its minute though nobody waits: the slot is held as long
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 70*time.Second)
 			defer cancel()
-			g.pass(w, r.WithContext(ctx), "/ffp/"+hash+"/"+id, nil)
+			if g.ready(ctx, w, r, hash) {
+				g.pass(w, r.WithContext(ctx), "/ffp/"+hash+"/"+id, nil)
+			}
 			return
 		}
 		fail(w, http.StatusNotFound, "нет такой раздачи")
@@ -281,6 +304,9 @@ func copyHeaders(w http.ResponseWriter, res *http.Response) {
 		if v := res.Header.Get(k); v != "" {
 			w.Header().Set(k, v)
 		}
+	}
+	if strings.HasPrefix(res.Header.Get("Content-Type"), "text/") { // read as what it says, a video's type is left to the player
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 	}
 }
 

@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"sync"
 	"time"
 
 	"kino-go/core"
@@ -40,7 +43,7 @@ func (g *Gate) loadAccounts() {
 	}
 }
 
-// setAccounts: the accounts as they are now; streams of those gone, or given another password, end
+// setAccounts: the accounts as they are now; streams of those who may not watch any more end
 func (g *Gate) setAccounts(list []Account) (changed bool) {
 	next := make(map[string]Account, len(list))
 	for _, a := range list {
@@ -54,23 +57,79 @@ func (g *Gate) setAccounts(list []Account) (changed bool) {
 	g.accs = next
 	g.mu.Unlock()
 	if changed {
-		g.live.stop(func(l string) bool { a, ok := next[l]; return ok && a.Pass == old[l].Pass })
-		gone := g.own.keep(func(l string) bool { _, ok := next[l]; return ok })
-		if len(gone) > 0 {
-			go g.drop(context.Background(), gone)
-		}
+		g.live.check(next, time.Now())
 	}
 	return changed
 }
 
-// drop: torrents nobody has any more go off TorrServer: it would keep them, and list them, for good
-func (g *Gate) drop(ctx context.Context, hashes []string) {
-	r := (&http.Request{Header: http.Header{}}).WithContext(ctx)
+// tidy: what must happen whether KinoGo answers or not — terms end, lists nobody came back for go
+func (g *Gate) tidy(now time.Time) {
+	g.mu.RLock()
+	accs := g.accs // replaced, never changed
+	g.mu.RUnlock()
+	g.live.check(accs, now)
+	var gone []string
+	if !g.off { // else everybody is away only because the server is
+		gone = g.own.keep(accs, now)
+	}
+	g.drop(gone)
+}
+
+// orphans: torrents to take off TorrServer: it would keep them, and list them, for good
+type orphans struct {
+	mu   sync.Mutex // the map
+	m    map[string]bool
+	work sync.Mutex // one sweep at a time
+}
+
+// drop: torrents nobody has any more; those still being watched, or not taken off this time, wait for the next sweep
+func (g *Gate) drop(hashes []string) {
+	g.left.mu.Lock()
+	if g.left.m == nil {
+		g.left.m = map[string]bool{}
+	}
 	for _, h := range hashes {
-		if !g.live.watched(h) && !g.own.shared("", h) {
-			g.ask(r, "/torrents", map[string]any{"action": "rem", "hash": h})
+		g.left.m[h] = true
+	}
+	n := len(g.left.m)
+	g.left.mu.Unlock()
+	if n > 0 {
+		go g.sweep()
+	}
+}
+
+func (g *Gate) sweep() {
+	if !g.left.work.TryLock() {
+		return
+	}
+	defer g.left.work.Unlock()
+	g.left.mu.Lock()
+	hashes := slices.Collect(maps.Keys(g.left.m))
+	g.left.mu.Unlock()
+	for _, h := range hashes {
+		unlock := g.locks.lock(h)
+		done := g.own.shared("", h) // somebody added it again
+		if !done && !g.live.watched(h) {
+			done = g.rem(h) == nil
+		}
+		unlock()
+		if done {
+			g.left.mu.Lock()
+			delete(g.left.m, h)
+			g.left.mu.Unlock()
 		}
 	}
+}
+
+// rem: a torrent off TorrServer, whoever asked for it still there or not
+func (g *Gate) rem(hash string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	code, _, err := g.ask((&http.Request{Header: http.Header{}}).WithContext(ctx), "/torrents", map[string]any{"action": "rem", "hash": hash})
+	if err == nil && code != 200 {
+		err = fmt.Errorf("HTTP %d", code)
+	}
+	return err
 }
 
 func (g *Gate) syncLoop(ctx context.Context) {
@@ -92,6 +151,7 @@ func (g *Gate) syncLoop(ctx context.Context) {
 			g.log.Info("accounts from KinoGo", "accounts", len(g.accs))
 			failed, g.synced = false, now
 		}
+		g.tidy(time.Now())
 		if err := g.own.save(); err != nil {
 			g.log.Error("owners not saved", "err", err)
 		}
@@ -123,6 +183,7 @@ func (g *Gate) sync(ctx context.Context, rep Report) error {
 	}
 	var out struct {
 		Accounts *[]Account `json:"accounts"`
+		Off      bool       `json:"off"` // nobody is given because the server is switched off (an older KinoGo does not say)
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 32<<20)).Decode(&out); err != nil {
 		return err
@@ -130,8 +191,16 @@ func (g *Gate) sync(ctx context.Context, rep Report) error {
 	if out.Accounts == nil { // some other page's answer: nobody is thrown out for it
 		return errors.New("no accounts in the answer")
 	}
+	g.off = out.Off
 	if g.setAccounts(*out.Accounts) {
-		return writeFile(g.accountsPath(), *out.Accounts)
+		g.stale = true
+	}
+	if g.stale { // until it is written: over a restart the old ones would come in again
+		if err := writeFile(g.accountsPath(), *out.Accounts); err != nil {
+			g.log.Error("accounts not saved", "err", err)
+			return nil
+		}
+		g.stale = false
 	}
 	return nil
 }

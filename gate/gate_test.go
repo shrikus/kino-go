@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -30,6 +31,8 @@ type fakeTS struct {
 	calls []string
 	hold  chan struct{} // streams wait on it
 	auth  bool          // a login reached it
+	stat  string        // a stream's state, and the cache: none — of an ordinary film
+	cache string
 }
 
 func (f *fakeTS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -71,6 +74,15 @@ func (f *fakeTS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		js(one(hashF))
 	case r.URL.Path == "/settings":
 		js(map[string]any{"CacheSize": 1, "SslKey": "secret"})
+	case r.URL.Path == "/cache":
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.calls = append(f.calls, "cache")
+		io.WriteString(w, cmp.Or(f.cache, `{"PiecesLength":1048576,"PiecesCount":2000,"Pieces":{}}`))
+	case r.URL.Path == "/stream" && r.URL.Query().Has("stat"):
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		io.WriteString(w, cmp.Or(f.stat, `{"file_stats":[{"id":1,"path":"a.mkv","length":2000000000}]}`))
 	case strings.HasPrefix(r.URL.Path, "/stream"):
 		io.WriteString(w, "video")
 		w.(http.Flusher).Flush()
@@ -258,8 +270,8 @@ func TestStreams(t *testing.T) {
 }
 
 const (
-	public  = "d8:announce3:udp4:infod6:lengthi5e4:name1:a12:piece lengthi1e6:pieces0:ee"
-	private = "d8:announce3:udp4:infod6:lengthi5e4:name1:a12:piece lengthi1e6:pieces0:7:privatei1eee"
+	public  = "d8:announce3:udp4:infod6:lengthi5e4:name1:a12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee"
+	private = "d8:announce3:udp4:infod6:lengthi5e4:name1:a12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaa7:privatei1eee"
 )
 
 func TestTorrentFiles(t *testing.T) {
@@ -379,7 +391,7 @@ func TestTrackers(t *testing.T) {
 	}
 	str := func(s string) string { return fmt.Sprintf("%d:%s", len(s), s) }
 	good, bad := str("udp://opentor.net:6969"), str("http://127.0.0.1:8090/shutdown")
-	info := "d6:lengthi5e4:name1:xe"
+	info := "d6:lengthi5e4:name1:x12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaae"
 	in := "d8:announce" + bad + "13:announce-listll" + bad + good + "el" + good + "ee4:info" + info + "5:nodesll4:hosti1eee8:url-list" + str("http://10.0.0.1/") + "e"
 	if err := checkTorrent([]byte(in)); err != nil {
 		t.Fatal(err)
@@ -410,6 +422,11 @@ func TestListOfMany(t *testing.T) {
 		t.Fatalf("bob's list: %d bytes", w.Body.Len())
 	}
 	g.setAccounts([]Account{acc("bob")}) // ann's term is over
+	g.tidy(time.Now())
+	if !g.own.has("ann", hashA) {
+		t.Fatal("her list does not wait for her")
+	}
+	g.tidy(time.Now().Add(awayFor))
 	for range 100 {
 		ts.mu.Lock()
 		_, still := ts.list[hashA]

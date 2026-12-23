@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -122,6 +123,7 @@ func cleanTorrent(b []byte) []byte {
 	}
 	str := func(s string) string { return strconv.Itoa(len(s)) + ":" + s }
 	var out bytes.Buffer
+	out.Grow(len(info) + 1024)
 	out.WriteByte('d')
 	if len(trs) > 0 {
 		out.WriteString(str("announce") + str(trs[0]) + str("announce-list") + "l")
@@ -177,49 +179,47 @@ func cleanMagnet(link string) (clean, hash string) {
 	return clean, hash
 }
 
-// load: what link leads to — a .torrent's bytes, or a clean magnet
-func (g *Gate) load(r *http.Request, link string) (file []byte, magnet string, err error) {
+// load: what link leads to — a .torrent's bytes, or a clean magnet; done (never nil) once the bytes are not needed
+func (g *Gate) load(r *http.Request, login, link string) (file []byte, magnet string, done func(), err error) {
+	done = func() {}
 	link = strings.ReplaceAll(strings.TrimSpace(link), "&amp;", "&")
 	if h := strings.ToLower(link); reHash.MatchString(h) {
-		return nil, "magnet:?xt=urn:btih:" + h, nil
+		return nil, "magnet:?xt=urn:btih:" + h, done, nil
 	}
 	if strings.HasPrefix(strings.ToLower(link), "magnet:") {
 		m, h := cleanMagnet(link)
 		if h == "" {
-			return nil, "", errors.New("в magnet-ссылке нет хеша раздачи")
+			return nil, "", done, errors.New("в magnet-ссылке нет хеша раздачи")
 		}
-		return nil, m, nil
+		return nil, m, done, nil
 	}
 	u, err := url.Parse(link)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, "", errors.New("нужна magnet-ссылка или адрес .torrent-файла")
+		return nil, "", done, errors.New("нужна magnet-ссылка или адрес .torrent-файла")
 	}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, link, nil)
 	if err != nil {
-		return nil, "", errNotTorr
+		return nil, "", done, errNotTorr
 	}
 	res, err := g.fetch.Do(req)
 	if err != nil {
 		if errors.Is(err, core.ErrPrivate) {
-			return nil, "", errors.New("арендованный TorrServer не достаёт до домашних адресов: файл раздачи лежит в домашней сети")
+			return nil, "", done, errors.New("арендованный TorrServer не достаёт до домашних адресов: файл раздачи лежит в домашней сети")
 		}
 		// the error names the link, and the link holds the viewer's key
-		return nil, "", errors.New("файл раздачи не скачался")
+		return nil, "", done, errors.New("файл раздачи не скачался")
 	}
 	defer res.Body.Close()
 	if loc := res.Header.Get("Location"); strings.HasPrefix(strings.ToLower(loc), "magnet:") {
 		if m, h := cleanMagnet(loc); h != "" {
-			return nil, m, nil
+			return nil, m, done, nil
 		}
 	}
 	if res.StatusCode != 200 {
-		return nil, "", errors.New("файл раздачи не скачался: HTTP " + strconv.Itoa(res.StatusCode))
+		return nil, "", done, errors.New("файл раздачи не скачался: HTTP " + strconv.Itoa(res.StatusCode))
 	}
-	b, err := io.ReadAll(io.LimitReader(res.Body, maxTorrent+1))
-	if err != nil || len(b) > maxTorrent {
-		return nil, "", errNotTorr
-	}
-	return b, "", nil
+	file, done, err = g.readTorrent(login, res.Body)
+	return file, "", done, err
 }
 
 type torrentsReq struct {
@@ -240,11 +240,14 @@ func (g *Gate) torrents(w http.ResponseWriter, r *http.Request, a Account) {
 	q.Hash = strings.ToLower(q.Hash)
 	switch q.Action {
 	case "list":
-		g.list(w, r, a)
+		if done, ok := g.asked(w, a); ok {
+			defer done()
+			g.list(w, r, a)
+		}
 		return
 	case "wipe":
 		for h := range g.own.of(a.Login) {
-			g.remove(r, a, h)
+			g.remove(a, h)
 		}
 		w.WriteHeader(200)
 		return
@@ -255,7 +258,8 @@ func (g *Gate) torrents(w http.ResponseWriter, r *http.Request, a Account) {
 			return
 		}
 		defer done()
-		file, magnet, err := g.load(r, q.Link)
+		file, magnet, read, err := g.load(r, a.Login, q.Link)
+		defer read()
 		if err != nil {
 			fail(w, http.StatusBadRequest, err.Error())
 			return
@@ -273,6 +277,11 @@ func (g *Gate) torrents(w http.ResponseWriter, r *http.Request, a Account) {
 	}
 	switch q.Action {
 	case "get":
+		done, ok := g.asked(w, a)
+		if !ok {
+			return
+		}
+		defer done()
 		code, b, err := g.ask(r, "/torrents", map[string]any{"action": "get", "hash": q.Hash})
 		if err != nil {
 			g.down(w, r, err)
@@ -283,10 +292,11 @@ func (g *Gate) torrents(w http.ResponseWriter, r *http.Request, a Account) {
 		g.own.set(a.Login, q.Hash, q.Title, q.Poster)
 		w.WriteHeader(200)
 	case "rem":
-		g.remove(r, a, q.Hash)
+		g.remove(a, q.Hash)
 		w.WriteHeader(200)
 	case "drop":
 		// the torrent stops for everybody: only when nobody else has it or watches it
+		defer g.locks.lock(q.Hash)()
 		if !g.own.shared(a.Login, q.Hash) && !g.live.watched(q.Hash) {
 			g.ask(r, "/torrents", map[string]any{"action": "drop", "hash": q.Hash})
 		}
@@ -295,9 +305,10 @@ func (g *Gate) torrents(w http.ResponseWriter, r *http.Request, a Account) {
 }
 
 // remove: out of the account's list, and off TorrServer when it was the last one's
-func (g *Gate) remove(r *http.Request, a Account, hash string) {
-	if !g.own.remove(a.Login, hash) {
-		g.ask(r, "/torrents", map[string]any{"action": "rem", "hash": hash})
+func (g *Gate) remove(a Account, hash string) {
+	defer g.locks.lock(hash)()
+	if !g.own.remove(a.Login, hash) && g.rem(hash) != nil {
+		g.drop([]string{hash}) // later, then
 	}
 }
 
@@ -307,14 +318,26 @@ func (g *Gate) add(w http.ResponseWriter, r *http.Request, a Account, file []byt
 	var b []byte
 	var err error
 	title = cut(title, maxTitle)
-	if magnet != "" {
-		code, b, err = g.ask(r, "/torrents", map[string]any{"action": "add", "link": magnet, "title": title, "save_to_db": save})
-	} else {
-		if err := checkTorrent(file); err != nil {
+	hash := magnetHash(magnet)
+	if magnet == "" {
+		h, pieces, err := readInfo(file)
+		if err == nil && !g.large.add(a.Login, h, pieces) {
+			err = errHeavy
+		}
+		if err != nil {
 			fail(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		hash = h
+		g.sizes.set(h, nil)
+	}
+	unlock := sync.OnceFunc(g.locks.lock(hash))
+	defer unlock()
+	if magnet != "" {
+		code, b, err = g.ask(r, "/torrents", map[string]any{"action": "add", "link": magnet, "title": title, "save_to_db": save})
+	} else {
 		var body bytes.Buffer
+		body.Grow(len(file) + 4096)
 		mw := multipart.NewWriter(&body)
 		fw, _ := mw.CreateFormFile("file", "a.torrent")
 		fw.Write(cleanTorrent(file))
@@ -345,7 +368,9 @@ func (g *Gate) add(w http.ResponseWriter, r *http.Request, a Account, file []byt
 		fail(w, http.StatusBadRequest, "TorrServer не принял раздачу")
 		return
 	}
-	g.drop(r.Context(), g.own.add(a.Login, strings.ToLower(got.Hash), title, poster))
+	gone := g.own.add(a.Login, strings.ToLower(got.Hash), title, poster)
+	unlock()
+	g.drop(gone)
 	g.replyTorrent(w, code, b, a)
 }
 
@@ -357,27 +382,42 @@ func (g *Gate) upload(w http.ResponseWriter, r *http.Request, a Account) {
 	}
 	defer done()
 	r.Body = http.MaxBytesReader(w, r.Body, maxTorrent+1<<20)
-	if err := r.ParseMultipartForm(maxTorrent); err != nil {
+	http.NewResponseController(w).SetReadDeadline(time.Now().Add(5 * time.Minute)) // one sent by drops holds a turn
+	mr, err := r.MultipartReader()
+	if err != nil {
 		fail(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	defer r.MultipartForm.RemoveAll()
-	for _, fhs := range r.MultipartForm.File {
-		for _, fh := range fhs { // one: the clients send one
-			f, err := fh.Open()
-			if err != nil {
-				break
-			}
-			b, err := io.ReadAll(io.LimitReader(f, maxTorrent))
-			f.Close()
-			if err != nil {
-				break
-			}
-			g.add(w, r, a, b, "", r.FormValue("title"), r.FormValue("poster"), r.FormValue("save") != "")
+	// part by part: the fields come before the file or after it
+	var file []byte
+	fields := map[string]string{}
+	for range 32 {
+		p, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			fail(w, http.StatusBadRequest, "bad request")
 			return
 		}
+		if p.FileName() == "" {
+			v, _ := io.ReadAll(io.LimitReader(p, 8<<10))
+			fields[p.FormName()] = string(v)
+		} else if file == nil { // one: the clients send one
+			b, read, err := g.readTorrent(a.Login, p)
+			defer read()
+			if err != nil {
+				fail(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			file = b
+		}
 	}
-	fail(w, http.StatusBadRequest, errNotTorr.Error())
+	if len(file) == 0 {
+		fail(w, http.StatusBadRequest, errNotTorr.Error())
+		return
+	}
+	g.add(w, r, a, file, "", fields["title"], fields["poster"], fields["save"] != "")
 }
 
 // mine: a torrent as TorrServer gives it, with the account's own title and poster; what others wrote is dropped
@@ -429,24 +469,6 @@ func (g *Gate) list(w http.ResponseWriter, r *http.Request, a Account) {
 		return
 	}
 	core.WriteJSON(w, 200, out)
-}
-
-// checkTorrent: a .torrent, and not a private tracker's (its info says private: 1; a client on a shared server's
-// address with a viewer's passkey is what such trackers ban for)
-func checkTorrent(b []byte) error {
-	root := bdict{b: b}
-	info, ok := root.find("info")
-	if !ok {
-		return errNotTorr
-	}
-	in := bdict{b: info}
-	if _, ok := in.find("name"); !ok {
-		return errNotTorr
-	}
-	if p, ok := in.find("private"); ok && string(p) == "i1e" {
-		return errPrivate
-	}
-	return nil
 }
 
 // bdict: a bencoded dictionary
