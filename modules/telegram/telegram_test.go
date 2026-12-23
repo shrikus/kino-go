@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +29,8 @@ type fakeBot struct {
 	answers []string
 	next    int64
 	calls   []map[string]any // the payment methods called, with "method"
+	menus   []int            // how many commands each setMyCommands had
+	onSend  func()           // called at a sendMessage, before it is answered
 }
 
 type sent struct {
@@ -47,6 +50,12 @@ func (f *fakeBot) serve(t *testing.T) *httptest.Server {
 		}
 		var in map[string]any
 		json.NewDecoder(r.Body).Decode(&in)
+		f.mu.Lock()
+		hook := f.onSend
+		f.mu.Unlock()
+		if hook != nil && method == "sendMessage" {
+			hook()
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		var res any = true
@@ -88,6 +97,8 @@ func (f *fakeBot) serve(t *testing.T) *httptest.Server {
 				map[string]any{"id": "c1", "amount": 100, "date": 5, "source": map[string]any{"type": "user", "user": annTG, "invoice_payload": "rent:1"}},
 				map[string]any{"id": "c1", "amount": 100, "date": 6, "receiver": map[string]any{"type": "user", "user": annTG}}, // given back
 			}}
+		case "setMyCommands":
+			f.menus = append(f.menus, len(in["commands"].([]any)))
 		case "editMessageText":
 			f.edits = append(f.edits, in["text"].(string))
 		case "answerCallbackQuery":
@@ -140,7 +151,14 @@ func (a *fakeAccounts) Get(name string) (core.Account, bool) {
 	u, ok := a.users[name]
 	return u, ok
 }
-func (a *fakeAccounts) List() []core.Account { return nil }
+func (a *fakeAccounts) List() (out []core.Account) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, u := range a.users {
+		out = append(out, u)
+	}
+	return out
+}
 func (a *fakeAccounts) Create(ctx context.Context, wanted string) (string, error) {
 	time.Sleep(a.slow)
 	a.mu.Lock()
@@ -1021,7 +1039,7 @@ func TestAutoApprove(t *testing.T) {
 		t.Fatal("a waiting one was let in by the switch")
 	}
 	w.m.mu.Lock()
-	clear(w.m.codes) // one address makes 3 at most
+	clear(w.m.codes) // one address makes codesPerIP at most
 	w.m.mu.Unlock()
 	code, token := w.loginLink(t, "tv")
 	w.startFrom(newTG, code)
@@ -1102,5 +1120,67 @@ func TestLinkOfRemoved(t *testing.T) {
 	got := w.bot.to(annTG.ID)
 	if last := got[len(got)-1].Text; !strings.Contains(last, "привязан другой Telegram") {
 		t.Fatalf("the old Telegram was told %q", last)
+	}
+}
+
+// A user removed: their link goes from the store though the admin's page is closed; one left there all the same is
+// dropped at the next start, while the users are known.
+func TestRemovedLinkStaysGone(t *testing.T) {
+	w, bg := newWorld(t), context.Background()
+	w.linkAs(t, "ann", annTG)
+	closed, stop := context.WithCancel(bg)
+	stop()
+	w.m.removed(closed, "ann")
+	if w.m.load(bg); w.m.userOf(annTG.ID) != "" {
+		t.Fatal("the link is back after a restart")
+	}
+	w.linkAs(t, "ann", annTG)
+	users := w.acc.users
+	w.acc.users = map[string]core.Account{} // the list was not read: nothing is dropped
+	if w.m.load(bg); w.m.userOf(annTG.ID) != "ann" {
+		t.Fatal("dropped with no users known")
+	}
+	w.acc.users = users
+	delete(users, "ann")
+	w.m.load(bg)
+	users["ann"] = core.Account{Name: "ann"} // another ann
+	if w.m.load(bg); w.m.userOf(annTG.ID) != "" {
+		t.Fatal("the old Telegram is the new ann's")
+	}
+}
+
+// The Telegram a user unlinks is told: a stranger at their device would put another in its place unheard.
+func TestUnlinkTold(t *testing.T) {
+	w := newWorld(t)
+	w.linkAs(t, "ann", annTG)
+	n := len(w.bot.to(annTG.ID))
+	w.do("POST", "/m/telegram/unlink", "{}", "a", core.Viewer{Name: "ann"})
+	for stop := time.Now().Add(3 * time.Second); len(w.bot.to(annTG.ID)) == n; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(stop) {
+			t.Fatal("not told")
+		}
+	}
+	if l := w.bot.to(annTG.ID); !strings.Contains(l[n].Text, "отвязан") {
+		t.Fatal(l[n].Text)
+	}
+}
+
+// A request decided in Settings while the bot still tells the admins of it: their message is edited all the same.
+func TestDecidedMeanwhile(t *testing.T) {
+	w := newWorld(t)
+	w.linkAs(t, "boss", bossTG)
+	code, _ := w.loginLink(t, "d")
+	var sending atomic.Bool
+	w.bot.mu.Lock()
+	w.bot.onSend = func() {
+		// once the request is there, before the admins hear of it; the approval's own messages go by
+		if w.m.requests[newTG.ID] != nil && sending.CompareAndSwap(false, true) {
+			w.do("POST", "/m/telegram/requests/300", `{"action":"approve"}`, "x", core.Viewer{Name: "boss", Admin: true})
+		}
+	}
+	w.bot.mu.Unlock()
+	w.startFrom(newTG, code)
+	if !w.bot.edited("пущен как newbie") {
+		t.Fatal("the admin's message keeps its buttons")
 	}
 }

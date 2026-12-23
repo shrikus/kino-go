@@ -114,18 +114,26 @@ func (b *botAPI) call(ctx context.Context, method string, in, out any) error {
 		OK          bool            `json:"ok"`
 		Result      json.RawMessage `json:"result"`
 		Description string          `json:"description"`
+		Code        int             `json:"error_code"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&r); err != nil {
 		return b.clean(fmt.Errorf("telegram %s: HTTP %d", method, resp.StatusCode))
 	}
 	if !r.OK {
-		return b.clean(fmt.Errorf("telegram %s: %s", method, r.Description))
+		err := &cleaned{text: b.clean(fmt.Errorf("telegram %s: %s", method, r.Description)).Error()}
+		if r.Code == http.StatusBadRequest || r.Code == http.StatusForbidden {
+			err.cause = ErrRefused
+		}
+		return err
 	}
 	if out != nil {
 		return b.clean(json.Unmarshal(r.Result, out))
 	}
 	return nil
 }
+
+// ErrRefused: Telegram said no, and will again (the person blocked the bot, there is no such chat): not worth a retry
+var ErrRefused = errors.New("telegram refused")
 
 // clean: err without the token (a URL error holds the whole address) — every error, a cancelled call's too; what it
 // was is still told by errors.Is (context.Canceled, context.DeadlineExceeded), its text no longer holds the token
@@ -145,7 +153,7 @@ func (b *botAPI) clean(err error) error {
 	return x
 }
 
-// cleaned: an error with the token taken out; it unwraps to the context's error only, never to what held the token
+// cleaned: an error with the token taken out; it unwraps to the context's error or ErrRefused only, never to what held the token
 type cleaned struct {
 	text  string
 	cause error

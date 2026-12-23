@@ -85,6 +85,22 @@ func liveAPI() (*Module, *botAPI, error) {
 // On: the bot works
 func On() bool { _, _, err := liveAPI(); return err == nil }
 
+// BotID: the bot's own id, the same whatever it is called ("" — none works now)
+func BotID() string {
+	_, api, err := liveAPI()
+	if err != nil {
+		return ""
+	}
+	return botID(api.token)
+}
+
+// SetCommands: the bot's list of commands anew, when what is sold changed
+func SetCommands(ctx context.Context) {
+	if m, api, err := liveAPI(); err == nil {
+		m.commands(ctx, api)
+	}
+}
+
 // Invoice: a link to pay so many Stars
 func Invoice(ctx context.Context, title, descr, payload string, stars int) (string, error) {
 	_, api, err := liveAPI()

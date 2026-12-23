@@ -179,8 +179,9 @@ type asker struct {
 	At int64 `json:"at"`
 }
 
-func askKey(chat, msg int64) string {
-	return "ask/" + strconv.FormatInt(chat, 10) + "/" + strconv.FormatInt(msg, 10)
+// askKey: with the bot's id — another bot numbers its messages anew
+func askKey(api *botAPI, chat, msg int64) string {
+	return "ask/" + botID(api.token) + "/" + strconv.FormatInt(chat, 10) + "/" + strconv.FormatInt(msg, 10)
 }
 
 // askLife: how long an answer to a question finds its way
@@ -224,14 +225,14 @@ func (m *Module) help(ctx context.Context, api *botAPI, msg *tgMessage, rest str
 		if id == 0 {
 			continue
 		}
-		m.store.SetKV(ctx, askKey(chat, id), mark)
+		m.store.SetKV(ctx, askKey(api, chat, id), mark)
 		if rest == "" {
 			id, err := api.copyTo(ctx, chat, msg.Chat.ID, msg.ID)
 			if err != nil {
 				m.log.Warn("telegram: a question's picture", "err", err)
 				continue
 			}
-			m.store.SetKV(ctx, askKey(chat, id), mark)
+			m.store.SetKV(ctx, askKey(api, chat, id), mark)
 		}
 		passed = true
 	}
@@ -248,7 +249,7 @@ func (m *Module) helpReply(ctx context.Context, api *botAPI, msg *tgMessage) boo
 	if msg.Reply == nil {
 		return false
 	}
-	b, ok, _ := m.store.KV(ctx, askKey(msg.Chat.ID, msg.Reply.ID))
+	b, ok, _ := m.store.KV(ctx, askKey(api, msg.Chat.ID, msg.Reply.ID))
 	var a asker
 	if !ok || json.Unmarshal(b, &a) != nil || a.ID == 0 {
 		return false
@@ -277,6 +278,8 @@ func (m *Module) helpReply(ctx context.Context, api *botAPI, msg *tgMessage) boo
 
 // commands: the list behind the chat's «Меню» button
 func (m *Module) commands(ctx context.Context, api *botAPI) {
+	m.cmdMu.Lock() // the last one asked for is the last one Telegram gets
+	defer m.cmdMu.Unlock()
 	list := []map[string]string{{"command": "start", "description": "Начало"}}
 	if m.shop(ctx) != nil {
 		list = append(list, map[string]string{"command": "rent", "description": "Аренда TorrServer: описание и цены"},

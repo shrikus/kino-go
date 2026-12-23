@@ -185,8 +185,18 @@ func (m *Module) handleUnlink(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	m.mu.Lock()
+	was := int64(0)
+	if l := m.links[v.Name]; l != nil {
+		was = l.TG.ID
+	}
+	m.mu.Unlock()
 	m.removed(r.Context(), v.Name)
 	m.log.Info("telegram: unlinked", "user", v.Name)
+	if was != 0 { // or somebody at another's device would put their own in its place unheard; not waited for
+		go m.notify(m.ctx, was, "Этот Telegram отвязан от пользователя "+v.Name+". Войти через него больше нельзя.\n\n"+
+			"Если это сделали не вы, смените пароль и привяжите свой Telegram заново: Настройки → Telegram.")
+	}
 	core.WriteJSON(w, 200, map[string]any{})
 }
 

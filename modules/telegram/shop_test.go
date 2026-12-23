@@ -3,6 +3,9 @@ package telegram
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -87,5 +90,50 @@ func TestPieces(t *testing.T) {
 	got := pieces(text)
 	if len(got) != 3 || strings.Join(got, "\n") != strings.TrimSpace(text) {
 		t.Fatal(len(got))
+	}
+}
+
+// The commands follow what is sold; a question's key is the bot's own, those kept before are the bot's of now; a
+// refusal of Telegram's is told from no answer.
+func TestPerBot(t *testing.T) {
+	w, bg := newWorld(t), context.Background()
+	live.Store(w.m)
+	t.Cleanup(func() { live.Store(nil); seller.Store(nil) })
+	if BotID() != "123" {
+		t.Fatal(BotID())
+	}
+	SetSeller(&fakeSeller{})
+	SetCommands(bg)
+	w.bot.mu.Lock()
+	n := w.bot.menus[len(w.bot.menus)-1]
+	w.bot.mu.Unlock()
+	if n != 5 {
+		t.Fatal("commands", n)
+	}
+
+	w.m.store.SetKV(bg, "ask/100/9", []byte(`{"id":300,"at":1}`))
+	w.m.load(bg)
+	other := &botAPI{token: "456:x"}
+	if _, ok, _ := w.m.store.KV(bg, askKey(w.api, 100, 9)); !ok {
+		t.Fatal("an old question is lost")
+	}
+	if _, ok, _ := w.m.store.KV(bg, askKey(other, 100, 9)); ok {
+		t.Fatal("another bot's message is taken for the question")
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		code := 403
+		if strings.HasSuffix(r.URL.Path, "/busy") {
+			code = 429
+		}
+		json.NewEncoder(rw).Encode(map[string]any{"ok": false, "error_code": code, "description": "no"})
+	}))
+	defer srv.Close()
+	api := &botAPI{base: srv.URL, token: "1:t", http: srv.Client()}
+	if err := api.call(bg, "blocked", nil, nil); !errors.Is(err, ErrRefused) {
+		t.Fatal(err)
+	}
+	if err := api.call(bg, "busy", nil, nil); err == nil || errors.Is(err, ErrRefused) {
+		t.Fatal(err)
 	}
 }

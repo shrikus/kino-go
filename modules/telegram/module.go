@@ -12,7 +12,7 @@
 //	GET  /api/auth/telegram            {"on", "bot", "auto"}  the login screen: the bot is on; new people are
 //	                                   let in without an admin (open)
 //	POST /api/auth/telegram            {"pin"?} -> {"token", "url", "check", "expires"}  a login link for this device
-//	                                   (open; from a children's profile: the parents' PIN); 3 per address, 500 in
+//	                                   (open; from a children's profile: the parents' PIN); 10 per address, 500 in
 //	                                   all (the oldest goes); check: 4 digits the bot's question repeats
 //	GET  /api/auth/telegram/{token}    {"state": "wait" | "pending" | "confirm" | "rejected" | "denied" | "ok" |
 //	                                   "gone"}  confirm: the bot asked the person; denied: they said «Это не я»; on
@@ -95,6 +95,7 @@ type request struct {
 	TG    tgUser `json:"tg"`
 	At    int64  `json:"at"`
 	Notes []note `json:"notes,omitempty"`
+	done  string // how it was decided, for the messages sent meanwhile (start)
 	code  string // the login link it came with: the device is asked about once it is let in
 	busy  bool   // an admin is letting it in this moment (approve): nothing else answers it meanwhile
 }
@@ -109,7 +110,7 @@ type rejectedMark struct {
 const (
 	maxRequests = 50 // waiting requests at most: more are refused until admins decide
 	codeLife    = 10 * time.Minute
-	codesPerIP  = 3
+	codesPerIP  = 10
 	codesMax    = 500
 	// codeIdle: a code nobody Started for so long may make room for a new one when codesMax are live
 	codeIdle = 2 * time.Minute
@@ -126,6 +127,7 @@ type Module struct {
 	acc   accounts
 	http  *http.Client
 
+	cmdMu    sync.Mutex // commands
 	mu       sync.Mutex
 	set      settings
 	bot      string // the bot's @username (getMe), "" — none yet
@@ -196,18 +198,31 @@ func (m *Module) load(ctx context.Context) {
 			m.autoOnce[id] = true
 		}
 	}
+	// a user removed while persist could not write: what is left of them is not a later user's of the same name.
+	// No users at all: their list was not read, nothing is dropped
+	users := len(m.acc.List()) > 0
+	gone := func(key, user string) bool {
+		if _, ok := m.acc.Get(user); ok || !users || user == "" {
+			return false
+		}
+		m.log.Warn("telegram: what a removed user left is dropped", "key", key)
+		if err := m.store.DeleteKV(ctx, key); err != nil {
+			m.log.Error("telegram: store", "key", key, "err", err)
+		}
+		return true
+	}
 	all, _ = m.store.KVPrefix(ctx, "link/")
-	for _, b := range all {
+	for k, b := range all {
 		var l link
-		if json.Unmarshal(b, &l) == nil && l.User != "" && l.TG.ID != 0 {
+		if json.Unmarshal(b, &l) == nil && l.User != "" && l.TG.ID != 0 && !gone(k, l.User) {
 			m.links[l.User] = &l
 			m.byTG[l.TG.ID] = l.User
 		}
 	}
 	all, _ = m.store.KVPrefix(ctx, "prelink/")
-	for _, b := range all {
+	for k, b := range all {
 		var p prelink
-		if json.Unmarshal(b, &p) == nil && p.User != "" && p.Username != "" && m.links[p.User] == nil {
+		if json.Unmarshal(b, &p) == nil && p.User != "" && p.Username != "" && m.links[p.User] == nil && !gone(k, p.User) {
 			m.pre[p.Username] = &p
 		}
 	}
@@ -225,23 +240,39 @@ func (m *Module) load(ctx context.Context) {
 			m.rejected[x.TG.ID] = &x
 		}
 	}
+	// questions noted before the key had the bot's id: this bot's
+	if bot := botID(m.set.Token); bot != "" {
+		all, _ = m.store.KVPrefix(ctx, "ask/")
+		for k, b := range all {
+			if rest := strings.TrimPrefix(k, "ask/"); strings.Count(rest, "/") == 1 && m.store.SetKV(ctx, "ask/"+bot+"/"+rest, b) == nil {
+				m.store.DeleteKV(ctx, k)
+			}
+		}
+	}
 }
 
 func idKey(id int64) string { return strconv.FormatInt(id, 10) }
 
 // persist writes what memory holds now for these users' links, pre-links (by username) and Telegram ids' requests
 // and turned-down marks — set or deleted as memory has them. Under m.mu: the store follows the order the changes
-// were made in, so a change written late never brings back what a later one removed.
+// were made in, so a change written late never brings back what a later one removed. Written though the one who asked
+// has gone (a closed page): a link left in the store would be back after a restart.
 func (m *Module) persist(ctx context.Context, users, pres []string, ids []int64) {
+	ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer stop()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	put := func(key string, v any, ok bool) {
-		if !ok {
-			m.store.DeleteKV(ctx, key)
-			return
+		var err error
+		if ok {
+			b, _ := json.Marshal(v)
+			err = m.store.SetKV(ctx, key, b)
+		} else {
+			err = m.store.DeleteKV(ctx, key)
 		}
-		b, _ := json.Marshal(v)
-		m.store.SetKV(ctx, key, b)
+		if err != nil {
+			m.log.Error("telegram: store", "key", key, "err", err)
+		}
 	}
 	for _, u := range users {
 		if u == "" {

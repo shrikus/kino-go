@@ -380,7 +380,13 @@ func (m *Module) start(ctx context.Context, api *botAPI, from tgUser, chat int64
 	}
 	m.mu.Lock()
 	q.Notes = notes
+	done := q.done
 	m.mu.Unlock()
+	if done != "" { // decided in Settings while the admins were being told
+		for _, n := range notes {
+			api.edit(ctx, n.Chat, n.Msg, done)
+		}
+	}
 	m.persist(ctx, nil, nil, []int64{from.ID})
 }
 
@@ -555,11 +561,13 @@ func (m *Module) button(ctx context.Context, api *botAPI, cb *tgCallback) {
 func (m *Module) decided(ctx context.Context, q *request, text string) {
 	m.mu.Lock()
 	api := m.api
+	q.done = text
+	notes := q.Notes
 	m.mu.Unlock()
 	if api == nil {
 		return
 	}
-	for _, n := range q.Notes {
+	for _, n := range notes {
 		api.edit(ctx, n.Chat, n.Msg, text)
 	}
 }
