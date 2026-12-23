@@ -22,14 +22,25 @@ package core
 //
 //	GET  /api/me/{kind}   the document (null when none yet)
 //	PUT  /api/me/{kind}   replaces it (kind: settings, bookmarks, history, timecodes, tv; up to 4 MB)
+//
+// Several devices write the same document, and a page may outlive its session, so a client says (an older one says
+// neither, and is served as before):
+//
+//	X-KinoGo-User      whose document it means (percent-encoded): 409 when the session is another user's
+//	X-KinoGo-Version   the version it has — in every answer; "-": there is no document. A PUT made from another
+//	                   version than the server's is refused with 412: read again, merge, send. A GET of the same
+//	                   version answers 204, no body
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 )
@@ -147,6 +158,34 @@ func OnUserRemoved(fn func(ctx context.Context, user string)) {
 }
 
 var meKinds = map[string]bool{"settings": true, "bookmarks": true, "history": true, "timecodes": true, "tv": true}
+
+// the documents' headers (see the top)
+const (
+	meUserHeader    = "X-KinoGo-User"
+	meVersionHeader = "X-KinoGo-Version"
+)
+
+// meVersion: a document's version ("-": none)
+func meVersion(b []byte, found bool) string {
+	if !found {
+		return "-"
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:8])
+}
+
+// meStranger: the request means another user's document than its session's — answered 409
+func meStranger(w http.ResponseWriter, r *http.Request, v Viewer) bool {
+	h := r.Header.Get(meUserHeader)
+	if h == "" {
+		return false
+	}
+	if name, err := url.PathUnescape(h); err == nil && name == v.Name {
+		return false
+	}
+	WriteJSON(w, http.StatusConflict, map[string]string{"error": "на этом устройстве уже другой пользователь"})
+	return true
+}
 
 func (a *Auth) me() *Store { return &Store{DB: a.store.DB, Dir: a.store.Dir, ns: "core.me"} }
 
@@ -438,12 +477,21 @@ func (a *Auth) userRoutes(mux *http.ServeMux) {
 			http.NotFound(w, r)
 			return
 		}
+		if meStranger(w, r, v) {
+			return
+		}
 		b, found, err := a.me().KV(r.Context(), v.Name+"/"+kind)
 		if err != nil {
 			WriteJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
+		version := meVersion(b, found)
 		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set(meVersionHeader, version)
+		if r.Header.Get(meVersionHeader) == version {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if !found {
 			w.Write([]byte("null"))
@@ -451,11 +499,15 @@ func (a *Auth) userRoutes(mux *http.ServeMux) {
 		}
 		w.Write(b)
 	})
+	var meMu sync.Mutex // a version compared and the document written: one at a time
 	mux.HandleFunc("PUT /api/me/{kind}", func(w http.ResponseWriter, r *http.Request) {
 		v, ok := ViewerOf(r.Context())
 		kind := r.PathValue("kind")
 		if !ok || !meKinds[kind] {
 			http.NotFound(w, r)
+			return
+		}
+		if meStranger(w, r, v) {
 			return
 		}
 		if v.Guest {
@@ -467,10 +519,25 @@ func (a *Auth) userRoutes(mux *http.ServeMux) {
 			WriteJSON(w, 400, map[string]string{"error": "a JSON document up to 4 MB"})
 			return
 		}
+		meMu.Lock()
+		defer meMu.Unlock()
+		if from := r.Header.Get(meVersionHeader); from != "" {
+			was, found, err := a.me().KV(r.Context(), v.Name+"/"+kind)
+			if err != nil {
+				WriteJSON(w, 500, map[string]string{"error": err.Error()})
+				return
+			}
+			if now := meVersion(was, found); now != from {
+				w.Header().Set(meVersionHeader, now)
+				WriteJSON(w, http.StatusPreconditionFailed, map[string]string{"error": "изменено на другом устройстве"})
+				return
+			}
+		}
 		if err := a.me().SetKV(r.Context(), v.Name+"/"+kind, b); err != nil {
 			WriteJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
+		w.Header().Set(meVersionHeader, meVersion(b, true))
 		WriteJSON(w, 200, map[string]any{})
 	})
 }
