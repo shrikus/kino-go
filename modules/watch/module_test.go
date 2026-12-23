@@ -57,6 +57,15 @@ func TestRankItemsLinks(t *testing.T) {
 	}
 }
 
+func TestRankItemsMagnet(t *testing.T) {
+	out := (&Module{}).rankItems([]source.Item{{Source: "a", Title: "Film 2020 1080p",
+		Torrent: &source.TorrentInfo{Link: "/dl/a/1", Magnet: "magnet:?xt=urn:btih:abc", Details: "https://x.invalid/1"}}},
+		rank.Card{Titles: []string{"Film"}}, rank.Prefs{}, "https://kino", "", nil)
+	if out[0].Magnet != "magnet:?xt=urn:btih:abc" || out[0].Details != "https://x.invalid/1" {
+		t.Fatalf("%q %q", out[0].Magnet, out[0].Details)
+	}
+}
+
 // a children's profile searches for a card it was shown, never a title typed by hand
 func TestKidsSearchNeedsCard(t *testing.T) {
 	m := &Module{}

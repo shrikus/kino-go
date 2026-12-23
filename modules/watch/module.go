@@ -328,7 +328,8 @@ func (m *Module) rankItems(items []source.Item, card rank.Card, prefs rank.Prefs
 			link += sep + "apikey=" + url.QueryEscape(key)
 		}
 		item := Item{
-			Source: it.Source, Title: html.UnescapeString(it.Title), Link: link, // some trackers leave &amp; in titles Magnet: t.Magnet, Details: t.Details,
+			Source: it.Source, Title: html.UnescapeString(it.Title), Link: link, // some trackers leave &amp; in titles
+			Magnet: t.Magnet, Details: t.Details,
 			Hash: strings.ToLower(t.InfoHash), Ref: it.Source + "|" + keyless(t.Link),
 			Size: t.Size, Seeders: t.Seeders, Leechers: t.Leechers,
 			Score: sc.Value, Badges: sc.Badges, Reasons: sc.Reasons, Features: f, Match: match, Freeleech: t.Freeleech,
