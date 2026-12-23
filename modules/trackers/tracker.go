@@ -70,6 +70,8 @@ type Tracker struct {
 	// a site that may ask for a code (codeAsker): its requests one after another, codeGap apart
 	turnMu sync.Mutex
 	turnAt time.Time // when the next one may go
+	// codes.go: the master's walk waits for the code since (0: it does not); when a person last typed one here
+	masterCode, codeTyped atomic.Int64
 
 	// failover: the last time another address was looked for (sites.go), once in 10 minutes at most
 	failMu sync.Mutex
@@ -283,7 +285,7 @@ const captchaRest = 24 * time.Hour
 func (t *Tracker) captcha() {
 	if t.health.restFor(captchaRest) {
 		t.log.Warn("captcha: the site asks for a code from a picture, not asked for a day", "until", time.Now().Add(captchaRest).Format(time.DateTime))
-		if t.mayAskCode() && hasFirefox() {
+		if t.mayAskCode() && hasFirefox() && t.masterCode.Load() == 0 { // the master's asking told already: one code for both
 			go tellAdmins(context.Background(), t.info.Name+" просит код с картинки и пока не пускает KinoGo, раздачи берутся из базы. "+
 				"Введите код: Настройки → Трекеры → "+t.info.Name+" → «Ввести код с картинки».")
 		}

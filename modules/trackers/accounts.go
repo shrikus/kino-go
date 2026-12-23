@@ -96,7 +96,7 @@ func (t *Tracker) accountView(ctx context.Context) accountView {
 		Adult: t.Adult(), Healthy: st.Healthy, Error: st.LastError, Own: a != t.own && !t.shared(ctx),
 		Site: t.s.Base.String(), Mirrors: mirrors[t.ID()]}
 	if a == t.own && ownerOrNobody(ctx) && t.mayAskCode() && hasFirefox() {
-		v.Captcha, v.CaptchaNow = true, t.health.resting()
+		v.Captcha, v.CaptchaNow = true, t.health.resting() || t.masterCode.Load() != 0
 	}
 	if a == t.own && t.lent(ctx) {
 		// the server's account lent: whose it is stays the owner's business

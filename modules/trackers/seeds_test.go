@@ -8,6 +8,7 @@ import (
 )
 
 type fakeSeedsMaster struct {
+	Master
 	got  [][]SeedRow
 	rels [][]ReleaseRow
 	fail bool

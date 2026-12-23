@@ -182,6 +182,18 @@ func (r releases) Releases(ctx context.Context, rows []trackers.ReleaseRow) (int
 	return n, err
 }
 
+func (r releases) Codes(ctx context.Context) ([]trackers.CodeAsked, error) {
+	var out []trackers.CodeAsked
+	err := r.m.rpc(ctx, "tracker_codes", map[string]any{}, &out)
+	return out, err
+}
+
+func (r releases) CodeTyped(ctx context.Context, tracker string) (bool, error) {
+	var ok bool
+	err := r.m.rpc(ctx, "tracker_code_typed", map[string]any{"p_tracker": tracker}, &ok)
+	return ok, err
+}
+
 // --- torrserver.Master
 
 func (m *Module) Probes(ctx context.Context, hashes, refs []string) (map[string]json.RawMessage, map[string]json.RawMessage, error) {

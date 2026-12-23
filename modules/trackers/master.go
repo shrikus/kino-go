@@ -25,6 +25,16 @@ type Master interface {
 	Seeds(ctx context.Context, rows []SeedRow) (int, error)
 	// Releases: the releases a live search here found (submit.go): the master adds the ones it lacks -> how many
 	Releases(ctx context.Context, rows []ReleaseRow) (int, error)
+	// Codes: the trackers that asked the master's walk for a code from a picture (told to its admin's KinoGo only)
+	Codes(ctx context.Context) ([]CodeAsked, error)
+	// CodeTyped: the code is typed from this address: the master's walk goes on -> whether it waited
+	CodeTyped(ctx context.Context, tracker string) (bool, error)
+}
+
+// CodeAsked: a tracker the master's walk rests from until a person types the code
+type CodeAsked struct {
+	Tracker string `json:"tracker"`
+	At      int64  `json:"at"` // when it asked, unix
 }
 
 // masterCounts: the master's counts as last asked (Status shows them; asked again after countsFresh, in the

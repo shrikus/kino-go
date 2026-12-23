@@ -185,6 +185,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	h.Log().Info("trackers", "enabled", on, "known", len(m.trackers))
 	m.loadHealth(ctx)                                                                 // health_store.go: as it was before the restart
 	h.Jobs().Every("trackers-health", healthSaveEvery, healthSaveEvery, m.saveHealth) // …and kept for the next one
+	h.Jobs().Every("trackers-codes", 5*time.Minute, time.Minute, m.masterCodes)       // codes.go
 	h.Jobs().Every("index-purge", 24*time.Hour, 30*time.Second, m.purgeNonVideo)      // indexable.go: daily
 	core.OnUserRemoved(m.forget)
 	core.OnUserRenamed(m.moveUser)

@@ -6,6 +6,7 @@ import { useEffect, useState } from 'preact/hooks'
 import { api, type RentOffer } from '../api'
 import { enterScreen } from '../nav'
 import { inBrowser } from '../platform'
+import { settings } from '../store'
 import { IconHelp, IconPlans } from '../ui/icons'
 import { Button, Modal } from '../ui/parts'
 
@@ -54,12 +55,14 @@ export function OfferBar({ rent }: { rent: RentOffer }) {
   )
 }
 
-// SideOffer: two items at the foot of the side menu, for everybody in a browser: the plans, the support with the papers
+// SideOffer: two items at the foot of the side menu, for everybody in a browser: the plans, the support with the papers;
+// each may be hidden (Settings → Интерфейс → Меню)
 export function SideOffer({ on }: { on: boolean }) {
   const rent = useOffer(on)
   const [open, setOpen] = useState<'' | 'plans' | 'help'>('')
   if (!rent) return null
   const close = () => setOpen('')
+  const hidden = settings.get().menuHidden || []
   const item = (what: 'plans' | 'help', title: string, Icon: typeof IconPlans) => (
     <button class="side__item" data-f tabIndex={-1} title={title}
       onClick={() => { enterScreen(document.querySelector('.screen.active'), false); setOpen(what) }}>
@@ -69,8 +72,8 @@ export function SideOffer({ on }: { on: boolean }) {
   )
   return (
     <>
-      {rent.on && rent.plans ? item('plans', 'Тарифы', IconPlans) : null}
-      {item('help', 'Поддержка', IconHelp)}
+      {rent.on && rent.plans && !hidden.includes('plans') ? item('plans', 'Тарифы', IconPlans) : null}
+      {!hidden.includes('support') ? item('help', 'Поддержка', IconHelp) : null}
       {/* out of the menu: a phone's slides with a transform, and a window would slide with it */}
       {open ? createPortal(open === 'plans' ? <Plans rent={rent} onClose={close} /> : <Help rent={rent} onClose={close} />, document.querySelector('.app') || document.body) : null}
     </>

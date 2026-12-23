@@ -470,7 +470,9 @@ func (m *Module) handleRemoteDone(w http.ResponseWriter, r *http.Request) {
 		}
 		closeRemote(req.Token)
 		t.health.reset()
+		t.noteTyped()
 		t.log.Info("the code typed in the server's browser: the rest ended", "user", a.user)
+		m.codeTyped(ctx, t)
 		core.WriteJSON(w, 200, t.accountView(r.Context()))
 		return
 	}

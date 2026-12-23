@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, type TgAdmin, type TgPerson, type ProbeWalk, type MasterSettings as MasterConf, type Analytics, type TrackersIndex, type Tunable, type AuthState, type FoundTS, type TrackerAccount, type TsSettings, type TvSource } from '../api'
 import { applyLook, inBrowser, isTV, mode, setMode } from '../platform'
 import { framed } from '../shell'
+import { useOffer } from './offer'
 import { roleName } from '../role'
 import { UsersAdmin } from './users'
 import { Devices } from './devices'
@@ -13,7 +14,7 @@ import { homeIP, local, reset as torrReset, target, torr, tsFetch, withScheme, t
 import { defaults, deviceSaveError, deviceTS, downloadLimit, probeOn, settings, trailerDelay, tvPlaylists, type DeviceTS, type Settings as S, type TvPlaylist } from '../store'
 import { openAll, renameChannels } from '../tvlist'
 import { canOpenLinks, externals, openLink } from '../external'
-import { arrange, arrangeBy, FIXED, homeRows, menuItems } from '../menu'
+import { arrange, arrangeBy, FIXED, footItems, homeRows, menuItems } from '../menu'
 import { titleLevels } from '../titles'
 
 // where a release's numbers and quality stand in the list (Settings → Раздачи → Сведения о раздаче)
@@ -1796,6 +1797,8 @@ function MenuEditor({ onClose, onChange }: { onClose: () => void; onChange: (p: 
   // «Приложения» is a browser's only: not listed on a TV or in our apps. The arrangement is one for all the user's
   // devices: a change made there keeps its place, after the item it stood after
   const items = inBrowser ? menuItems : menuItems.filter((x) => x.id !== 'apps')
+  const rent = useOffer(true) // the foot's two: only where the menu has them
+  const foot = rent ? footItems.filter((x) => x.id !== 'plans' || (rent.on && rent.plans)) : []
   const all = arrange(menuItems, settings.get(), true).map((x) => x.id)
   const whole = (o: string[]) => {
     if (inBrowser) return o
@@ -1804,7 +1807,7 @@ function MenuEditor({ onClose, onChange }: { onClose: () => void; onChange: (p: 
     return [...o.slice(0, i), 'apps', ...o.slice(i)]
   }
   return (
-    <OrderEditor title="Меню" note="Переключатель — показывать; стрелки — выше и ниже. «Настройки» остаются всегда." items={items} keep={FIXED}
+    <OrderEditor title="Меню" note="Переключатель — показывать; стрелки — выше и ниже. «Настройки» остаются всегда." items={items} keep={FIXED} foot={foot}
       order={all.filter((id) => items.some((x) => x.id === id))} hidden={settings.get().menuHidden || []} onClose={onClose}
       onChange={(o, h) => {
         onChange({ menuOrder: whole(o), menuHidden: h })
@@ -1823,9 +1826,10 @@ function HomeEditor({ onClose, onChange }: { onClose: () => void; onChange: (p: 
   )
 }
 
-// OrderEditor: a list to arrange — each item shown or hidden (keep: never hidden), moved up and down; «По умолчанию»
-function OrderEditor({ title, note, items, keep, order: order0, hidden: hidden0, onClose, onChange }: {
-  title: string; note: string; items: { id: string; title: string }[]; keep?: string; order: string[]; hidden: string[]
+// OrderEditor: a list to arrange — each item shown or hidden (keep: never hidden), moved up and down; foot: shown or hidden
+// only, after the rest; «По умолчанию»
+function OrderEditor({ title, note, items, keep, foot = [], order: order0, hidden: hidden0, onClose, onChange }: {
+  title: string; note: string; items: { id: string; title: string }[]; keep?: string; foot?: { id: string; title: string }[]; order: string[]; hidden: string[]
   onClose: () => void; onChange: (order: string[], hidden: string[]) => void
 }) {
   const [order, setOrder] = useState(order0)
@@ -1859,6 +1863,14 @@ function OrderEditor({ title, note, items, keep, order: order0, hidden: hidden0,
             </button>
             <button class="menued__arrow" data-f tabIndex={-1} title="Выше" disabled={i === 0} onClick={() => move(id, -1)}>↑</button>
             <button class="menued__arrow" data-f tabIndex={-1} title="Ниже" disabled={i === order.length - 1} onClick={() => move(id, 1)}>↓</button>
+          </div>
+        ))}
+        {foot.map((x) => (
+          <div key={x.id} class="menued__row" data-line>
+            <button class={'menued__item' + (hidden.includes(x.id) ? ' menued__item--off' : '')} data-f tabIndex={-1}
+              onClick={() => save(order, hidden.includes(x.id) ? hidden.filter((h) => h !== x.id) : [...hidden, x.id])}>
+              <SwitchMark on={!hidden.includes(x.id)} />{x.title}
+            </button>
           </div>
         ))}
       </div>

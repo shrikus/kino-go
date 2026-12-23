@@ -24,6 +24,12 @@ export const menuItems: { id: string; title: string }[] = [
 
 export const FIXED = 'settings' // never hidden
 
+// the rental's two at the menu's foot in a browser (screens/offer.tsx): shown or hidden, their place is their own
+export const footItems: { id: string; title: string }[] = [
+  { id: 'plans', title: 'Тарифы' },
+  { id: 'support', title: 'Поддержка' },
+]
+
 export interface MenuPrefs {
   menuOrder?: string[]
   menuHidden?: string[]
