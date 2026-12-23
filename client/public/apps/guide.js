@@ -72,7 +72,8 @@
       if (x.try) { all('[data-rent-try]').forEach(function (e) { e.textContent = x.try; }); show('rent-try'); }
       if (x.plans) plans(x.plans); else show('rent-stars');
       var s = document.getElementById('support');
-      if (x.bot) { s.href = 'https://t.me/' + x.bot + '?start=support'; s.hidden = false; }
+      if (x.bot) { s.href = 'https://t.me/' + x.bot + '?start=support'; s.textContent = 'Поддержка: @' + x.bot; s.hidden = false; }
+      if (x.word) { var w = document.getElementById('word'); w.textContent = x.word; w.hidden = false; }
       show('rent');
     });
     ask('/api/auth', function (x) { if (x.guest) show('guest'); });

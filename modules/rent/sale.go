@@ -6,7 +6,7 @@ package rent
 //	POST /m/rent/try                 the asker's free try -> as GET /me
 //	POST /m/rent/orders              {"days"} -> {"id", "url", "stars"}  a link to pay a plan, good for an hour
 //	GET  /m/rent/orders/{id}         {"paid"}  the asker's own
-//	GET  /api/rent/offer             {"on", "price", "try", "plans", "bot"}  open to all: the guide at /apps names it while it is sold
+//	GET  /api/rent/offer             {"on", "price", "try", "plans", "bot", "word"}  open to all: the login page and the guide at /apps name it while it is sold
 //	POST /m/rent/sale                (admin) {"on"?, "plans"?, "try_days"?, "seats"?, "rub"?, "ahead"?}
 //	POST /m/rent/payments/refund     (admin) {"charge"}  the Stars go back, the days go with them
 
@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"kino-go/core"
 	"kino-go/modules/telegram"
@@ -69,6 +70,7 @@ type sale struct {
 	Seats    int     `json:"seats"`               // users with a term per server at most; nobody new past it (0 — no limit)
 	Rub      float64 `json:"rub"`                 // about what a Star costs a buyer in roubles, for the words beside a price
 	CardSoon bool    `json:"card_soon,omitempty"` // the pages name the prices in roubles: SBP and crypto are to come
+	Word     string  `json:"word,omitempty"`      // a word a payment service asked to put on the site for its check: at the foot of the open pages
 	Ahead    int     `json:"ahead"`               // days a user may have paid for ahead at most (0 — no limit)
 }
 
@@ -95,6 +97,9 @@ func (s sale) check() error {
 	}
 	if s.TryDays < 0 || s.TryDays > 30 || s.Seats < 0 || s.Rub < 0 || s.Rub > 1000 {
 		return errors.New("тест — до 30 дней")
+	}
+	if utf8.RuneCountInString(s.Word) > 64 {
+		return errors.New("проверочное слово — не длиннее 64 знаков")
 	}
 	return nil
 }
@@ -682,6 +687,9 @@ func (m *Module) handleOffer(w http.ResponseWriter, _ *http.Request) {
 		out = map[string]any{"on": true, "price": m.sale.price(p) + " за " + period(p.Days), "bot": telegram.Bot()}
 		if cards := m.cards(); cards != nil {
 			out["plans"] = cards
+		}
+		if m.sale.Word != "" {
+			out["word"] = m.sale.Word
 		}
 		if m.sale.TryDays > 0 {
 			out["try"] = period(m.sale.TryDays)

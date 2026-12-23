@@ -329,6 +329,9 @@ export function RentAdminPage({ ask, flash }: Props) {
       <Param name="Тарифы" value="Изменить" descr={sale.plans.map((p) => period(p.days) + ' — ' + p.stars + ' ⭐' + (p.roubles ? ' / ' + p.roubles + ' ₽' : '')).join(' · ')} onClick={plans} />
       <Param name="СБП и криптовалюта — скоро" value={sale.card_soon ? 'Показывать' : 'Не показывать'} descr="Цены в рублях и пометка на странице /rent и в боте. Сама оплата так пока не работает"
         onClick={() => setSale({ card_soon: !sale.card_soon }, sale.card_soon ? 'Пометка убрана' : 'Пометка показана')} />
+      <Param name="Проверочное слово" value={sale.word || 'Нет'} descr="Платёжная система просит слово на сайте, чтобы убедиться, что он ваш. Видно внизу главной и страниц аренды, после проверки сотрите"
+        onClick={() => ask({ kind: 'input', title: 'Проверочное слово', value: sale.word || '', hint: 'Пусто — не показывать',
+          onSave: (v) => setSale({ word: v.trim() }, v.trim() ? 'Слово показано на сайте' : 'Слово убрано') })} />
       <Param name="Бесплатный тест" value={sale.try_days ? days(sale.try_days) : 'Нет'} descr="Один раз каждому пользователю"
         onClick={() => number('Бесплатный тест, дней', sale.try_days, '0 — без теста', (n) => ({ try_days: Math.round(n) }))} />
       <Param name="Мест на сервер" value={sale.seats ? String(sale.seats) : 'Без ограничения'} descr="Когда всё занято, новым не продаём; продлить можно всегда"

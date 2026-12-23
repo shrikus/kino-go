@@ -130,7 +130,8 @@ var page = template.Must(template.New("page").Parse(`<!doctype html>
   <a href="/rent">Аренда TorrServer</a>
   <a href="/rent/terms" target="_blank" rel="noopener">Пользовательское соглашение</a>
   <a href="/rent/privacy" target="_blank" rel="noopener">Политика конфиденциальности</a>
-  {{if .Bot}}<a href="https://t.me/{{.Bot}}?start=support">Поддержка</a>{{end}}
+  {{if .Bot}}<a href="https://t.me/{{.Bot}}?start=support">Поддержка: @{{.Bot}}</a>{{end}}
+  {{if .Word}}<span>{{.Word}}</span>{{end}}
 </footer>
 </body>
 </html>
@@ -138,7 +139,7 @@ var page = template.Must(template.New("page").Parse(`<!doctype html>
 
 func (m *Module) handlePage(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
-	on, about, cards := m.sale.On, m.sale.about(), m.cards()
+	on, about, cards, word := m.sale.On, m.sale.about(), m.cards(), m.sale.Word
 	m.mu.Unlock()
 	if !on {
 		http.NotFound(w, r)
@@ -146,7 +147,7 @@ func (m *Module) handlePage(w http.ResponseWriter, r *http.Request) {
 	}
 	base := core.BaseURL(m.public, r) // the page is the asker's own: the address they came by
 	name, logo := web.Shown()
-	in := map[string]any{"Name": name, "Logo": logo, "Bot": telegram.Bot(), "Title": "Аренда TorrServer", "Shop": true,
+	in := map[string]any{"Name": name, "Logo": logo, "Word": word, "Bot": telegram.Bot(), "Title": "Аренда TorrServer", "Shop": true,
 		"Lead": "Готовый сервер для просмотра видео из торрентов: ставить и настраивать ничего не нужно.", "Sections": sections(about), "Offers": cards}
 	if r.URL.Path == "/rent/pay" {
 		var plan *offer

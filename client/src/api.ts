@@ -456,7 +456,9 @@ export interface RentServer {
   report?: { version: string; up: boolean; videos: number; users: number; mbps: number }
   cert?: { until?: number; error?: string; soon?: boolean } // its https certificate, checked every 6 hours
 }
-export interface RentSale { on: boolean; plans: RentPlan[]; try_days: number; seats: number; rub: number; ahead: number; card_soon?: boolean }
+export interface RentSale { on: boolean; plans: RentPlan[]; try_days: number; seats: number; rub: number; ahead: number; card_soon?: boolean; word?: string }
+// what anybody may see of the rental (the login page)
+export interface RentOffer { on: boolean; plans?: { days: number; period: string; price: string; streams: number; ips: number }[]; try?: string; bot?: string; word?: string }
 export interface RentPayment { charge: string; user: string; days: number; stars: number; name: string; at: number; refunded?: number }
 export interface RentTerm { user: string; until: number; streams: number; ips: number; use: boolean; server: number; trial?: boolean }
 export interface RentAdmin {
@@ -890,7 +892,7 @@ export const api = {
   remoteInput: (id: string, body: Record<string, unknown>) => post<{}>('/m/trackers/' + id + '/browser/input', body),
   remoteDone: (id: string, token: string, force?: boolean) => post<TrackerAccount>('/m/trackers/' + id + '/browser/done', { token, force }),
   remoteClose: (id: string, token: string) => post<{}>('/m/trackers/' + id + '/browser/close', { token }),
-  rentOffer: () => get<{ on: boolean }>('/api/rent/offer', false),
+  rentOffer: () => get<RentOffer>('/api/rent/offer', false),
   rentMe: () => get<RentMe>('/m/rent/me', false),
   setRentMe: (body: { use?: boolean; server?: number; new_password?: boolean }) => post<RentMe>('/m/rent/me', body),
   rentTry: () => post<RentMe>('/m/rent/try', {}),
