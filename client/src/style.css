@@ -1345,6 +1345,7 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 .mode-desktop .row__list img, .mode-desktop .episodes img { -webkit-user-drag: none; }
 
 /* login */
+.screen--out { left: 0; } /* nobody is in: no side menu to leave room for */
 .login { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 4rem; padding: 2rem; flex-wrap: wrap; overflow-y: auto; }
 .login__pair { width: 30rem; max-width: 92vw; }
 .pair { display: flex; flex-direction: column; align-items: flex-start; gap: 1.2rem; }
@@ -1369,21 +1370,19 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 /* the fields come from the search screen with its bottom margin: here the box's gap spaces them evenly */
 .login__box .search__input, .login__box .secret { margin-bottom: 0; max-width: none; }
 .login__hint { font-size: 0.9rem; line-height: 1.35; } /* under the Telegram button: new people sign up through it too (not focusable) */
-.login:has(.login__docs) { gap: 2.2rem 4rem; align-content: safe center; }
-.login__docs { flex: 1 0 100%; order: 3; display: flex; flex-wrap: wrap; justify-content: center; gap: 0.3rem 1.4rem; font-size: 0.95rem; color: var(--muted); }
-.login__docs span { padding: 0.3rem 0; }
-.offer { flex: 0 1 64rem; order: 2; min-width: 0; max-width: 92vw; }
-.offer__title { font-size: 1.5rem; }
-.offer__lead { margin: 0.4rem 0 1rem; color: var(--muted); line-height: 1.4; }
-.offer__lead a { color: var(--accent-text); }
-.offer__plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem; }
-.offer__plan { display: flex; flex-direction: column; gap: 0.6rem; padding: 1.3rem; border-radius: 1rem; background: var(--surface); }
-.offer__plan h3 { margin: 0; font-size: 1.2rem; }
-.offer__plan b { font-size: 1.9rem; }
-.offer__plan ul { margin: 0 0 0.4rem; padding-left: 1.2rem; list-style: disc; line-height: 1.5; color: var(--soft); }
-.offer__buy { margin-top: auto; padding: 0.8rem 1.2rem; border-radius: 2rem; background: var(--accent); color: #111; font-weight: 800; text-align: center; text-decoration: none; }
-@media (max-width: 860px) { .login:has(.offer) .login__pair { order: 3; } .login__docs { order: 4; } } /* a phone: the plans before the code for another device */
-.login__docs a { color: var(--muted); padding: 0.3rem 0; text-underline-offset: 0.2em; }
+/* TorrServer for rent (screens/offer.tsx): a line at the top, the papers at the very bottom, the login between them */
+.login--rent { align-content: space-between; row-gap: 1.5rem; padding-top: 0; padding-bottom: 1rem; }
+.offer-bar { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.5rem 1.2rem; margin: 0 -2rem; padding: 0.6rem 2rem; background: var(--surface); }
+.offer-bar__more { padding: 0.4rem 1.2rem; border: 0; border-radius: 2rem; background: var(--accent); color: #111; font: inherit; font-weight: 700; text-align: center; text-decoration: none; cursor: pointer; }
+.login__docs { flex: 1 0 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 0.2rem 1.4rem; font-size: 0.9rem; color: var(--muted); }
+.login__docs a, .login__docs span { color: var(--muted); padding: 0.3rem 0; text-underline-offset: 0.2em; }
+.modal__box:has(.offer-plans) { min-width: 0; width: 54rem; max-width: 94vw; }
+.offer-plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem; width: 100%; margin: 0.6rem 0; }
+.offer-plan { display: flex; flex-direction: column; gap: 0.6rem; padding: 1.3rem; border-radius: 1rem; background: var(--surface2); }
+.offer-plan h3 { margin: 0; font-size: 1.2rem; }
+.offer-plan b { font-size: 1.9rem; }
+.offer-plan ul { margin: 0 0 0.6rem; padding-left: 1.2rem; list-style: disc; line-height: 1.5; color: var(--soft); }
+.offer-plan .offer-bar__more { margin-top: auto; padding: 0.7rem 1.2rem; }
 .login__apps { align-self: center; padding: 0.4rem; color: var(--accent-text); font-size: 1rem; text-decoration: underline; text-underline-offset: 0.2em; }
 .login__or { display: flex; align-items: center; gap: 1rem; font-size: 1rem; }
 .login__or::before, .login__or::after { content: ''; flex: 1; height: 1px; background: var(--surface2); }

@@ -12,44 +12,7 @@ import { TgWait } from '../ui/telegram'
 import { BrandLogo } from '../brand'
 import { focus, focused } from '../nav'
 import { inBrowser, isTV } from '../platform'
-
-// Offer: what is sold here, to anybody who opens the site: the plans with what each gives, the papers, the support
-function Offer({ rent }: { rent: RentOffer }) {
-  return (
-    <>
-      {rent.plans ? (
-        <section class="offer" aria-label="Тарифы">
-          <h2 class="offer__title">Тарифы: аренда TorrServer</h2>
-          <p class="offer__lead">Личный доступ к готовому серверу для просмотра видео из торрентов: ставить и настраивать ничего не нужно.
-            {rent.try ? ' Можно попробовать бесплатно: ' + rent.try + ', один раз.' : ''} <a href="/rent">Подробнее</a></p>
-          <div class="offer__plans">
-            {rent.plans.map((p) => (
-              <div class="offer__plan" key={p.days}>
-                <h3>TorrServer на {p.period}</h3>
-                <b>{p.price}</b>
-                <ul>
-                  <li>доступ к серверу на {p.period}, свой логин и пароль</li>
-                  <li>до {p.streams} видео одновременно</li>
-                  <li>до {p.ips} мест одновременно</li>
-                  <li>включается сам сразу после оплаты на всех ваших устройствах</li>
-                  <li>помощь поддержки, без автоматического продления</li>
-                </ul>
-                <a class="offer__buy" href={'/rent/pay?days=' + p.days}>Оплатить {p.price}</a>
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
-      <footer class="login__docs">
-        <a href="/rent">Аренда TorrServer</a>
-        <a href="/rent/terms" target="_blank" rel="noopener">Пользовательское соглашение</a>
-        <a href="/rent/privacy" target="_blank" rel="noopener">Политика конфиденциальности</a>
-        {rent.bot ? <a href={'https://t.me/' + rent.bot + '?start=support'} target="_blank" rel="noopener">Поддержка: @{rent.bot}</a> : <a href="/rent#support">Поддержка</a>}
-        {rent.word ? <span>{rent.word}</span> : null}
-      </footer>
-    </>
-  )
-}
+import { OfferBar, Papers } from './offer'
 
 export function Login({ state, onDone }: { state: AuthState; onDone: () => void }) {
   const [pinFor, setPinFor] = useState(false) // a guest from a children's profile: the parents' PIN first
@@ -66,8 +29,8 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
   const [tg, setTg] = useState(false) // the server's bot is on
   const [auto, setAuto] = useState(false) // …and lets new people in without an admin
   const [tgOpen, setTgOpen] = useState(false)
-  const [rent, setRent] = useState<RentOffer | null>(null) // TorrServer is for rent here: its page and papers are open to anybody
-  useEffect(() => { if (inBrowser) api.rentOffer().then((x) => { if (x.on) setRent(x) }, () => {}) }, [])
+  const [rent, setRent] = useState<RentOffer | null>(null) // TorrServer is for rent here: the prices and papers are open to anybody
+  useEffect(() => { if (inBrowser && !state.setup) api.rentOffer().then((x) => { if (x.on) setRent(x) }, () => {}) }, [])
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!state.setup) api.tgState().then((x) => { setTg(x.on); setAuto(!!x.auto) }, () => setTg(false))
@@ -115,8 +78,9 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
   )
 
   return (
-    <main class="screen active">
-      <div class="login">
+    <main class="screen screen--out active">
+      <div class={'login' + (rent ? ' login--rent' : '')}>
+        {rent ? <OfferBar rent={rent} /> : null}
         <div class="login__box" ref={box}>
           <BrandLogo />
           {setup && !state.setup_allowed ? (
@@ -160,7 +124,7 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
           )}
         </div>
         {!setup ? <div class="login__pair"><PairShow onDone={onDone} /></div> : null}
-        {!setup && rent ? <Offer rent={rent} /> : null}
+        {rent ? <Papers rent={rent} /> : null}
       </div>
     </main>
   )
