@@ -58,20 +58,23 @@ const orderLife = time.Hour
 type Plan struct {
 	Days  int `json:"days"`
 	Stars int `json:"stars"`
+	// its price in roubles, paid not by Stars (0 — by the price of a Star)
+	Roubles int `json:"roubles,omitempty"`
 }
 
 type sale struct {
-	On      bool    `json:"on"`
-	Plans   []Plan  `json:"plans"`
-	TryDays int     `json:"try_days"` // 0 — no free try
-	Seats   int     `json:"seats"`    // users with a term per server at most; nobody new past it (0 — no limit)
-	Rub     float64 `json:"rub"`      // about what a Star costs a buyer in roubles, for the words beside a price
-	Ahead   int     `json:"ahead"`    // days a user may have paid for ahead at most (0 — no limit)
+	On       bool    `json:"on"`
+	Plans    []Plan  `json:"plans"`
+	TryDays  int     `json:"try_days"`            // 0 — no free try
+	Seats    int     `json:"seats"`               // users with a term per server at most; nobody new past it (0 — no limit)
+	Rub      float64 `json:"rub"`                 // about what a Star costs a buyer in roubles, for the words beside a price
+	CardSoon bool    `json:"card_soon,omitempty"` // the pages name the prices in roubles: SBP and crypto are to come
+	Ahead    int     `json:"ahead"`               // days a user may have paid for ahead at most (0 — no limit)
 }
 
 // defSale: 150 Stars a month, three months at most and no cheaper — some 300 ₽ to the buyer, about half of it to the
 // seller; some 27 users make twice a 2000 ₽ server
-var defSale = sale{Plans: []Plan{{30, 150}, {91, 450}}, TryDays: 1, Seats: 40, Rub: 2, Ahead: 91}
+var defSale = sale{Plans: []Plan{{Days: 30, Stars: 150}, {Days: 91, Stars: 450}}, TryDays: 1, Seats: 40, Rub: 2, Ahead: 91}
 
 func (s sale) check() error {
 	if len(s.Plans) == 0 || len(s.Plans) > 8 {
@@ -81,6 +84,9 @@ func (s sale) check() error {
 	for _, p := range s.Plans {
 		if p.Days < 1 || p.Days > maxDays || p.Stars < 1 || p.Stars > 10000 || seen[p.Days] {
 			return errors.New("тариф: разные сроки от 1 дня и цена от 1 до 10000 звёзд")
+		}
+		if p.Roubles < 0 || p.Roubles > 1000000 {
+			return errors.New("тариф: цена в рублях — до 1000000")
 		}
 		seen[p.Days] = true
 	}

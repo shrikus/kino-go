@@ -449,13 +449,13 @@ export interface RentMe {
   password?: string
   sale?: { plans: RentPlan[]; try_days?: number; rub: number; full: string } // while it is sold; full: why not now
 }
-export interface RentPlan { days: number; stars: number }
+export interface RentPlan { days: number; stars: number; roubles?: number }
 export interface RentServer {
   id: number; name: string; url: string; on: boolean; up: boolean; seen: number
   report?: { version: string; up: boolean; videos: number; users: number; mbps: number }
   cert?: { until?: number; error?: string; soon?: boolean } // its https certificate, checked every 6 hours
 }
-export interface RentSale { on: boolean; plans: RentPlan[]; try_days: number; seats: number; rub: number; ahead: number }
+export interface RentSale { on: boolean; plans: RentPlan[]; try_days: number; seats: number; rub: number; ahead: number; card_soon?: boolean }
 export interface RentPayment { charge: string; user: string; days: number; stars: number; name: string; at: number; refunded?: number }
 export interface RentTerm { user: string; until: number; streams: number; ips: number; use: boolean; server: number; trial?: boolean }
 export interface RentAdmin {

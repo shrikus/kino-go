@@ -251,13 +251,13 @@ export function RentAdminPage({ ask, flash }: Props) {
       try { await api.rentSale(save(n)); await load() } catch (e) { return said(e) }
     },
   })
-  // «30=150, 91=450»: days = Stars
+  // «30=150=300, 91=450=900»: days = Stars = roubles (these may be left out: by the price of a Star)
   const plans = () => ask({
-    kind: 'input', title: 'Тарифы', value: sale.plans.map((p) => p.days + '=' + p.stars).join(', '), hint: 'Дни=звёзды через запятую: 30=150, 91=450',
+    kind: 'input', title: 'Тарифы', value: sale.plans.map((p) => p.days + '=' + p.stars + (p.roubles ? '=' + p.roubles : '')).join(', '), hint: 'Дни=звёзды=рубли через запятую: 30=150=300, 91=450=900. Рубли можно не писать',
     onSave: async (v) => {
-      const list = v.split(/[,;]/).map((x) => x.trim()).filter(Boolean).map((x) => /^(\d+)\s*=\s*(\d+)$/.exec(x))
-      if (!list.length || list.some((x) => !x)) return 'Напишите так: 30=150, 91=450'
-      try { await api.rentSale({ plans: list.map((x) => ({ days: Number(x![1]), stars: Number(x![2]) })) }); await load() } catch (e) { return said(e) }
+      const list = v.split(/[,;]/).map((x) => x.trim()).filter(Boolean).map((x) => /^(\d+)\s*=\s*(\d+)(?:\s*=\s*(\d+))?$/.exec(x))
+      if (!list.length || list.some((x) => !x)) return 'Напишите так: 30=150=300, 91=450=900'
+      try { await api.rentSale({ plans: list.map((x) => ({ days: Number(x![1]), stars: Number(x![2]), roubles: Number(x![3] || 0) })) }); await load() } catch (e) { return said(e) }
     },
   })
   // the payments and the refunds as they happened, each a line of its own, the last one first
@@ -306,7 +306,9 @@ export function RentAdminPage({ ask, flash }: Props) {
         descr={!a.bot ? 'Бот сервера не работает, платить некому: Администрирование → Telegram-бот'
           : 'Пользователь платит боту, дни прибавляются сами, о конце срока бот напоминает'}
         onClick={() => setSale({ on: !sale.on }, sale.on ? 'Продажа выключена' : 'Продажа включена')} />
-      <Param name="Тарифы" value="Изменить" descr={sale.plans.map((p) => period(p.days) + ' — ' + p.stars + ' ⭐').join(' · ')} onClick={plans} />
+      <Param name="Тарифы" value="Изменить" descr={sale.plans.map((p) => period(p.days) + ' — ' + p.stars + ' ⭐' + (p.roubles ? ' / ' + p.roubles + ' ₽' : '')).join(' · ')} onClick={plans} />
+      <Param name="СБП и криптовалюта — скоро" value={sale.card_soon ? 'Показывать' : 'Не показывать'} descr="Цены в рублях и пометка на странице /rent и в боте. Сама оплата так пока не работает"
+        onClick={() => setSale({ card_soon: !sale.card_soon }, sale.card_soon ? 'Пометка убрана' : 'Пометка показана')} />
       <Param name="Бесплатный тест" value={sale.try_days ? days(sale.try_days) : 'Нет'} descr="Один раз каждому пользователю"
         onClick={() => number('Бесплатный тест, дней', sale.try_days, '0 — без теста', (n) => ({ try_days: Math.round(n) }))} />
       <Param name="Мест на сервер" value={sale.seats ? String(sale.seats) : 'Без ограничения'} descr="Когда всё занято, новым не продаём; продлить можно всегда"

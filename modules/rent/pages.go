@@ -78,7 +78,7 @@ var page = template.Must(template.New("page").Parse(`<!doctype html>
     <a class="btn btn--quiet" href="/">Войти и купить на сайте</a>
   </div>{{end}}
   <div class="doc">
-  {{range .Sections}}<h2>{{.Head}}</h2>
+  {{range .Sections}}{{if .Head}}<h2>{{.Head}}</h2>{{end}}
   {{range .Blocks}}{{if .List}}<ul>{{range .List}}<li>{{.}}</li>{{end}}</ul>{{else}}<p>{{.Text}}</p>{{end}}
   {{end}}{{end}}
   <h2 id="support">Поддержка</h2>

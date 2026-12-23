@@ -21,7 +21,7 @@ func TestPages(t *testing.T) {
 	}
 	for path, want := range map[string][]string{
 		"/rent":         {"150 ⭐ (около 300 ₽)", "450 ⭐", "1 день", "/rent/terms", "/rent/privacy", "Поддержка", "<ul><li>"},
-		"/rent/terms":   {"Пользовательское соглашение", "kino.example.com", "Возврат"},
+		"/rent/terms":   {"Пользовательское соглашение", "kino.example.com", "личный доступ к серверу", "7.2.", "10.1."},
 		"/rent/privacy": {"Политика конфиденциальности", "IP-адрес", docsDate},
 	} {
 		code, body := get(path)
@@ -37,6 +37,15 @@ func TestPages(t *testing.T) {
 			t.Error(path, "a value the template refused")
 		}
 	}
+	m.sale.CardSoon = true
+	if _, body := get("/rent"); !strings.Contains(body, "1 месяц: 300 ₽ или 150 ⭐") || !strings.Contains(body, "3 месяца: 900 ₽") || !strings.Contains(body, "СБП") {
+		t.Error("the prices in roubles")
+	}
+	m.sale.Plans[0].Roubles = 350
+	if _, body := get("/rent"); !strings.Contains(body, "350 ₽ или 150 ⭐") {
+		t.Error("a plan's own price in roubles")
+	}
+	m.sale.CardSoon = false
 	bg := context.Background()
 	s := seller{m}.Shop(bg)
 	if s == nil || len(s.Docs) != 2 || !strings.Contains(s.About, "150 ⭐") || s.Site != "" {
