@@ -131,3 +131,25 @@ func TestServeWithAnalytics(t *testing.T) {
 		t.Fatalf("cleared: the page is not the original: %s %s", etag, body)
 	}
 }
+
+// a letter whose lower case has another length (a server named with one) does not move the snippet
+func TestInjectPlace(t *testing.T) {
+	page := "<html><head><title>KİNO ȺȺȺ</title></HEAD><body></body></html>"
+	if got, want := string(inject([]byte(page), "<X>")), strings.Replace(page, "</HEAD>", "<X></HEAD>", 1); got != want {
+		t.Fatalf("got %s", got)
+	}
+}
+
+func TestNosniff(t *testing.T) {
+	s := testStatic()
+	for _, p := range []string{"/", "/assets/app-1a2b.js", "/api/none", "/none.png"} {
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s: no nosniff", p)
+		}
+		if p == "/assets/app-1a2b.js" && !strings.Contains(rec.Header().Get("Content-Type"), "javascript") {
+			t.Errorf("a script served as %q", rec.Header().Get("Content-Type"))
+		}
+	}
+}

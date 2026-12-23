@@ -128,6 +128,7 @@ var compressible = map[string]bool{".js": true, ".css": true, ".html": true, ".s
 	".webmanifest": true, ".map": true}
 
 func (s *static) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Content-Type-Options", "nosniff") // a file is what its type says, never a guess of the browser's
 	p := path.Clean("/" + r.URL.Path)
 	// an API path nobody serves (a module that is off): a JSON 404, never the client's page in its place
 	if strings.HasPrefix(p, "/m/") || strings.HasPrefix(p, "/api/") {

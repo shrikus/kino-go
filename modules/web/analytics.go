@@ -104,15 +104,20 @@ func tagOf(snippet string) string {
 	return hex.EncodeToString(sum[:4])
 }
 
+// headEnd: the end of a page's head, in any case. Found in the page itself: strings.ToLower changes the length of some
+// letters (İ in a server's name), and a place found in its result is another one in the page
+var headEnd = regexp.MustCompile(`(?i)</head>`)
+
 // inject puts the snippet before the page's </head> (the last one, any case); a page without it is left as is
 func inject(page []byte, snippet string) []byte {
 	if snippet == "" {
 		return page
 	}
-	i := strings.LastIndex(strings.ToLower(string(page)), "</head>")
-	if i < 0 {
+	all := headEnd.FindAllIndex(page, -1)
+	if len(all) == 0 {
 		return page
 	}
+	i := all[len(all)-1][0]
 	out := make([]byte, 0, len(page)+len(snippet))
 	out = append(out, page[:i]...)
 	out = append(out, snippet...)
