@@ -26,6 +26,7 @@ import { Library, Search, Status as StatusScreen } from './screens/other'
 import { Catalog, Person, Persons, Releases, RowList, Torrents } from './screens/lists'
 import { FilterList } from './screens/filter'
 import { Login } from './screens/login'
+import { SideOffer } from './screens/offer'
 import { Settings } from './screens/settings'
 import { Player } from './screens/player'
 import { Watch } from './screens/watch'
@@ -310,6 +311,7 @@ function App({ user }: { user?: AuthState['user'] }) {
             <span class="side__label">{m.title}</span>
           </button>
         ))}
+        <SideOffer on={!kidsMode} />
       </nav>
       <header class="topbar">
         {/* with the remote — nothing (Left opens the menu, Back goes back); with a pointer (and in the desktop view,

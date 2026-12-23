@@ -5,14 +5,14 @@
 // in from a phone (no password typed with a remote). With the Telegram bot set up (modules/telegram): «Войти через
 // Telegram» — a known Telegram logs in at once, a new one becomes a request an admin lets in.
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { api, needsPin, type AuthState, type RentOffer } from '../api'
+import { api, needsPin, type AuthState } from '../api'
 import { Button, PinAsk, SecretInput, Toggle } from '../ui/parts'
 import { PairShow } from '../ui/pair'
 import { TgWait } from '../ui/telegram'
 import { BrandLogo } from '../brand'
 import { focus, focused } from '../nav'
 import { inBrowser, isTV } from '../platform'
-import { OfferBar, Papers } from './offer'
+import { OfferBar, Papers, useOffer } from './offer'
 
 export function Login({ state, onDone }: { state: AuthState; onDone: () => void }) {
   const [pinFor, setPinFor] = useState(false) // a guest from a children's profile: the parents' PIN first
@@ -29,8 +29,7 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
   const [tg, setTg] = useState(false) // the server's bot is on
   const [auto, setAuto] = useState(false) // …and lets new people in without an admin
   const [tgOpen, setTgOpen] = useState(false)
-  const [rent, setRent] = useState<RentOffer | null>(null) // TorrServer is for rent here: the prices and papers are open to anybody
-  useEffect(() => { if (inBrowser && !state.setup) api.rentOffer().then((x) => { if (x.on) setRent(x) }, () => {}) }, [])
+  const rent = useOffer(!state.setup) // TorrServer is for rent here: the prices and papers are open to anybody
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!state.setup) api.tgState().then((x) => { setTg(x.on); setAuto(!!x.auto) }, () => setTg(false))
