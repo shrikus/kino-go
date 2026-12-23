@@ -17,8 +17,8 @@ import (
 var nonVideoTitle = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])(?:fb2|epub|pdf|djvu|mobi|azw3|[mм][pр]3|flac|ape|alac|m4b|cbr|cbz|wav|aiff?|dsd|dsf|dff|ogg)(?:[^\p{L}\p{N}_]|$)|аудиокниг|дискографи|discography`)
 
 // gameTitle: a game or a program, whatever section it came in (SeleZen guesses a film of any title): "(2024) PC",
-// "(2012) XBOX360", "/ 2024 / PC", "RePack от …", "[v 1.2 + DLCs]"
-var gameTitle = regexp.MustCompile(`(?i)(?:\(\d{4}(?:-\d{4})?\)|/\s*\d{4}\s*/)\s*(?:\[[^\]]*\]\s*)?(?:PC|Xbox(?:\s?(?:360|One|Series))?|PS\s?[1-5]|PS\s?Vita|PlayStation(?:\s?\d)?|(?:Nintendo\s)?(?:Switch|Wii(?:\sU)?))(?:[\s|/,]|$)|\b(?:RePack|Portable)\s+(?:от|by)\s|\[v\s?\d[^\]]*\+\s*DLC`)
+// "(2012) XBOX360", "/ 2024 / PC", "RePack от …", "+ Portable", "[v 1.2 + DLCs]"; PC and PS are often typed in Cyrillic (РС)
+var gameTitle = regexp.MustCompile(`(?i)(?:\(\d{4}(?:-\d{4})?\)|/\s*\d{4}\s*/)\s*(?:\[[^\]]*\]\s*)?(?:[PР][CС]|Xbox(?:\s?(?:360|One|Series))?|[PР]S\s?[1-5]|PS\s?Vita|PlayStation(?:\s?\d)?|(?:Nintendo\s)?(?:Switch|Wii(?:\sU)?))(?:[\s|/,]|$)|\b(?:RePack|Portable)\s+(?:от|by)\s|\+\s*Portable(?:[\s|/,(\[]|$)|\[v\s?\d[^\]]*\+\s*DLC`)
 
 // families: the Newznab families the tracker indexes (2 films, 5 TV; 6 an adult tracker's)
 func (t *Tracker) families() map[int]bool {
