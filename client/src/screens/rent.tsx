@@ -285,7 +285,7 @@ export function RentAdminPage({ ask, flash }: Props) {
     .sort((x, y) => y.at - x.at || Number(y.back) - Number(x.back))
   const payment = (p: RentPayment) => {
     if (p.refunded) return
-    sure('Вернуть ' + p.stars + ' ⭐?', 'Вернуть', p.user + ', ' + period(p.days) + '. Звёзды вернутся тому, кто платил (' + p.name + '), а дни снимутся с аренды', () =>
+    sure('Вернуть ' + p.stars + ' ⭐?', 'Вернуть', p.user + ', ' + period(p.days) + '. Звёзды вернутся тому, кто платил (' + p.name + '), а неиспользованные дни этой оплаты снимутся', () =>
       run(api.rentRefund(p.charge), 'Звёзды возвращены'))
   }
   const cert = (s: RentServer) => !s.on || !s.cert ? '' : s.cert.error ? ' · ' + s.cert.error
