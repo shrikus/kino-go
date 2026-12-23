@@ -44,8 +44,10 @@ const techWord = /(?:19|20)\d{2}|web-?dl\w*|web-?rip|bd-?remux|bd-?rip|blu-?ray|
 
 const seasonWord = /сезон|серии|серия|season|episode|\d+\s*x\s*\d+|из\s*\d+/i
 
-// a format, as a word of its own: what the card shows apart (resolution, source, HDR, video and audio codecs)
-const formatWord = new RegExp('(?<![\\p{L}\\d])(?:' + [
+// a format, as a word of its own: what the card shows apart (resolution, source, HDR, video and audio codecs). The
+// character before it is matched too, not looked back at: Safari before 16.4 knows no lookbehind, and one such
+// expression stops the whole script
+const formatWord = new RegExp('(^|[^\\p{L}\\d])(?:' + [
   'uhd', 'full\\s*hd', 'hd',
   '(?:bd|hd|web|dvd|tv|sat)?-?(?:remux|rip|dl)(?:-?rip)?(?:\\s*\\d{3,4}[pi])?', 'blu-?ray(?:\\s*disc)?', 'hdtv(?:rip)?', 'web(?:-?dlrip)?', 'avc', 'mvc',
   '\\d{3,4}[pi]', '[48]k', 'hevc', 'h\\.?26[45]', 'x26[45]', 'av1', 'xvid', 'divx', '\\d{1,2}-?bit',
@@ -53,6 +55,18 @@ const formatWord = new RegExp('(?<![\\p{L}\\d])(?:' + [
   'dolby\\s*atmos', 'atmos', 'truehd', 'dts(?:-?hd|-?x|-?ma)?(?:\\s*ma)?', 'e?-?ac-?3', 'dd\\+?(?:\\s*\\d\\.\\d)?', 'aac', 'flac', 'lpcm', '\\d\\.\\d',
   'open\\s*matte', 'hybrid', 'bdrip', 'hdrip', 'dvdrip',
 ].join('|') + ')(?![\\p{L}\\d])', 'giu')
+
+function withoutFormats(s: string): string {
+  let out = '', from = 0
+  formatWord.lastIndex = 0
+  for (let m; (m = formatWord.exec(s)); ) {
+    out += s.slice(from, m.index + m[1].length)
+    from = formatWord.lastIndex
+    // one that ends with a sign ("HDR10+DV"): the sign is what stands before the next
+    if (/[^\p{L}\d]$/u.test(m[0])) formatWord.lastIndex--
+  }
+  return out + s.slice(from)
+}
 
 function withoutExtras(t: string, voices: string[] = []): string {
   let s = withoutVoices(t, voices)
@@ -69,7 +83,7 @@ function withoutExtras(t: string, voices: string[] = []): string {
   // TORRNADO | 4K | HDR | Dolby Vision Profile 7" → "(2026) от TORRNADO"
   const y = /(?:^|[\s(\[\/])(?:19|20)\d{2}(?:[\s)\],\/]|$)/.exec(s)
   const at = y ? y.index + y[0].length : 0
-  s = s.slice(0, at) + s.slice(at).replace(formatWord, '').replace(/\(\s*[,/|+]*\s*\)/g, '').replace(/^\s*[-–—]+(?=\s)/, '')
+  s = s.slice(0, at) + withoutFormats(s.slice(at)).replace(/\(\s*[,/|+]*\s*\)/g, '').replace(/^\s*[-–—]+(?=\s)/, '')
   return tidy(s)
 }
 

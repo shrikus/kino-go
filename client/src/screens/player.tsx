@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { onBackup, streamCheck, streamRequest, torr, videoSrc } from '../torr'
+import { onBackup, streamCheck, streamRequest, torr, torrentLink, videoSrc } from '../torr'
 import type { HeadInfo, MseSession } from '../mse/session'
 import { tvShell } from '../shell'
 import { api, ApiError, img, sized, sizeText, type Card, type Markers, type TorrentFile, type TorrentStat, type Track, type Tracks } from '../api'
@@ -515,12 +515,12 @@ export function Player({ launch }: { launch: Launch }) {
       let h = knownHash || hash
       if (!h) {
         setPhase('add')
-        h = (await torr.add({ link: release.magnet || release.link, title: item.title + (where ? ' — ' + where : ''), poster: img('w342', item.poster) })).hash
+        h = (await torr.add({ link: torrentLink(release), title: item.title + (where ? ' — ' + where : ''), poster: img('w342', item.poster) })).hash
         if (stale()) return
         setHash(h)
       }
       setPhase('meta')
-      const p = await torr.play({ hash: h, link: release.magnet || release.link, title: item.title + (where ? ' — ' + where : ''),
+      const p = await torr.play({ hash: h, link: torrentLink(release), title: item.title + (where ? ' — ' + where : ''),
         poster: img('w342', item.poster), season: launch.season, episode: launch.episode, file: fileId,
         fileOf: fileId === launch.file ? launch.fileOf : undefined })
       if (p.hash !== h) setHash(p.hash) // added again
@@ -1342,7 +1342,7 @@ export function Player({ launch }: { launch: Launch }) {
           {fastOn ? <div class="errview__text">В TorrServer включён быстрый режим чтения: после перемотки он отдаёт пустые куски, и видео ломается. Выключите его — и смотрите дальше с этого места.</div> : null}
           <div class="errview__hint">{serverSwitch && !remux ? 'Пересоберите для браузера или откройте ссылку в VLC или другом плеере:' : 'Откройте ссылку в VLC или другом плеере:'}</div>
           {failInfo ? <div class="errview__detail">Подробности: {failInfo}</div> : null}
-          <div class="player__url">{direct}</div>
+          <div class="player__url ym-hide-content">{direct}</div>
           <div class="player__actions">
             {fastOn ? <Button primary autofocus onClick={fastRetry}>Выключить быстрый режим и повторить</Button> : null}
             <Button autofocus={!fastOn} onClick={() => copyText(direct).then((ok) => flash(ok ? 'Ссылка скопирована' : 'Браузер не дал скопировать — выделите ссылку'))}>Копировать ссылку</Button>
@@ -1467,7 +1467,7 @@ function Launcher({ item, release, where, phase, progress, stat, speeds, error, 
           <Modal title={disc ? 'Образ диска (ISO)' : 'Ссылка на поток готова'} onClose={onLeave}>
             {disc ? <div class="muted">Браузер и телевизор Samsung не открывают образы дисков. Его играет плеер приставки (Zidoo и другие — в приложении для Android TV: Настройки → Плеер → «Плеер приставки») или VLC: скопируйте ссылку.</div>
               : <div class="muted">Скопируйте её и откройте в любом плеере (VLC, Infuse, mpv…).</div>}
-            <div class="player__url">{readyUrl}</div>
+            <div class="player__url ym-hide-content">{readyUrl}</div>
             {copied ? <div class={copied === 'no' ? 'error' : ''}>{copied === 'ok' ? 'Скопировано — вставьте в плеер' : 'Браузер не дал скопировать — выделите ссылку и скопируйте сами'}</div> : null}
             <div class="player__actions">
               <Button primary autofocus onClick={() => copyText(readyUrl).then((ok) => setCopied(ok ? 'ok' : 'no'))}>Скопировать</Button>

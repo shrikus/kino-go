@@ -6,17 +6,18 @@ import { img } from './api'
 import { radio } from './radio'
 import type { Launch } from './router'
 import { history, settings } from './store'
+import { torrentLink } from './torr'
 import { boxTorrServe } from './ui/errors'
 
 export function handOff(launch: Launch): boolean {
   const { item, release, season, episode } = launch
-  const link = release.magnet || release.link
+  const link = torrentLink(release)
   if (settings.get().tsClient !== 'app' || !link || !boxTorrServe()) return false
   radio.stop() // a film: the radio stops
   const where = episode ? `${season ? 'Сезон ' + season + ', ' : ''}серия ${episode}` : ''
   const title = item.title + (where ? ' — ' + where : '')
   if (item.id) history.add(item, season, episode, { release, hash: release.hash || launch.hash || '', file: launch.file || 0, outside: true })
-  location.href = 'intent:' + link + '#Intent;' + (release.magnet ? '' : 'type=application/x-bittorrent;') +
+  location.href = 'intent:' + link + '#Intent;' + (/^magnet:/i.test(link) ? '' : 'type=application/x-bittorrent;') +
     'package=ru.yourok.torrserve;S.title=' + encodeURIComponent(title) + ';S.poster=' + encodeURIComponent(img('w342', item.poster)) + ';end'
   return true
 }

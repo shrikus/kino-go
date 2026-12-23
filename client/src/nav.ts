@@ -584,6 +584,11 @@ export function installNav() {
   let okDown = false
   let okLong = false
   let okTimer = 0
+  // plain: a link or a button outside the remote's focus reached with Tab (a browser): Enter is the browser's own there
+  const plain = (t: HTMLElement | null) => {
+    const el = !isTV && t && t.closest ? t.closest('a[href], button, select, summary') : null
+    return !!el && el !== current && !el.closest('[data-f]')
+  }
   const enterTarget = (typing: boolean) => {
     // in the player Enter is play/pause unless a player button has the focus
     if (document.querySelector('.player') && !(current && current.closest('.player, .modal'))) return null
@@ -630,6 +635,7 @@ export function installNav() {
       return
     }
     if (e.key === 'Enter') {
+      if (plain(t)) return
       const el = enterTarget(typing)
       if (!el) return
       e.preventDefault() // no native click: it comes on release

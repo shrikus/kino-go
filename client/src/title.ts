@@ -60,7 +60,8 @@ function update(count: boolean) {
 
 // keysHidden: with Metrika on the page, no field's typing goes into its Webvisor recordings — every input, text area
 // and editable element gets Metrika's ym-disable-keys class, those drawn later too (Metrika itself hides only
-// password fields). The admin pages and the settings windows are hidden whole (ym-hide-content: settings.tsx, parts.tsx).
+// password fields). The Settings pages and windows and a stream's address are hidden whole
+// (ym-hide-content: settings.tsx, parts.tsx, player.tsx).
 function keysHidden() {
   if (!(window as unknown as W).KG_YM) return
   const mark = (root: ParentNode) => {

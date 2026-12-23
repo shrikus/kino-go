@@ -389,6 +389,10 @@ interface TsT {
   torrent_size?: number; preloaded_bytes?: number; preload_size?: number; loaded_size?: number
 }
 
+// torrentLink: what TorrServer is given — the server's link (it knows the way: the tracker's login, the mirror), a
+// magnet only where there is no link
+export const torrentLink = (r: { link: string; magnet?: string }) => r.link || r.magnet || ''
+
 const absolute = (link: string) => (/^(magnet:|https?:)/i.test(link) ? link : new URL(link, location.origin).toString())
 
 // clipInfo: the .clpi of a Blu-ray's .m2ts (base64), read through TorrServer; undefined when the file is none of a
@@ -582,7 +586,7 @@ export const torr = {
   async probe(r: { link: string; magnet?: string; ref: string; title: string; season?: number; episode?: number }, signal?: AbortSignal): Promise<Probe> {
     const t = await need()
     const had = new Set(((await call<TsT[]>(t, '/torrents', { action: 'list' }, signal)) || []).map((x) => x.hash))
-    const added = await call<TsT>(t, '/torrents', { action: 'add', link: absolute(r.magnet || r.link), title: '[KinoGo] ' + r.title, save_to_db: false }, signal)
+    const added = await call<TsT>(t, '/torrents', { action: 'add', link: absolute(torrentLink(r)), title: '[KinoGo] ' + r.title, save_to_db: false }, signal)
     const hash = added.hash
     // the same torrent from another tracker is being read already: its answer is this one's (and it must not be
     // removed from under that reading)

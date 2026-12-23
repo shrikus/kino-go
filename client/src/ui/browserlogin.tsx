@@ -23,8 +23,15 @@ export function BrowserLogin({ account, captcha, onClose }: { account: TrackerAc
   const id = account.id
 
   useEffect(() => {
-    api.remoteStart(id).then((v) => { token.current = v.token; setView(v) }, (e) => setError(String(e.message || e)))
+    let gone = false
+    api.remoteStart(id).then((v) => {
+      // closed before the browser was up: nobody else would close it there
+      if (gone) return void api.remoteClose(id, v.token).catch(() => {})
+      token.current = v.token
+      setView(v)
+    }, (e) => setError(String(e.message || e)))
     return () => {
+      gone = true
       clearTimeout(next.current)
       if (token.current) api.remoteClose(id, token.current).catch(() => {})
     }

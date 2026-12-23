@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { api, ApiError, img, mergeLive, sizeText, type Card, type Item, type Probe, type Release, type Track, type WatchResult } from '../api'
 import { go, onRoute, top } from '../router'
 import { episodes as epMarks, probeOn, settings, started } from '../store'
-import { torr } from '../torr'
+import { torr, torrentLink } from '../torr'
 import { showTitle } from '../titles'
 import { Badges, Button, Modal, Spinner } from '../ui/parts'
 import { ErrorView } from '../ui/errors'
@@ -23,6 +23,10 @@ const sorts: { id: Sort; title: string; cmp: (a: Release, b: Release) => number 
   { id: 'small', title: 'Меньше размер', cmp: (a, b) => a.size - b.size },
   { id: 'date', title: 'Новее', cmp: (a, b) => (b.date || '').localeCompare(a.date || '') },
 ]
+// readable: a copy «Узнать озвучки» may read — not one whose tracker counts the .torrent downloads reading would spend
+// (a magnet alone spends none; where there is a link too, the link is what is read)
+const readable = (c: Release) => probeOn(c.source) || (!c.link && !!c.magnet)
+
 const SORT_KEY = 'kg_release_sort'
 
 const codecNames: Record<string, string> = { eac3: 'DD+', ac3: 'AC3', truehd: 'TrueHD', dts: 'DTS', aac: 'AAC', flac: 'FLAC', opus: 'Opus', mp3: 'MP3' }
@@ -321,8 +325,8 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
   const toRead = (list: Row[]) => {
     const out: Release[] = []
     for (const row of list) {
-      // the row's copy that can be read: a magnet's, or a tracker's whose downloads reading may spend
-      const r = row.copies.find((c) => c.seeders > 0 && (c.magnet || probeOn(c.source)))
+      // the row's copy that can be read
+      const r = row.copies.find((c) => c.seeders > 0 && readable(c))
       if (!r || twins(r, list).some((x) => probes[x.ref] || out.some((o) => sameTorrent(o, x)))) continue
       out.push(r)
     }
@@ -405,7 +409,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
     setAdding('')
     try {
       const c = card || item
-      await torr.add({ link: r.magnet || r.link, title: c.title + ' — ' + r.title, poster: c.poster ? img('w342', c.poster) : undefined, keep: true })
+      await torr.add({ link: torrentLink(r), title: c.title + ' — ' + r.title, poster: c.poster ? img('w342', c.poster) : undefined, keep: true })
       alive.current && setAdding('ok')
     } catch (e) {
       alive.current && setAdding(String((e as Error).message || e))
@@ -524,7 +528,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
             : <Button icon="+" onClick={() => adding !== '' && addToTs(menu)}>{adding === '' ? 'Добавляю…' : 'Добавить в TorrServer'}</Button>}
           {adding && adding !== 'ok' ? <div class="error">{adding}</div> : null}
           {!probes[menu.ref] && stateOf(menu) !== '' ? (
-            <Button icon={<Mic />} onClick={() => { setMenu(null); probeOne(menu.copies.find((c) => c.magnet || probeOn(c.source)) || menu) }}>Узнать озвучки и субтитры</Button>
+            <Button icon={<Mic />} onClick={() => { setMenu(null); probeOne(menu.copies.find(readable) || menu) }}>Узнать озвучки и субтитры</Button>
           ) : null}
           {menu.copies.length > 1 ? (
             <div class="mirrors">

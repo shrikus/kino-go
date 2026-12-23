@@ -114,7 +114,8 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
   // out a moment later, it jumped out of the row under the viewer's eyes. The answer is kept for this run of the app
   // (upcomingKept): the home screen opened again knows at once
   const past = cat ? [] : history.list().map((w) => whereIn(w)) // the episodes marked watched by hand counted in
-  const doneTv = past.filter((w) => w.done && w.item.type === 'tv' && !w.hidden).map((w) => w.item.id).slice(0, 20).join(',')
+  const old = Date.now() - 60 * 24 * 3600 * 1000 // not touched for two months: not in the row, nothing to ask
+  const doneTv = past.filter((w) => w.done && w.item.type === 'tv' && !w.hidden && w.at >= old).map((w) => w.item.id).slice(0, 60).join(',')
   const [upc, setUpc] = useState<UpcomingAnswer | null>(upcomingKept)
   const answered = new Set(upc ? upc.ids.split(',') : []) // the series the answer covers
   const upcoming = upc ? upc.v : {}
@@ -133,7 +134,6 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
   // finished episode is the last out: the next one airs later), a start that went nowhere — under 3 minutes in the
   // built-in player (the box's player and an app say nothing of where they stopped: those stay) — and what was not
   // touched for two months (all of it stays in the history)
-  const old = Date.now() - 60 * 24 * 3600 * 1000
   const watched = past.filter((w) => {
     if (w.hidden || w.at < old) return false
     if (w.done && w.item.type === 'tv' && (!answered.has(String(w.item.id)) || caughtUp(w, upcoming[w.item.id]))) return false
