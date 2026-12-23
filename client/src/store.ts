@@ -1,13 +1,16 @@
 // The user's state: settings, bookmarks, history, resume points. It lives on the server, per user (/api/me), the
 // same on every device they log in from; this device keeps a copy in localStorage (the app reads it synchronously)
-// and writes changes back a moment later. A guest's stays on the device only (the server keeps nothing for guests).
+// and writes changes back a moment later, merged with what other devices wrote meanwhile (docsync.ts, merge.ts).
+// A guest's stays on the device only (the server keeps nothing for guests).
 // The device's own settings live on the server too, with the device (/api/device), whoever uses it: its TorrServer
 // (deviceTS), its IPTV playlists (tvPlaylists), whether it syncs what is watched (deviceSync), and the settings in
 // deviceKeys (which player a box opens, the interface size, animation, background pictures) — they depend on the
 // screen, the box and the home it stands in, not on the person; a user can change them from another device. With
 // syncing off, the history and resume points stay on the device. The TV/desktop view and the volume stay local.
 import type { Item, Release } from './api'
+import { docSync } from './docsync'
 import type { External } from './external'
+import { mergeDoc } from './merge'
 import { framed } from './shell'
 import { reached } from './reached'
 
@@ -17,6 +20,15 @@ import { reached } from './reached'
 const perUser = ['history', 'timecodes', 'searches', 'episodes', 'seen']
 let me = localStorage.getItem('kg_user') || ''
 const scoped = (key: string) => (perUser.includes(key) && me && !deviceSync.on() ? 'kg_' + key + '@' + me : '')
+
+// elsewhere: another tab of this browser is another user's by now — the copies are theirs, this page writes nothing into
+// them (and starts over as soon as it learns who it is: main.tsx)
+const elsewhere = () => (localStorage.getItem('kg_user') || '') !== me
+window.addEventListener('storage', (e) => {
+  if (e.key !== 'kg_user' || !elsewhere()) return
+  docs.stop()
+  window.dispatchEvent(new Event('kg-auth'))
+})
 
 // parsed: the last value read per key, with the text it came from — a screen reads the history and the resume points
 // for every poster it draws, and parsing them again each time was most of a TV's work on the home screen. Read again
@@ -40,6 +52,7 @@ function read<T>(key: string, def: T): T {
 }
 
 function write(key: string, v: unknown) {
+  if (elsewhere()) return
   try {
     localStorage.setItem(scoped(key) || 'kg_' + key, JSON.stringify(v))
   } catch {
@@ -665,41 +678,45 @@ const parts: Record<Kind, string[]> = {
 const kindOf: Record<string, Kind> = {}
 for (const [k, keys] of Object.entries(parts) as [Kind, string[]][]) for (const key of keys) kindOf[key] = k
 
-let syncing = false // off until the user is known (sync()): nothing is written up for nobody
-const pending = new Set<Kind>()
-let timer: ReturnType<typeof setTimeout> | undefined
-
 // local: a document this device keeps to itself (syncing off: what is watched here stays here)
-const local = (kind: Kind) => (kind === 'history' || kind === 'timecodes') && !deviceSync.on()
+const local = (kind: string) => (kind === 'history' || kind === 'timecodes') && !deviceSync.on()
 
-function dirty(kind: Kind) {
-  if (!syncing || local(kind)) return
-  pending.add(kind)
-  clearTimeout(timer)
-  timer = setTimeout(flush, 1500)
-}
+const docs = docSync({
+  storage: localStorage,
+  // a request nobody answers must not hold the next ones for ever
+  fetch: (url, init) => {
+    const ctl = new AbortController()
+    const t = setTimeout(() => ctl.abort(), 30_000)
+    return fetch(url, { ...init, signal: init.keepalive ? undefined : ctl.signal }).finally(() => clearTimeout(t))
+  },
+  headers: putHeaders,
+  off: local,
+  merge: (kind, base, mine, theirs) => mergeDoc(parts[kind as Kind], base, mine, theirs, defaults as unknown as Record<string, unknown>),
+  // the screens draw what came from another device
+  changed: (kind) => {
+    if (!ready) return // not drawn yet (sync)
+    if (kind === 'settings') {
+      window.dispatchEvent(new Event('kg-look'))
+      window.dispatchEvent(new Event('kg-settings'))
+      window.dispatchEvent(new Event('kg-menu'))
+    } else if (kind !== 'tv') window.dispatchEvent(new Event('kg-seen'))
+  },
+  stranger: () => window.dispatchEvent(new Event('kg-auth')),
+}, parts)
+let ready = false
 
-function doc(kind: Kind): Record<string, unknown> {
-  const out: Record<string, unknown> = {}
-  for (const key of parts[kind]) {
-    const v = localStorage.getItem('kg_' + key)
-    if (v !== null) out[key] = JSON.parse(v)
-  }
-  return out
-}
+const dirty = (kind: Kind) => docs.dirty(kind)
 
-async function put(kind: Kind) {
-  await fetch('/api/me/' + kind, { method: 'PUT', headers: putHeaders(), body: JSON.stringify(doc(kind)) })
-}
+// settle: before another user comes on this device — what is not on the server yet goes there now (3 s at most)
+export const settle = () => docs.settle()
 
-function flush() {
-  const kinds = [...pending]
-  pending.clear()
-  for (const k of kinds) put(k).catch(() => pending.add(k)) // offline: the next change carries it
-}
-window.addEventListener('pagehide', () => { if (pending.size) flush() })
+// stillHere: the server says the session is this user's (main.tsx): syncing goes on where a refusal had stopped it
+export const stillHere = (name: string) => { if (ready) docs.resume(name) }
 
-const hasLocal = (kind: Kind) => parts[kind].some((key) => localStorage.getItem('kg_' + key) !== null)
+window.addEventListener('pagehide', () => docs.unload())
+window.addEventListener('online', () => docs.refresh(true))
+document.addEventListener('visibilitychange', () => { if (document.hidden) docs.settle(); else docs.refresh(true) })
+setInterval(() => { if (!document.hidden) docs.refresh() }, 120_000)
 
 // sync makes this device's copy the user's: another user's copy goes away, the server's comes in; what this device
 // had from before users (the first one to log in) goes up to the server.
@@ -708,8 +725,11 @@ export async function sync(user: { name: string; guest?: boolean }) {
   // box to nobody else)
   if (user.guest) deviceSyncing = false
   else await syncDevice()
+  ready = false
+  docs.stop()
   const prev = localStorage.getItem('kg_user')
   if (prev !== null && prev !== user.name) {
+    docs.leave(prev)
     for (const [kind, keys] of Object.entries(parts) as [Kind, string[]][]) {
       for (const key of keys) {
         // syncing off: what the device kept under the plain key (older builds) was the previous user's — theirs now
@@ -721,6 +741,8 @@ export async function sync(user: { name: string; guest?: boolean }) {
     }
   }
   me = user.name
+  localStorage.setItem('kg_user', me) // with the copies: the previous user's are gone
+  if (!user.guest) docs.prepare(me)
   // resume points from before they were a document: kg_pos_<hash>_<file>
   for (let i = localStorage.length - 1; i >= 0; i--) {
     const key = localStorage.key(i) || ''
@@ -736,23 +758,8 @@ export async function sync(user: { name: string; guest?: boolean }) {
     } catch { /* a broken one */ }
     localStorage.removeItem(key)
   }
-  if (!user.guest) {
-    await Promise.all((Object.keys(parts) as Kind[]).filter((kind) => !local(kind)).map(async (kind) => {
-      const r = await fetch('/api/me/' + kind, { cache: 'no-store' }).catch(() => null)
-      if (!r || !r.ok) return
-      const server = await r.json().catch(() => null)
-      if (server && typeof server === 'object') {
-        for (const key of parts[kind]) {
-          if (key in server) localStorage.setItem('kg_' + key, JSON.stringify(server[key]))
-          else localStorage.removeItem('kg_' + key)
-        }
-      } else if (hasLocal(kind) && (prev === null || prev === user.name)) {
-        await put(kind).catch(() => {}) // the first time: what this device had becomes the user's
-      }
-    }))
-  }
-  localStorage.setItem('kg_user', user.name)
-  syncing = true
+  if (!user.guest) await docs.start()
+  ready = true
   window.dispatchEvent(new Event('kg-menu')) // the user's menu came with their settings
 }
 

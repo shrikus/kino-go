@@ -74,6 +74,22 @@ export const tvShell = {
   },
 }
 
+// foreignFrame: this client in a frame of some other site (a click made there is made with the viewer's session) — not
+// drawn at all. Our Samsung TV app's page is the app package's own: file:, app:, "null" on Tizen. A page of a site can
+// be "null" too (sandboxed), so that one counts on a Samsung TV only
+export function foreignFrame(): boolean {
+  if (!framed) return false
+  const tizen = /Tizen/i.test(navigator.userAgent)
+  const up = (location as unknown as { ancestorOrigins?: ArrayLike<string> }).ancestorOrigins
+  if (up && up.length) {
+    return Array.from(up).some((o) => o !== location.origin && (/^https?:/i.test(o) || (!tizen && !/^(file|app):/i.test(o))))
+  }
+  try {
+    if (window.top!.location.origin === location.origin) return false
+  } catch { /* another origin's */ }
+  return !tizen || /^https?:/i.test(document.referrer) && !document.referrer.startsWith(location.origin + '/')
+}
+
 // fromApp: a message of our TV app — its page is the app package's own (file:, app:; Tizen 5.5 says "null"), never a
 // site's: a site that put this client in a frame of its own (with the viewer's session) gets no say — no player, no
 // requests made through it

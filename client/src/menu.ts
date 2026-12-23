@@ -1,26 +1,29 @@
 // The side menu as each user arranges it (Settings → Интерфейс → Меню): which sections show and in which order —
 // the user's, the same on all their devices. «Настройки» always stays (the way back to this very setting).
 
-export const menuItems: { id: string; title: string }[] = [
-  { id: 'search', title: 'Поиск' },
-  { id: 'home', title: 'Главная' },
+// kids: in a children's profile too
+export const menuItems: { id: string; title: string; kids?: boolean }[] = [
+  { id: 'search', title: 'Поиск', kids: true },
+  { id: 'home', title: 'Главная', kids: true },
   { id: 'movie', title: 'Фильмы' },
   { id: 'tv', title: 'Сериалы' },
-  { id: 'cartoons', title: 'Мультфильмы' },
+  { id: 'cartoons', title: 'Мультфильмы', kids: true },
   { id: 'anime', title: 'Аниме' },
   { id: 'persons', title: 'Персоны' },
   { id: 'catalog', title: 'Каталог' },
   { id: 'releases', title: 'Релизы' },
-  { id: 'live', title: 'ТВ' },
-  { id: 'radio', title: 'Радио' },
+  { id: 'live', title: 'ТВ', kids: true },
+  { id: 'radio', title: 'Радио', kids: true },
   { id: 'adult', title: 'Клубничка' },
-  { id: 'bookmarks', title: 'Закладки' },
-  { id: 'history', title: 'История' },
+  { id: 'bookmarks', title: 'Закладки', kids: true },
+  { id: 'history', title: 'История', kids: true },
   { id: 'torrents', title: 'Торренты' },
   { id: 'apps', title: 'Приложения' },
-  { id: 'settings', title: 'Настройки' },
+  { id: 'settings', title: 'Настройки', kids: true },
   { id: 'status', title: 'Состояние' },
 ]
+
+export const forKids = (id: string) => menuItems.some((x) => x.id === id && x.kids)
 
 export const FIXED = 'settings' // never hidden
 
@@ -57,6 +60,16 @@ export function arrangeBy<T extends { id: string }>(items: T[], userOrder?: stri
   }
   const hidden = new Set(userHidden || [])
   return [...items].sort((a, b) => pos(a.id) - pos(b.id)).filter((x) => all || x.id === keep || !hidden.has(x.id))
+}
+
+// withUnlisted: an order made where some items were not listed (a TV, a children's profile), with those put back — each
+// after the item it stood after in all, the whole order as it was
+export function withUnlisted(order: string[], all: string[]): string[] {
+  const out = order.slice()
+  all.forEach((id, i) => {
+    if (!out.includes(id)) out.splice(i > 0 ? out.indexOf(all[i - 1]) + 1 : 0, 0, id)
+  })
+  return out
 }
 
 // The home screen's rows as each user arranges them (Settings → Интерфейс → Главная): the viewer's own two, the

@@ -11,10 +11,10 @@ import { UsersAdmin } from './users'
 import { Devices } from './devices'
 import { Avatar, AvatarPicker, WhoWatches } from '../ui/avatar'
 import { homeIP, local, reset as torrReset, target, torr, tsFetch, withScheme, type TsStatus, httpsTwin, loginOf } from '../torr'
-import { defaults, deviceSaveError, deviceTS, downloadLimit, probeOn, settings, trailerDelay, tvPlaylists, type DeviceTS, type Settings as S, type TvPlaylist } from '../store'
+import { defaults, deviceSaveError, deviceTS, downloadLimit, probeOn, settings, settle, trailerDelay, tvPlaylists, type DeviceTS, type Settings as S, type TvPlaylist } from '../store'
 import { openAll, renameChannels } from '../tvlist'
 import { canOpenLinks, externals, openLink } from '../external'
-import { arrange, arrangeBy, FIXED, footItems, homeRows, menuItems } from '../menu'
+import { arrange, arrangeBy, FIXED, footItems, homeRows, menuItems, withUnlisted } from '../menu'
 import { titleLevels } from '../titles'
 
 // where a release's numbers and quality stand in the list (Settings → Раздачи → Сведения о раздаче)
@@ -400,7 +400,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
   }, [section, auth && auth.user && auth.user.admin])
   const [who, setWho] = useState(false)
   // another user on this device: their own state comes in — start over
-  const switchTo = (name: string, pin?: string) => api.authSwitch(name, pin).then(() => { location.reload(); return '' }, (e) => String(e.message || e))
+  const switchTo = (name: string, pin?: string) => settle().then(() => api.authSwitch(name, pin)).then(() => { location.reload(); return '' }, (e) => String(e.message || e))
   // out of a children's profile: the parents' PIN first
   const kidsLocked = !!(auth && auth.user && auth.user.kids)
   const leave = (hint: string, then: (pin?: string) => Promise<string>) => (kidsLocked
@@ -544,6 +544,12 @@ export function Settings({ section, active = true }: { section?: SettingsSection
     setS(settings.get())
     applyLook()
   }
+  // changed on another device while this page is open
+  useEffect(() => {
+    const on = () => setS(settings.get())
+    window.addEventListener('kg-settings', on)
+    return () => window.removeEventListener('kg-settings', on)
+  }, [])
   const pick = <T,>(title: string, options: Option<T>[], current: T, onPick: (v: T) => void) =>
     setAsk({ kind: 'pick', title, options, current, onPick })
   const flash = (text: string) => {
@@ -597,8 +603,9 @@ export function Settings({ section, active = true }: { section?: SettingsSection
   }
 
   return (
-    // the admin's pages are not recorded by Metrika's Webvisor (users, keys, tokens): ym-hide-content
-    <div class={'page settings' + (isAdminPage(section) ? ' ym-hide-content' : '')}>
+    // not recorded by Metrika's Webvisor: the admin's pages (users, keys, tokens), and the user's own (their TorrServer,
+    // playlists, devices): ym-hide-content
+    <div class="page settings ym-hide-content">
       <h1 class="page__title">{section ? 'Настройки · ' + (section !== 'admin' && isAdminPage(section) ? 'Администрирование · ' : '') + sectionTitles[section] : 'Настройки'}</h1>
       {!section && !kidsLocked ? <HealthNotes /> : null}
       {!section && devErr ? <div class="error">Настройки этого устройства не сохранились на сервере: {devErr}</div> : null}
@@ -1012,7 +1019,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
               {accounts.filter((a) => a.private && a.enabled).map((a) => (
                 <div key={a.id} class="param-row">
                   <Param name={a.name} value={probeOn(a.id) ? 'Да' : 'Нет'}
-                    descr={'«Узнать озвучки» скачивает .torrent каждой раздачи' + (downloadLimit[a.id] ? ' — у ' + a.name + ' ' + downloadLimit[a.id] + ', поэтому по умолчанию выключено' : '') + '; раздачи с magnet-ссылкой читаются всё равно'}
+                    descr={'«Узнать озвучки» скачивает .torrent каждой раздачи' + (downloadLimit[a.id] ? ' — у ' + a.name + ' ' + downloadLimit[a.id] + ', поэтому по умолчанию выключено' : '') + '; раздачи, у которых есть только magnet-ссылка, читаются всё равно'}
                     onClick={() => set({ probe: { ...(s.probe || {}), [a.id]: !probeOn(a.id) } })} />
                   <Switch on={probeOn(a.id)} title={probeOn(a.id) ? 'Выключить' : 'Включить'}
                     onClick={() => set({ probe: { ...(s.probe || {}), [a.id]: !probeOn(a.id) } })} />
@@ -1080,7 +1087,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
           {!auth.user.guest && !kidsLocked ? <Param name="Сменить пароль" onClick={() => setAsk({ kind: 'password' })} /> : null}
           {!home && !kidsLocked ? (
             <Param name="Выйти на этом устройстве" descr={auth.accounts.length > 1 ? 'Останутся другие, кто входил здесь' : ''}
-              onClick={() => api.authLogout().then(() => location.reload())} />
+              onClick={() => settle().then(() => api.authLogout()).then(() => location.reload(), (e) => flash(String(e.message || e)))} />
           ) : null}
           {toAdmin('users', 'Все пользователи, их трекеры и устройства; заявки через Telegram')}
           {auth.user.kids_device ? (
@@ -1190,7 +1197,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
         </>
       ) : null}
 
-      {menuOpen ? <MenuEditor onClose={() => setMenuOpen(false)} onChange={(p) => set(p)} /> : null}
+      {menuOpen ? <MenuEditor kids={kidsLocked} onClose={() => setMenuOpen(false)} onChange={(p) => set(p)} /> : null}
       {/* the server's timeouts and limits, and its restart (admins) */}
       {section === 'tuning' && admin ? <Tuning flash={flash} ask={setAsk} /> : null}
       {ratingsOpen ? (
@@ -1333,7 +1340,10 @@ function PasswordAsk({ mode, onClose }: { mode: 'password' | 'login'; onClose: (
   const save = async () => {
     try {
       if (change) await api.authPassword(a, b)
-      else await api.authLogin(a.trim(), b)
+      else {
+        await settle()
+        await api.authLogin(a.trim(), b)
+      }
       // a new password brings a new key for download links: the app takes the state again
       if (change) window.dispatchEvent(new Event('kg-auth'))
       onClose(true)
@@ -1793,24 +1803,20 @@ const sources: { mark: string; cls: string; text: string; note?: string }[] = [
 ]
 
 // MenuEditor: the side menu's sections — shown or hidden, moved up and down (the user's settings; menu.ts)
-function MenuEditor({ onClose, onChange }: { onClose: () => void; onChange: (p: { menuOrder: string[]; menuHidden: string[] }) => void }) {
-  // «Приложения» is a browser's only: not listed on a TV or in our apps. The arrangement is one for all the user's
-  // devices: a change made there keeps its place, after the item it stood after
-  const items = inBrowser ? menuItems : menuItems.filter((x) => x.id !== 'apps')
-  const rent = useOffer(true) // the foot's two: only where the menu has them
+function MenuEditor({ kids, onClose, onChange }: { kids: boolean; onClose: () => void; onChange: (p: { menuOrder: string[]; menuHidden: string[] }) => void }) {
+  // «Приложения» is a browser's only: not listed on a TV or in our apps; a children's profile is shown its own sections
+  // only. The arrangement is one for all the user's devices: what is not listed keeps its place, after the item it
+  // stood after, and stays hidden if it was
+  const items = menuItems.filter((x) => (inBrowser || x.id !== 'apps') && (!kids || x.kids))
+  const rent = useOffer(!kids) // the foot's two: only where the menu has them
   const foot = rent ? footItems.filter((x) => x.id !== 'plans' || (rent.on && rent.plans)) : []
   const all = arrange(menuItems, settings.get(), true).map((x) => x.id)
-  const whole = (o: string[]) => {
-    if (inBrowser) return o
-    const at = all.indexOf('apps')
-    const i = at > 0 ? o.indexOf(all[at - 1]) + 1 : 0
-    return [...o.slice(0, i), 'apps', ...o.slice(i)]
-  }
+  const kept = kids ? (settings.get().menuHidden || []).filter((id) => !items.some((x) => x.id === id)) : []
   return (
     <OrderEditor title="Меню" note="Переключатель — показывать; стрелки — выше и ниже. «Настройки» остаются всегда." items={items} keep={FIXED} foot={foot}
       order={all.filter((id) => items.some((x) => x.id === id))} hidden={settings.get().menuHidden || []} onClose={onClose}
       onChange={(o, h) => {
-        onChange({ menuOrder: whole(o), menuHidden: h })
+        onChange({ menuOrder: withUnlisted(o, all), menuHidden: [...h, ...kept.filter((id) => !h.includes(id))] })
         window.dispatchEvent(new Event('kg-menu'))
       }} />
   )

@@ -1,13 +1,13 @@
 import './polyfills'
-import { initShell } from './shell'
+import { foreignFrame, initShell } from './shell'
 import { healthRed, trackersDot, tsRed, useHealth, type Health } from './health'
 import { torr } from './torr'
 import { Component, render, type JSX } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { BackCtx, LayerCtx } from './ui/layer'
 import { api, catalogOf, clearMemo, imgFallback, type AuthState, type ItemId, type Kind } from './api'
-import { settings, sync, tvPlaylists } from './store'
-import { arrange } from './menu'
+import { settings, stillHere, sync, tvPlaylists } from './store'
+import { arrange, forKids } from './menu'
 import { importLegacy } from './tvlist'
 import { Avatar } from './ui/avatar'
 import { Guide } from './screens/guide'
@@ -59,25 +59,25 @@ function tailOf(list: { group?: number }[]): number {
   return i
 }
 
-const menu: { id: string; title: string; icon: () => JSX.Element; route: Route; match: (r: Route) => boolean; group?: number; kids?: boolean; tv?: boolean; adult?: boolean; browser?: boolean }[] = [
-  { id: 'search', title: 'Поиск', kids: true, icon: IconSearch, route: { name: 'search' }, match: (r) => r.name === 'search' },
-  { id: 'home', title: 'Главная', kids: true, icon: IconHome, route: { name: 'home' }, match: (r) => r.name === 'home' },
+const menu: { id: string; title: string; icon: () => JSX.Element; route: Route; match: (r: Route) => boolean; group?: number; tv?: boolean; adult?: boolean; browser?: boolean }[] = [
+  { id: 'search', title: 'Поиск', icon: IconSearch, route: { name: 'search' }, match: (r) => r.name === 'search' },
+  { id: 'home', title: 'Главная', icon: IconHome, route: { name: 'home' }, match: (r) => r.name === 'home' },
   { id: 'movie', title: 'Фильмы', icon: IconMovie, route: { name: 'category', cat: 'movie' }, match: (r) => r.name === 'category' && r.cat === 'movie' },
   { id: 'tv', title: 'Сериалы', icon: IconTv, route: { name: 'category', cat: 'tv' }, match: (r) => r.name === 'category' && r.cat === 'tv' },
-  { id: 'cartoons', title: 'Мультфильмы', kids: true, icon: IconCartoon, route: { name: 'category', cat: 'cartoons' }, match: (r) => r.name === 'category' && r.cat === 'cartoons' },
+  { id: 'cartoons', title: 'Мультфильмы', icon: IconCartoon, route: { name: 'category', cat: 'cartoons' }, match: (r) => r.name === 'category' && r.cat === 'cartoons' },
   { id: 'anime', title: 'Аниме', icon: IconAnime, route: { name: 'category', cat: 'anime' }, match: (r) => r.name === 'category' && r.cat === 'anime' },
   { id: 'persons', title: 'Персоны', icon: IconPerson, route: { name: 'persons' }, match: (r) => r.name === 'persons' },
   { id: 'catalog', title: 'Каталог', icon: IconCatalog, route: { name: 'catalog' }, match: (r) => r.name === 'catalog' || r.name === 'filter' },
   { id: 'releases', title: 'Релизы', icon: IconRelease, route: { name: 'releases' }, match: (r) => r.name === 'releases' },
-  { id: 'live', title: 'ТВ', kids: true, tv: true, icon: IconLive, route: { name: 'tv' }, match: (r) => r.name === 'tv' },
-  { id: 'radio', title: 'Радио', kids: true, icon: IconRadio, route: { name: 'radio' }, match: (r) => r.name === 'radio' },
+  { id: 'live', title: 'ТВ', tv: true, icon: IconLive, route: { name: 'tv' }, match: (r) => r.name === 'tv' },
+  { id: 'radio', title: 'Радио', icon: IconRadio, route: { name: 'radio' }, match: (r) => r.name === 'radio' },
   { id: 'adult', title: 'Клубничка', adult: true, icon: IconAdult, route: { name: 'adult' }, match: (r) => r.name === 'adult' || r.name === 'adultList' || r.name === 'adultCard' || r.name === 'adultSearch' },
-  { id: 'bookmarks', title: 'Закладки', kids: true, icon: IconBookmark, route: { name: 'library', tab: 'bookmarks' }, match: (r) => r.name === 'library' && r.tab === 'bookmarks', group: 1 },
-  { id: 'history', title: 'История', kids: true, icon: IconHistory, route: { name: 'library', tab: 'history' }, match: (r) => r.name === 'library' && r.tab === 'history', group: 1 },
+  { id: 'bookmarks', title: 'Закладки', icon: IconBookmark, route: { name: 'library', tab: 'bookmarks' }, match: (r) => r.name === 'library' && r.tab === 'bookmarks', group: 1 },
+  { id: 'history', title: 'История', icon: IconHistory, route: { name: 'library', tab: 'history' }, match: (r) => r.name === 'library' && r.tab === 'history', group: 1 },
   { id: 'torrents', title: 'Торренты', icon: IconTorrent, route: { name: 'torrents' }, match: (r) => r.name === 'torrents', group: 1 },
   // the guide to the TV apps: in a browser only (a TV has the app)
   { id: 'apps', title: 'Приложения', icon: IconLaptop, browser: true, route: { name: 'guide' }, match: (r) => r.name === 'guide', group: 2 },
-  { id: 'settings', title: 'Настройки', kids: true, icon: IconSettings, route: { name: 'settings' }, match: (r) => r.name === 'settings' && !r.section, group: 2 },
+  { id: 'settings', title: 'Настройки', icon: IconSettings, route: { name: 'settings' }, match: (r) => r.name === 'settings' && !r.section, group: 2 },
   { id: 'status', title: 'Состояние', icon: IconPulse, route: { name: 'status' }, match: (r) => r.name === 'status', group: 2 },
 ]
 
@@ -308,7 +308,7 @@ function App({ user }: { user?: AuthState['user'] }) {
     enterScreen(document.querySelector('.screen.active'))
   }, [top.key])
 
-  const items = grouped(arrange(menu, settings.get()).filter((m) => (!kidsMode || m.kids) && (!m.tv || (hasTv && !(user && user.guest))) && (!m.adult || (hasAdult && !kidsMode)) && (!m.browser || inBrowser)))
+  const items = grouped(arrange(menu, settings.get()).filter((m) => (!kidsMode || forKids(m.id)) && (!m.tv || (hasTv && !(user && user.guest))) && (!m.adult || (hasAdult && !kidsMode)) && (!m.browser || inBrowser)))
   const tail = tailOf(items.map((x) => x.m))
   const sideItem = ({ m, gap }: typeof items[number]) => (
     <button key={m.title} class={'side__item' + (m.match(root) ? ' side__item--on' : '') + (gap ? ' side__item--gap' : '')}
@@ -404,11 +404,27 @@ function flashPaired() {
   setTimeout(() => el.remove(), 2500)
 }
 
+// Foreign: another site shows this client in a frame of its own (shell.ts foreignFrame): nothing to click there
+const Foreign = () => (
+  <main class="screen active">
+    <div class="login">
+      <div class="login__box">
+        <div>{brand().name} открыт внутри чужой страницы. Откройте его отдельно:</div>
+        <a href={location.origin + '/'} target="_blank" rel="noopener">{location.host}</a>
+      </div>
+    </div>
+  </main>
+)
+
 function Gate() {
   const [pairCode, setPairCode] = useState(takePairCode)
   const [state, setState] = useState<AuthState | null>(null)
   const [error, setError] = useState('')
-  const check = () => api.auth().then((s) => { setState(s); setError('') }, (e) => setError(String(e.message || e)))
+  const check = () => api.auth().then((s) => {
+    setState(s)
+    setError('')
+    if (s.authed && s.user && !s.user.guest) stillHere(s.user.name)
+  }, (e) => setError(String(e.message || e)))
   useEffect(() => {
     check()
     window.addEventListener('kg-auth', check)
@@ -417,7 +433,12 @@ function Gate() {
   // the user's own state comes from the server before the app reads it
   const [synced, setSynced] = useState('')
   const who = state && state.authed && state.user ? state.user.name : ''
+  const last = useRef('') // who was here before, a login page in between or not
   useEffect(() => {
+    // another user on the same page (a session that ended, a login as somebody else; another tab's switch): the
+    // screens, the player and the modules hold what was the last one's — the page starts over
+    if (who && last.current && last.current !== who) return location.reload()
+    if (who) last.current = who
     clearMemo() // another user (or none): what the last one was shown is not kept for them
     if (!state || !state.authed || !state.user) return
     // the device's settings may have come with it (a box set up from elsewhere, a new browser): its look now
@@ -483,10 +504,11 @@ document.addEventListener('click', (e) => {
   }
 }, true)
 imgFallback()
+window.addEventListener('kg-look', applyLook) // the user's settings changed on another device: the theme
 window.addEventListener('kg-device', applyLook) // the device's settings changed elsewhere: size, animation, pictures
 onGo((r) => r.name === 'player' && handOff(r.launch)) // «Клиент TorrServer» — the TorrServe app: our player not opened
 installTitle()
-render(<Gate />, document.getElementById('app')!)
+render(foreignFrame() ? <Foreign /> : <Gate />, document.getElementById('app')!)
 
 // Ambient: behind the home screen and the sections (Settings → Интерфейс → Фон главной): the focused title's frame,
 // blurred and dimmed, over a still warm gradient. As Lampa does it on the same TVs: canvases the screen's own size (a
