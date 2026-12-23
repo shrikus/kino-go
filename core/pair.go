@@ -6,7 +6,7 @@ package core
 //
 //	POST /api/auth/pair            -> {"code", "token", "expires"}  the new device asks (no session needed; from a
 //	                               children's profile: {"pin"}); one live code per device (a new one replaces it),
-//	                               3 per client address, 500 in all
+//	                               10 per client address (IPv6: per /64 network), 500 in all
 //	GET  /api/auth/pair/{token}    -> {"state": "wait" | "ok" | "gone"}  it waits; on "ok" it is logged in
 //	GET  /api/pair/{code}          {"auto", "kind", "ip", "age"}  what asks: shown before confirming (a code someone
 //	                               else's device shows would say so)
@@ -43,7 +43,7 @@ type pairings struct {
 
 const (
 	pairLife  = 10 * time.Minute
-	pairPerIP = 10  // live codes per client address: a home, an office or a mobile network is one address for many
+	pairPerIP = 10  // live codes per client address (AddrGroup): a home, an office or a mobile network is one address for many
 	pairMax   = 500 // live codes in all
 )
 
@@ -101,7 +101,7 @@ func (a *Auth) pairRoutes(mux *http.ServeMux) {
 			switch {
 			case y.device == dev && y.user == "":
 				delete(p.byCode, c)
-			case y.ip == x.ip:
+			case AddrGroup(y.ip) == AddrGroup(x.ip):
 				perIP++
 			}
 		}

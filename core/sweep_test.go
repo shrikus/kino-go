@@ -120,3 +120,76 @@ func TestDevicesLimited(t *testing.T) {
 		t.Fatal("the one-off devices")
 	}
 }
+
+// One IPv6 network is one client for the login codes: it does not take them all.
+func TestPairPerNetwork(t *testing.T) {
+	_, h := testAuth(t)
+	setupBoss(t, h)
+	n := 0
+	for i := range 3 * pairPerIP {
+		if call(h, "POST", "/api/auth/pair", "", fmt.Sprintf("[2001:db8:1:1::%x]", i+1), "", nil).Code == 200 {
+			n++
+		}
+	}
+	if n != pairPerIP {
+		t.Fatalf("one /64 took %d codes", n)
+	}
+	if c := call(h, "POST", "/api/auth/pair", "", "[2001:db8:1:2::1]", "", nil).Code; c != 200 {
+		t.Fatal("another network:", c)
+	}
+}
+
+// Sessions read while their user is renamed go with the user: a new user of the old name never gets them.
+func TestRenameWhileRead(t *testing.T) {
+	a, _ := testAuth(t)
+	bg := context.Background()
+	a.createUser(bg, "boss", "secret1", true)
+	if _, err := a.createUser(bg, "old", "secret1", false); err != nil {
+		t.Fatal(err)
+	}
+	var toks []string
+	for range 60 {
+		w := httptest.NewRecorder()
+		a.login(w, httptest.NewRequest("POST", "/", nil), "old")
+		for _, c := range w.Result().Cookies() {
+			if c.Name == sessionCookie {
+				toks = append(toks, c.Value)
+			}
+		}
+	}
+	a.mu.Lock()
+	a.sessions = map[string]session{} // a restart
+	a.mu.Unlock()
+	user := func(tok string) string {
+		if u := a.tokenUser(httptest.NewRequest("GET", "/", nil), tok); u != nil {
+			return u.Name
+		}
+		return ""
+	}
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+				user(toks[i%len(toks)])
+			}
+		}
+	}()
+	err := a.rename(bg, "old", "new")
+	close(stop)
+	<-done
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.createUser(bg, "old", "secret1", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, tok := range toks {
+		if u := user(tok); u != "new" {
+			t.Fatalf("a session of the renamed user is %q's", u)
+		}
+	}
+}

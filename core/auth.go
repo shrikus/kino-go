@@ -209,7 +209,8 @@ type Auth struct {
 	guests   map[string]*failure // guest logins per client address: how many, and till when they are counted
 	pruned   time.Time           // fails last pruned
 	made     map[string]string   // name -> key: users a module's Create made (Accounts.Discard takes back only them)
-	renaming map[string]bool     // names being renamed now: a second rename of the same user waits its turn
+	renaming map[string]string   // names being renamed now -> the new one: a second rename of the same user waits its turn
+	sessGen  int                 // grows as stored sessions end or change hands: one read before that is not cached
 	dev      devices             // the devices users come from (devices.go)
 }
 
@@ -222,7 +223,7 @@ type failure struct {
 
 func newAuth(store *Store, log *slog.Logger) *Auth {
 	a := &Auth{store: store, log: log, sessions: map[string]session{}, fails: map[string]*failure{},
-		made: map[string]string{}, renaming: map[string]bool{}}
+		made: map[string]string{}, renaming: map[string]string{}}
 	a.loadUsers(context.Background())
 	a.loadDevices(context.Background())
 	ownerFn = func() string {
@@ -764,8 +765,9 @@ func (a *Auth) tokenUser(r *http.Request, token string) *User {
 	key := tokenKey(token)
 	a.mu.Lock()
 	s, ok := a.sessions[key]
+	gen := a.sessGen
 	a.mu.Unlock()
-	if !ok {
+	for try := 0; !ok; try++ {
 		v := a.kv(r.Context(), "session/"+key)
 		if v == "" {
 			return nil
@@ -783,7 +785,14 @@ func (a *Auth) tokenUser(r *http.Request, token string) *User {
 		// a session from before users (no name) belonged to whoever knew the one password: it ends, its device
 		// logs in again as a user
 		a.mu.Lock()
-		a.sessions[key] = s
+		if to := a.renaming[s.user]; to != "" && a.users[s.user] == nil {
+			s.user = to // renamed already, the stored session not yet
+		}
+		if ok = gen == a.sessGen; ok {
+			a.sessions[key] = s
+		} else if gen = a.sessGen; try == 2 {
+			ok = true // sessions keep changing: this answer is not cached
+		}
 		a.mu.Unlock()
 	}
 	if !time.Now().Before(s.exp) {
@@ -856,8 +865,14 @@ func contains(list []string, s string) bool {
 func (a *Auth) dropSession(ctx context.Context, token string) {
 	key := tokenKey(token)
 	a.store.DeleteKV(ctx, "session/"+key)
+	a.forgetSession(key)
+}
+
+// forgetSession: a stored session has ended: not cached any more, nor by a request that read it before
+func (a *Auth) forgetSession(key string) {
 	a.mu.Lock()
 	delete(a.sessions, key)
+	a.sessGen++
 	a.mu.Unlock()
 }
 
@@ -876,9 +891,7 @@ func (a *Auth) dropSessions(ctx context.Context, match func(user, dev string) bo
 			continue
 		}
 		a.store.DeleteKV(ctx, k)
-		a.mu.Lock()
-		delete(a.sessions, strings.TrimPrefix(k, "session/"))
-		a.mu.Unlock()
+		a.forgetSession(strings.TrimPrefix(k, "session/"))
 		n++
 	}
 	return n
@@ -1013,11 +1026,7 @@ func (a *Auth) sweep(ctx context.Context) error {
 	}
 	now := time.Now()
 	last := now.Add(guestLife).Unix()
-	forget := func(k string) {
-		a.mu.Lock()
-		delete(a.sessions, strings.TrimPrefix(k, "session/"))
-		a.mu.Unlock()
-	}
+	forget := func(k string) { a.forgetSession(strings.TrimPrefix(k, "session/")) }
 	for k, v := range all {
 		exp, rest, _ := strings.Cut(string(v), "|")
 		n, err := strconv.ParseInt(exp, 10, 64)
@@ -1177,7 +1186,7 @@ func (a *Auth) createUser(ctx context.Context, name, password string, admin bool
 	a.saveMu.Lock()
 	defer a.saveMu.Unlock()
 	a.mu.Lock()
-	if a.users[name] != nil {
+	if a.users[name] != nil || a.renaming[name] != "" { // a name being left: its sessions are still moving
 		a.mu.Unlock()
 		return nil, errTaken(name)
 	}

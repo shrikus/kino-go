@@ -71,11 +71,11 @@ func (a *Auth) rename(ctx context.Context, from, to string) error {
 		a.mu.Unlock()
 		return errTaken(to)
 	}
-	if a.renaming[from] {
+	if a.renaming[from] != "" {
 		a.mu.Unlock()
 		return fmt.Errorf("пользователя %s сейчас переименовывают", from)
 	}
-	a.renaming[from] = true
+	a.renaming[from] = to
 	defer func() {
 		a.mu.Lock()
 		delete(a.renaming, from)
@@ -117,6 +117,7 @@ func (a *Auth) rename(ctx context.Context, from, to string) error {
 					nv += "|" + dev
 				}
 				a.store.SetKV(ctx, k, []byte(nv))
+				a.forgetSession(strings.TrimPrefix(k, "session/")) // a request may have read the old name just before
 			}
 		}
 	}
