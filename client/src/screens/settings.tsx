@@ -1393,7 +1393,7 @@ function TrackerAsk({ account, onClose }: { account: TrackerAccount; onClose: (c
     }
   }
   // the login by hand in the server's browser: done — the account as it is now, with its session
-  if (browsing) return <BrowserLogin account={account} onClose={(r) => (r ? onClose(r) : setBrowsing(false))} />
+  if (browsing) return <BrowserLogin account={account} captcha={account.captcha} onClose={(r) => (r ? onClose(r) : setBrowsing(false))} />
   return (
     <Modal settings title={account.name} onClose={() => onClose(changed)}>
       <Toggle name={'Трекер включён' + (account.adult ? ' (18+)' : '')} on={on} autofocus onClick={async () => {
@@ -1443,6 +1443,14 @@ function TrackerAsk({ account, onClose }: { account: TrackerAccount; onClose: (c
         </>
       ) : null}
       {error ? <div class="error">{error}</div> : null}
+      {account.captcha ? (
+        <>
+          <Button icon="🔢" onClick={() => setBrowsing(true)}>Ввести код с картинки</Button>
+          <div class="muted">{account.captcha_now
+            ? 'Сайт просит код с картинки, поиск пока идёт только по базе. Откроется браузер сервера: введите код, и поиск по сайту включится сразу.'
+            : 'Сейчас KinoGo сайт пускает. Кнопка нужна, когда сайт просит код с картинки: откроется браузер сервера, где его можно ввести.'}</div>
+        </>
+      ) : null}
       {account.private && account.browser ? (
         <>
           <Button icon="🌐" onClick={() => setBrowsing(true)}>Войти в браузере</Button>

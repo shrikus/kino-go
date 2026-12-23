@@ -22,7 +22,7 @@ echo "== packages (ffmpeg: playback of AC3/DTS in browsers; Firefox on a virtual
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq ca-certificates curl ffmpeg >/dev/null
-apt-get install -y -qq --no-install-recommends firefox-esr fonts-liberation xvfb xauth >/dev/null ||
+apt-get install -y -qq --no-install-recommends firefox-esr libnss3-tools fonts-liberation xvfb xauth >/dev/null ||
 	echo "== no firefox-esr from apt: the checks in front of trackers stay unsolved (or give Firefox's path in KINO_FIREFOX)"
 
 echo "== KinoGo from $URL"

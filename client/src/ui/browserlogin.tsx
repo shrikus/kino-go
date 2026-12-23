@@ -11,7 +11,8 @@ const special: Record<string, string> = {
   ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown',
 }
 
-export function BrowserLogin({ account, onClose }: { account: TrackerAccount; onClose: (done: TrackerAccount | null) => void }) {
+// captcha: a public tracker's code from a picture typed instead of a login; the person says when it is done
+export function BrowserLogin({ account, captcha, onClose }: { account: TrackerAccount; captcha?: boolean; onClose: (done: TrackerAccount | null) => void }) {
   const [view, setView] = useState<{ token: string; width: number; height: number } | null>(null)
   const [error, setError] = useState('')
   const [frame, setFrame] = useState(0)
@@ -33,6 +34,7 @@ export function BrowserLogin({ account, onClose }: { account: TrackerAccount; on
   const finish = async (auto: boolean) => {
     if (!token.current || saving) return
     setSaving(true)
+    setError('')
     try {
       const r = await api.remoteDone(id, token.current, !auto)
       token.current = ''
@@ -84,8 +86,10 @@ export function BrowserLogin({ account, onClose }: { account: TrackerAccount; on
   }
 
   return (
-    <Modal settings title={'Вход: ' + account.name} wide onClose={() => onClose(null)}>
-      <div class="muted">Это браузер сервера: войдите на сайте как обычно — логин, пароль, капча. Как только сайт пустит, KinoGo сохранит вход сам.</div>
+    <Modal settings title={(captcha ? 'Код с картинки: ' : 'Вход: ') + account.name} wide onClose={() => onClose(null)}>
+      <div class="muted">{captcha
+        ? 'Это браузер сервера. Если сайт просит код, введите его на странице, дождитесь обычной страницы сайта и нажмите «Готово».'
+        : 'Это браузер сервера: войдите на сайте как обычно — логин, пароль, капча. Как только сайт пустит, KinoGo сохранит вход сам.'}</div>
       {error ? <div class="error">{error}</div> : null}
       {!view && !error ? <div class="muted">Открываю браузер…</div> : null}
       {view ? (
@@ -107,7 +111,7 @@ export function BrowserLogin({ account, onClose }: { account: TrackerAccount; on
         </div>
       ) : null}
       <div class="settings__buttons">
-        {view ? <Button primary onClick={() => finish(false)}>{saving ? 'Сохраняю…' : 'Готово, я вошёл'}</Button> : null}
+        {view ? <Button primary onClick={() => finish(false)}>{captcha ? (saving ? 'Проверяю…' : 'Готово, код введён') : saving ? 'Сохраняю…' : 'Готово, я вошёл'}</Button> : null}
         <Button onClick={() => onClose(null)}>Закрыть</Button>
       </div>
     </Modal>

@@ -153,7 +153,7 @@ func (fs *firefoxSolver) solve(ctx context.Context, target string) ([]*http.Cook
 	defer func() { <-solving }()
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	fx, err := startFirefox(ctx, fs.path, fs.ua, 1280, 900, target)
+	fx, err := startFirefox(ctx, fs.path, fs.ua, 1280, 900, target, "")
 	if err != nil {
 		return nil, "", err
 	}
@@ -216,8 +216,8 @@ type firefox struct {
 }
 
 // startFirefox: Firefox on a new virtual screen of w×h, the page alone on it (kiosk: no bars), at addr; its end with
-// ctx or stop
-func startFirefox(ctx context.Context, path, ua string, w, h int, addr string) (*firefox, error) {
+// ctx or stop. ca: the site's own certificates file (certs.go), known to the profile
+func startFirefox(ctx context.Context, path, ua string, w, h int, addr, ca string) (*firefox, error) {
 	proxy := egressAddr()
 	if proxy == "" {
 		return nil, errors.New("браузер: нет выхода в сеть")
@@ -232,6 +232,11 @@ func startFirefox(ctx context.Context, path, ua string, w, h int, addr string) (
 		cancel()
 		os.RemoveAll(dir)
 		return nil, err
+	}
+	if ca != "" {
+		if err := profileCerts(ctx, dir, ca); err != nil {
+			slog.Warn("the browser goes without the site's certificates", "module", "trackers", "err", err)
+		}
 	}
 	display := startXvfb(ctx, w, h)
 	if display == "" {

@@ -8,6 +8,9 @@ package trackers
 // afterwards. Whether they are in is asked of the site by the server itself, with the browser's cookies, each time
 // they change. The browser keeps to the tracker's site; it closes after a few idle minutes.
 //
+// The same browser serves a public tracker that asks this server's address for a code from a picture (Torrent.by): an
+// admin reads and types it, "done" asks the site whether it still wants one and ends the tracker's rest.
+//
 //	POST /m/trackers/{tracker}/browser            -> {"token", "width", "height"}   a browser on the login page
 //	GET  /m/trackers/{tracker}/browser/frame?token=  the page now (JPEG)
 //	GET  /m/trackers/{tracker}/browser/state?token=  {"logged_in", "url"}
@@ -78,7 +81,7 @@ var remotes = struct {
 // loginPaths: where a tracker's login form is (else the site's start page, its «Вход» a click away)
 var loginPaths = map[string]string{
 	"teamhd": "login.php", "rutracker": "forum/login.php", "pornolab": "forum/login.php", "tapochek": "login.php",
-	"kinozal": "login.php", "noname-club": "forum/login.php", "lostfilm": "login",
+	"kinozal": "login.php", "noname-club": "forum/login.php", "lostfilm": "login", "torrentby": "films/", // the page AsksCode asks
 }
 
 // remoteSide: the account the asking user logs in for (as for a password: theirs, or the shared one by its owner)
@@ -195,7 +198,7 @@ func (m *Module) handleRemoteStart(w http.ResponseWriter, r *http.Request) {
 		login = a.s.URL(p)
 	}
 	life, cancel := context.WithTimeout(context.Background(), remoteLife)
-	fx, err := startFirefox(life, ff.path, ff.ua, remoteW, remoteH, login)
+	fx, err := startFirefox(life, ff.path, ff.ua, remoteW, remoteH, login, t.info.CA)
 	if err != nil {
 		cancel()
 		core.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
@@ -352,7 +355,10 @@ func (m *Module) handleRemoteState(w http.ResponseWriter, r *http.Request) {
 	ctx, done := context.WithTimeout(r.Context(), 15*time.Second)
 	defer done()
 	x.mu.Lock()
-	_, in := x.loggedIn(ctx)
+	in := false
+	if !t.mayAskCode() { // a code typed: the person says when (each question to the site may change its picture)
+		_, in = x.loggedIn(ctx)
+	}
 	href, _ := x.fx.pageURL()
 	x.mu.Unlock()
 	core.WriteJSON(w, 200, map[string]any{"logged_in": in, "url": href})
@@ -452,6 +458,22 @@ func (m *Module) handleRemoteDone(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, done := context.WithTimeout(r.Context(), 20*time.Second)
 	defer done()
+	if t.mayAskCode() {
+		asks, err := t.drv.(codeAsker).AsksCode(ctx, t.own.s)
+		if err != nil {
+			core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": "сайт не ответил: " + err.Error()})
+			return
+		}
+		if asks {
+			core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "сайт всё ещё просит код — введите его на странице и нажмите снова"})
+			return
+		}
+		closeRemote(req.Token)
+		t.health.reset()
+		t.log.Info("the code typed in the server's browser: the rest ended", "user", a.user)
+		core.WriteJSON(w, 200, t.accountView(r.Context()))
+		return
+	}
 	x.mu.Lock()
 	x.cookieSig = "" // asked again now, whatever was answered before
 	cookies, in := x.loggedIn(ctx)

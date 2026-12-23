@@ -382,6 +382,8 @@ export interface TrackerAccount {
   password_set: boolean
   cookie_set: boolean
   user_agent?: string // the browser's the cookie goes with
+  captcha?: boolean // the site may ask the server for a code from a picture: an admin types it in the server's browser
+  captcha_now?: boolean // it does now
   browser?: boolean // the server has a browser to log in with by hand (BrowserLogin)
   freeleech?: boolean // the site marks freeleech releases
   fl_only?: boolean // this user takes only those

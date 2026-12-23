@@ -52,7 +52,7 @@ func TestBrowserNoPrivate(t *testing.T) {
 	defer inside.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	fx, err := startFirefox(ctx, ff.path, ff.ua, 800, 600, inside.URL)
+	fx, err := startFirefox(ctx, ff.path, ff.ua, 800, 600, inside.URL, "")
 	if err != nil {
 		t.Skip("Firefox did not start: ", err)
 	}

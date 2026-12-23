@@ -72,6 +72,8 @@ type accountView struct {
 	Enabled     bool     `json:"enabled"`
 	Adult       bool     `json:"adult,omitempty"`
 	Healthy     bool     `json:"healthy"`
+	Captcha     bool     `json:"captcha,omitempty"`     // the site may ask for a code from a picture, typed in that browser
+	CaptchaNow  bool     `json:"captcha_now,omitempty"` // it does now
 	Error       string   `json:"error,omitempty"`
 	Own         bool     `json:"own,omitempty"`     // a private tracker an admin has not opened to this user: on their own
 	Lent        bool     `json:"lent,omitempty"`    // worked with the server's account (lent to this user, none of their own)
@@ -93,6 +95,9 @@ func (t *Tracker) accountView(ctx context.Context) accountView {
 		Freeleech: t.info.Freeleech, FLOnly: t.flOnlyFor(ctx), Browser: t.private() && hasFirefox(), Enabled: t.onFor(ctx),
 		Adult: t.Adult(), Healthy: st.Healthy, Error: st.LastError, Own: a != t.own && !t.shared(ctx),
 		Site: t.s.Base.String(), Mirrors: mirrors[t.ID()]}
+	if a == t.own && ownerOrNobody(ctx) && t.mayAskCode() && hasFirefox() {
+		v.Captcha, v.CaptchaNow = true, t.health.resting()
+	}
 	if a == t.own && t.lent(ctx) {
 		// the server's account lent: whose it is stays the owner's business
 		v.Lent, v.Username, v.PasswordSet, v.CookieSet, v.UserAgent = true, "", false, false, ""

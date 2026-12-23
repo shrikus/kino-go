@@ -121,6 +121,37 @@ func (d *captchaDrv) Search(context.Context, *Session, Query) ([]Release, error)
 	return nil, errCaptcha
 }
 
+// the code typed by an admin in the server's browser: "done" ends the rest only once the site lets the server in
+func TestCaptchaTyped(t *testing.T) {
+	w := newWorld(t)
+	page := `Введите проверочный код:`
+	w.pub.drv = torrentby{}
+	w.pub.own.s = testSession(t, torrentby{}, func(*http.Request) []byte { return []byte(page) })
+	w.pub.s = w.pub.own.s
+	w.pub.health.restFor(captchaRest)
+	add := func(token string) {
+		remotes.Lock()
+		remotes.m[token] = &remote{fx: &firefox{stop: func() {}}, tracker: "pub", site: w.pub.s.Base}
+		remotes.Unlock()
+	}
+	add("tok")
+	defer closeRemote("tok")
+	done := func(ctx context.Context) int {
+		return serve(w.m.handleRemoteDone, "POST /{tracker}/browser/done", ctx, "POST", "/pub/browser/done", `{"token":"tok","force":true}`).Code
+	}
+	owner := context.Background() // nobody asks: the server's own side
+	if c := done(w.anna); c != 403 {
+		t.Fatalf("a viewer: %d", c)
+	}
+	if c := done(owner); c != 400 || !w.pub.health.resting() {
+		t.Fatalf("still asked: %d, resting %v", c, w.pub.health.resting())
+	}
+	page = `<a href="/help/"></a>`
+	if c := done(owner); c != 200 || w.pub.health.resting() {
+		t.Fatalf("let in: %d, resting %v", c, w.pub.health.resting())
+	}
+}
+
 func TestSiteRoots(t *testing.T) {
 	if _, err := siteRoots("lencr-y.pem"); err != nil {
 		t.Fatal(err)

@@ -23,6 +23,7 @@ import (
 	"kino-go/core"
 	"kino-go/core/cache"
 	"kino-go/core/source"
+	"kino-go/modules/telegram"
 )
 
 type TrackerConfig struct {
@@ -238,6 +239,20 @@ func (t *Tracker) cached(ctx context.Context, key string, q Query, a, then *acct
 // errCaptcha: the site asks this server's address for a code from a picture, one a person types
 var errCaptcha = errors.New("captcha: the site asks for a code from a picture")
 
+// codeAsker: a site that may ask this server's address for such a code. A person types it in the server's own browser
+// (remote.go): the site then lets the address in.
+type codeAsker interface {
+	AsksCode(ctx context.Context, s *Session) (bool, error) // whether it asks for one now
+}
+
+func (t *Tracker) mayAskCode() bool {
+	_, ok := t.drv.(codeAsker)
+	return ok
+}
+
+// tellAdmins: the bot's message to the admins (a test's own)
+var tellAdmins = telegram.TellAdmins
+
 // captchaRest: how long a site that asked for a code is left alone (searches go by the index meanwhile)
 const captchaRest = 24 * time.Hour
 
@@ -245,6 +260,10 @@ const captchaRest = 24 * time.Hour
 func (t *Tracker) captcha() {
 	if t.health.restFor(captchaRest) {
 		t.log.Warn("captcha: the site asks for a code from a picture, not asked for a day", "until", time.Now().Add(captchaRest).Format(time.DateTime))
+		if t.mayAskCode() && hasFirefox() {
+			go tellAdmins(context.Background(), t.info.Name+" просит код с картинки. Поиск по нему пока идёт только по базе. "+
+				"Введите код: Настройки → Трекеры → "+t.info.Name+" → «Ввести код с картинки».")
+		}
 	}
 }
 

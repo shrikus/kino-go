@@ -76,6 +76,15 @@ func tbyAsksCode(body []byte) bool {
 	return !bytes.Contains(body, []byte(`href="/help/"`)) && tbyCaptcha.Match(body)
 }
 
+// AsksCode implements codeAsker: one section's page asked for
+func (torrentby) AsksCode(ctx context.Context, s *Session) (bool, error) {
+	p, err := s.Get(ctx, "films/", "")
+	if err != nil {
+		return false, err
+	}
+	return tbyAsksCode(p.Body), nil
+}
+
 // tbyRows: the releases of a list or search page (the table of releases that need seeding left out)
 func tbyRows(s *Session, body []byte, cat string) []Release {
 	b := tbyHelp.ReplaceAllString(string(body), "")

@@ -41,10 +41,10 @@ WORKDIR /app
 # without them and passes Turnstile so)
 # and GNOME's icons; they go out with --force-depends (Mesa's libraries want its own exact version: a dummy package
 # would need one every Debian update), so apt in the image sees them missing — the image is never updated inside.
-# Firefox and a virtual screen, ffmpeg (the remux), dumb-init (reaps the browsers' processes); the user uid 1000 as the
+# Firefox (certutil of libnss3-tools gives it a site's missing certificates) and a virtual screen, ffmpeg (the remux), dumb-init (reaps the browsers' processes); the user uid 1000 as the
 # earlier images' (a /data volume made by them stays writable)
 RUN apt-get update -qq \
- && apt-get install -y -qq --no-install-recommends firefox-esr xvfb xauth dumb-init \
+ && apt-get install -y -qq --no-install-recommends firefox-esr libnss3-tools xvfb xauth dumb-init \
       procps curl ffmpeg ca-certificates tzdata fonts-liberation >/dev/null \
  && dpkg --purge --force-depends mesa-libgallium adwaita-icon-theme $(dpkg-query -W -f='${Package} ' 'libllvm*' 'libz3-*') >/dev/null \
  && rm -rf /var/lib/apt/lists/* /usr/lib/*-linux-gnu/libmfxhw* /usr/lib/*-linux-gnu/mfx \
