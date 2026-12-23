@@ -2,12 +2,12 @@
 // private trackers are open to them (public ones are open to everybody; admins have all). Below: the guest login
 // and the home network's pass.
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { api, type AuthState, type TgAdmin, type TrackerAccess, type TsSettings, type UserEntry } from '../api'
+import { api, type AuthState, type DeviceInfo, type TgAdmin, type TrackerAccess, type TsSettings, type UserEntry } from '../api'
 import { roleName } from '../role'
 import type { Watched } from '../store'
 import { Button, Modal, SecretInput, Spinner, SwitchMark, Toggle } from '../ui/parts'
 import { Avatar, AvatarPicker } from '../ui/avatar'
-import { Devices } from './devices'
+import { Devices, tsOf as tsOfDevice } from './devices'
 
 type Edit = { kind: 'add' | 'pin' | 'hosts' } | { kind: 'rename' | 'password' | 'remove' | 'role' | 'kids'; user: UserEntry }
 
@@ -23,6 +23,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
   const [devicesOf, setDevicesOf] = useState<UserEntry | null>(null)
   // each user's own TorrServer (the same on all their devices; a device may have its own over it)
   const [tsOf, setTsOf] = useState<Record<string, TsSettings>>({})
+  const [devs, setDevs] = useState<DeviceInfo[]>([]) // everybody's: which have a TorrServer of their own
   const [tsEdit, setTsEdit] = useState<UserEntry | null>(null)
   const [historyOf, setHistoryOf] = useState<UserEntry | null>(null)
   const [open, setOpen] = useState('')
@@ -48,7 +49,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
         tv[u.name] = (await api.tvShare(u.name).catch(() => ({ on: false }))).on
         radio[u.name] = (await api.radioShare(u.name).catch(() => ({ on: true }))).on
       }
-    }), api.radioShare('guest').then((r) => { radio.guest = r.on }, () => { radio.guest = true })])
+    }), api.devices(true).then(setDevs, () => {}), api.radioShare('guest').then((r) => { radio.guest = r.on }, () => { radio.guest = true })])
     setAccess(all)
     setLend(lent)
     setTvTo(tv)
@@ -80,6 +81,14 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
   const toggleTracker = async (u: UserEntry, t: TrackerAccess) => {
     await api.setTrackerAccess(u.name, t.id, !t.allowed).catch(fail)
     setAccess({ ...access, [u.name]: await api.trackerAccess(u.name).catch(() => access[u.name]) })
+  }
+
+  // ownTs: a user's devices with a TorrServer of their own, in words ("" — none): it is enough to watch on those
+  const ownTs = (name: string) => {
+    const mine = devs.filter((d) => (d.users || []).includes(name))
+    const urls = mine.map((d) => tsOfDevice(d)).filter(Boolean)
+    if (!urls.length) return ''
+    return mine.length === 1 ? 'свой на устройстве, ' + urls[0] : `свой на устройствах: ${urls.length} из ${mine.length}`
   }
 
   if (!list) return <Spinner />
@@ -128,15 +137,16 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
           </>
         ) : null}
         <div class="ucard__label">TorrServer</div>
-        <button class={'ucard__ts' + (tsOf[u.name] && !tsOf[u.name].url && !tsOf[u.name].rented ? ' ucard__ts--none' : '')} data-f tabIndex={-1} onClick={() => setTsEdit(u)}>
+        <button class={'ucard__ts' + (tsOf[u.name] && !tsOf[u.name].url && !tsOf[u.name].rented && !ownTs(u.name) ? ' ucard__ts--none' : '')} data-f tabIndex={-1} onClick={() => setTsEdit(u)}>
           <span class="ucard__lend-title">{!tsOf[u.name] ? 'Загрузка…' : tsOf[u.name].rented ? 'Арендован: ' + tsOf[u.name].rented : tsOf[u.name].url
             ? tsOf[u.name].url + (u.owner && tsOf[u.name].url === tsOf[u.name].default_url ? ' (из конфига)' : '')
-            : 'Не задан'}</span>
+            : ownTs(u.name) ? ownTs(u.name)[0].toUpperCase() + ownTs(u.name).slice(1) : 'Не задан'}</span>
           <span class="ucard__lend-note">
             {tsOf[u.name]?.rented
               ? (tsOf[u.name].url ? 'Его собственный: ' + tsOf[u.name].url : 'Своего нет, нажмите, чтобы задать') + '. Срок: Администрирование → Аренда TorrServer'
               : tsOf[u.name]?.url
               ? 'На всех его устройствах, где не задан свой' + (tsOf[u.name].backup_url ? ' · запасной: ' + tsOf[u.name].backup_url : '')
+              : ownTs(u.name) ? 'Общий для всех его устройств не задан: где нет своего, «Смотреть» не работает. Нажмите, чтобы задать'
               : 'Без него «Смотреть» не работает на его устройствах, где не задан свой. Нажмите, чтобы задать'}
           </span>
         </button>
@@ -223,7 +233,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
         {list.users.map((u) => {
           const t = tsOf[u.name]
           const meta = [
-            'TorrServer: ' + (!t ? '…' : t.rented ? 'арендован (' + t.rented + ')' : t.url || 'не задан'),
+            'TorrServer: ' + (!t ? '…' : t.rented ? 'арендован (' + t.rented + ')' : t.url || ownTs(u.name) || 'не задан'),
             u.kids ? 'до ' + (u.age ?? 12) + '+' : '',
             lend[u.name] ? 'делится аккаунтами' : '',
             tgOf(u.name)?.text ? 'Telegram: ' + tgOf(u.name)!.text : '',
@@ -233,7 +243,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
               <Avatar spec={u.avatar} name={u.name} size={2.2} />
               <span class="dev__text">
                 <span class="dev__name">{u.name}{u.me ? <span class="dev__this">вы</span> : null}</span>
-                <span class={'dev__meta' + (t && !t.url && !t.rented ? ' urow__warn' : '')}>{meta}</span>
+                <span class={'dev__meta' + (t && !t.url && !t.rented && !ownTs(u.name) ? ' urow__warn' : '')}>{meta}</span>
               </span>
               <span class="dev__tags"><span class={'dev__tag urow__role--' + (u.admin ? 'admin' : u.kids ? 'kids' : 'user')}>{roleName(u)}</span></span>
             </button>

@@ -26,7 +26,7 @@ function DeviceIcon({ d }: { d: DeviceInfo }) {
   const kind = d.kind || (/iPhone/.test(d.auto) ? 'phone' : /iPad/.test(d.auto) ? 'tablet' : /приложение|Android/i.test(d.auto) ? 'tv' : 'computer')
   return kind === 'phone' ? <IconPhone /> : kind === 'tablet' ? <IconTablet /> : kind === 'tv' ? <IconTv /> : <IconLaptop />
 }
-const tsOf = (d: DeviceInfo): string => (d.settings && d.settings.device_ts && d.settings.device_ts.url) || ''
+export const tsOf = (d: DeviceInfo): string => (d.settings && d.settings.device_ts && d.settings.device_ts.url) || ''
 const playlistsOf = (d: DeviceInfo): TvPlaylist[] => (d.settings && d.settings.tv_playlists) || []
 const syncs = (d: DeviceInfo) => !(d.settings && d.settings.device_sync === 'off')
 
