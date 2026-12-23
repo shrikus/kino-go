@@ -72,7 +72,7 @@ export function PairShow({ onDone }: { onDone: () => void }) {
       </div>
     )
   }
-  if (error) return <div class="error">{error}</div>
+  if (error) return <div class="muted">{error}</div> // no alarm: the form beside it works
   if (!p) return null
   const link = location.origin + '/?pair=' + p.code
   return (

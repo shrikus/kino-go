@@ -255,13 +255,13 @@ func TestPairCap(t *testing.T) {
 			t.Fatalf("the same device again (%d): %d", i, c)
 		}
 	}
-	for i := 0; i < 2; i++ {
+	for i := 0; i < pairPerIP-1; i++ {
 		if c, _ := (jar{}).do(h, "POST", "/api/auth/pair", ``, tOutside); c != 200 {
 			t.Fatalf("device %d: %d", i, c)
 		}
 	}
 	if c, _ := (jar{}).do(h, "POST", "/api/auth/pair", ``, tOutside); c != 429 {
-		t.Fatalf("a fourth code from one address: %d", c)
+		t.Fatalf("a code past the cap from one address: %d", c)
 	}
 	if c, _ := (jar{}).do(h, "POST", "/api/auth/pair", ``, "198.51.100.9"); c != 200 {
 		t.Fatalf("another address: %d", c)

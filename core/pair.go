@@ -43,7 +43,7 @@ type pairings struct {
 
 const (
 	pairLife  = 10 * time.Minute
-	pairPerIP = 3   // live codes per client address
+	pairPerIP = 10  // live codes per client address: a home, an office or a mobile network is one address for many
 	pairMax   = 500 // live codes in all
 )
 
@@ -109,7 +109,7 @@ func (a *Auth) pairRoutes(mux *http.ServeMux) {
 		// each time) and in all, so nobody fills the six digits for the others
 		if perIP >= pairPerIP || len(p.byCode) >= pairMax {
 			p.mu.Unlock()
-			WriteJSON(w, 429, map[string]string{"error": "слишком много подключений сразу"})
+			WriteJSON(w, 429, map[string]string{"error": "QR-код для входа появится через несколько минут. Пока можно войти другим способом"})
 			return
 		}
 		code := ""
