@@ -424,6 +424,7 @@ export interface TsSettings {
   default_public_url?: string
   backup_url?: string // the backup TorrServer, taken when the first does not answer
   backup_public_url?: string
+  away?: boolean // the server sees this device from the internet: an empty address for "outside" is not offered
   backup_user?: string
   backup_has_password?: boolean
   user?: string

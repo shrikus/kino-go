@@ -7,7 +7,7 @@ package torrserver
 //
 //	GET  /m/torrserver/settings[?user=NAME]  {"url", "default_url", "public_url", "default_public_url", "user",
 //	                                          "has_password", "save_db", "backup_url", "backup_public_url",
-//	                                          "backup_user", "backup_has_password"}  (no password goes out)
+//	                                          "backup_user", "backup_has_password", "away"}  (no password goes out)
 //	POST /m/torrserver/settings[?user=NAME]  {"url"?, "public_url"?, "user"?, "password"?, "save_db"?} -> the same;
 //	                                          "url": "" / "public_url": "" — none (the owner: the config's again);
 //	                                          "user": "" — no login. ?user — an admin sets up somebody else's.
@@ -190,6 +190,14 @@ func (m *Module) settingsView(ctx context.Context) map[string]any {
 	return out
 }
 
+// settingsFor: the settings as the asker's screen shows them. away — the server sees the asker from the internet, not from
+// its home network: a server in the internet sees everybody so, and an address of its own for "outside" is of no use there
+func (m *Module) settingsFor(ctx context.Context, r *http.Request) map[string]any {
+	out := m.settingsView(ctx)
+	out["away"] = !core.IsPrivate(core.ClientIP(r))
+	return out
+}
+
 // whom: the user a settings request is about — the asker; an admin may name another (?user=)
 func whom(w http.ResponseWriter, r *http.Request) (context.Context, bool) {
 	ctx := r.Context()
@@ -214,7 +222,7 @@ func (m *Module) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	core.WriteJSON(w, 200, m.settingsView(ctx))
+	core.WriteJSON(w, 200, m.settingsFor(ctx, r))
 }
 
 func (m *Module) handleSetSettings(w http.ResponseWriter, r *http.Request) {
@@ -331,7 +339,7 @@ func (m *Module) handleSetSettings(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	m.users[key] = next
 	m.mu.Unlock()
-	core.WriteJSON(w, 200, m.settingsView(ctx))
+	core.WriteJSON(w, 200, m.settingsFor(ctx, r))
 }
 
 // a user removed or renamed: their TorrServer goes or follows (the owner's key is not a name)

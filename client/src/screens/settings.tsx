@@ -827,7 +827,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
                   }
                 },
               })} />
-            <Param name="Адрес снаружи" value={ts.public_url || ts.default_public_url || '—'}
+            {!ts.away || ts.public_url || ts.default_public_url ? <Param name="Адрес снаружи" value={ts.public_url || ts.default_public_url || '—'}
               descr="Для устройств и плееров не из домашней сети (через домен с https). Пусто — везде один адрес"
               onClick={() => setAsk({
                 kind: 'input', title: 'Адрес TorrServer снаружи', value: ts.public_url || '',
@@ -840,7 +840,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
                     return String((e as Error).message || e)
                   }
                 },
-              })} />
+              })} /> : null}
             <Param name="Логин" value={ts.user || '—'} descr="Если TorrServer запущен с паролем (--httpauth)"
               onClick={() => setAsk({
                 kind: 'input', title: 'Логин TorrServer', value: ts.user || '', hint: 'Пусто — без пароля',
@@ -879,13 +879,13 @@ export function Settings({ section, active = true }: { section?: SettingsSection
               })} />
             {ts.backup_url ? (
               <>
-                <Param name="Адрес снаружи" value={ts.backup_public_url || '—'} descr="Запасной для устройств не из домашней сети. Пусто — везде один адрес"
+                {!ts.away || ts.backup_public_url ? <Param name="Адрес снаружи" value={ts.backup_public_url || '—'} descr="Запасной для устройств не из домашней сети. Пусто — везде один адрес"
                   onClick={() => setAsk({
                     kind: 'input', title: 'Запасной TorrServer снаружи', value: ts.backup_public_url || '', hint: 'Например, https://torr2.example.com',
                     onSave: async (v) => {
                       try { setTs(await api.setTsSettings({ backup_public_url: v })); torrReset(); loadBackup() } catch (e) { return String((e as Error).message || e) }
                     },
-                  })} />
+                  })} /> : null}
                 <Param name="Логин" value={ts.backup_user || '—'} descr="Если запасной запущен с паролем (--httpauth)"
                   onClick={() => setAsk({
                     kind: 'input', title: 'Логин запасного TorrServer', value: ts.backup_user || '', hint: 'Пусто — без пароля',

@@ -480,12 +480,12 @@ function TsEdit({ user, ts, onClose }: { user: UserEntry; ts?: TsSettings; onClo
         Настройках → TorrServer. Адрес — как его видят его устройства (дома: http://192.168.x.x:8090).
         {user.owner ? ' Пусто — адрес из конфига сервера.' : ''}</div>
       {field('url', 'Адрес: http://…:8090', false, true)}
-      {field('public_url', 'Внешний адрес для плееров вне дома (если есть)')}
+      {!ts?.away || ts.public_url ? field('public_url', 'Внешний адрес для плееров вне дома (если есть)') : null}
       {field('user', 'Логин (если есть)')}
       {field('password', ts?.has_password ? 'Пароль: задан, пусто — не менять' : 'Пароль (если есть)', true)}
       <div class="ucard__label">Запасной — когда основной не отвечает</div>
       {field('backup_url', 'Адрес: http://…:8090')}
-      {field('backup_public_url', 'Внешний адрес (если есть)')}
+      {!ts?.away || ts.backup_public_url ? field('backup_public_url', 'Внешний адрес (если есть)') : null}
       {field('backup_user', 'Логин (если есть)')}
       {field('backup_password', ts?.backup_has_password ? 'Пароль: задан, пусто — не менять' : 'Пароль (если есть)', true)}
       {error ? <div class="error">{error}</div> : null}

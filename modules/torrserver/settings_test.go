@@ -114,3 +114,22 @@ func TestLoginsOutOfAddresses(t *testing.T) {
 		t.Fatalf("kids: %d", code)
 	}
 }
+
+func TestSettingsAway(t *testing.T) {
+	db, err := core.OpenDB(filepath.Join(t.TempDir(), "kino.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	m := &Module{store: core.NewStore(db, t.TempDir(), "torrserver"), users: map[string]local{}}
+	for addr, away := range map[string]bool{"192.168.1.7:5000": false, "203.0.113.7:5000": true} {
+		r := httptest.NewRequest("GET", "/settings", nil)
+		r.RemoteAddr = addr
+		w := httptest.NewRecorder()
+		m.handleSettings(w, r)
+		var out map[string]any
+		if json.Unmarshal(w.Body.Bytes(), &out) != nil || out["away"] != away {
+			t.Errorf("%s: %s", addr, w.Body)
+		}
+	}
+}
