@@ -291,7 +291,7 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .card__ratings { display: flex; gap: 0.45rem; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0.4rem -0.3rem 0; padding: 0.3rem; max-width: calc(100% + 0.6rem); }
 .card__ratings::-webkit-scrollbar { display: none; }
 .card__ratings:empty { display: none; }
-.rating { flex: none; white-space: nowrap; display: inline-flex; align-items: baseline; gap: 0.3rem; padding: 0.25rem 0.55rem; border-radius: 0.45rem; background: rgba(0, 0, 0, 0.45);
+.rating { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.25rem 0.55rem; border-radius: 0.45rem; background: rgba(0, 0, 0, 0.45);
   font-size: 1.15rem; font-weight: 800; font-variant-numeric: tabular-nums; color: #fff; }
 .rating b { font-size: 0.75rem; font-weight: 800; letter-spacing: 0.03em; opacity: 0.85; }
 .rating i { font-style: normal; font-size: 0.8rem; font-weight: 600; opacity: 0.7; }
