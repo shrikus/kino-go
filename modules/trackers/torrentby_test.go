@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"kino-go/core"
+	"kino-go/core/source"
 )
 
 func tbyTestRow(n int, date, id, hash string, xl int64, title string, seeds int) string {
@@ -189,18 +190,22 @@ func TestCodeSiteIndexOnly(t *testing.T) {
 	}
 	reset(map[string]int{"pub": 9}, time.Now())
 	defer func() { SetMaster(nil); reset(nil, time.Time{}) }()
-	if _, ok := w.pub.fromIndex(w.anna, "дюна", nil); !ok {
-		t.Fatal("the index does not answer")
+	ask := func(live bool) {
+		t.Helper()
+		if _, err := w.pub.Search(w.anna, source.Query{Text: "дюна", IndexFirst: !live}); err != nil && !errors.Is(err, errCaptcha) {
+			t.Fatal(err)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	time.Sleep(50 * time.Millisecond)
+	ask(false)
+	ask(true)              // a card's second request, everything live
+	reset(nil, time.Now()) // just started: the counts not known yet
+	ask(true)
 	if n := drv.asked.Load(); n != 0 {
 		t.Fatalf("asked the site %d times", n)
 	}
-	reset(map[string]int{}, time.Now()) // the master has none of it: searched live behind, as any site
-	w.pub.fromIndex(w.anna, "дюна", nil)
-	for i := 0; i < 100 && drv.asked.Load() == 0; i++ {
-		time.Sleep(10 * time.Millisecond)
-	}
+	reset(map[string]int{}, time.Now()) // the master has none of it: searched live, as any site
+	ask(true)
 	if drv.asked.Load() != 1 {
 		t.Fatal("not searched live")
 	}

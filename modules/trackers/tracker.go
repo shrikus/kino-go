@@ -106,7 +106,13 @@ func (t *Tracker) Search(ctx context.Context, q source.Query) ([]source.Item, er
 	}
 	var rels []Release
 	indexed := false
-	if q.IndexFirst {
+	if text := clean(q.Text); text != "" && t.masterOnly() {
+		var err error
+		if rels, err = t.index.Search(ctx, t.info.ID, text, 300); err != nil {
+			return nil, err
+		}
+		indexed = true
+	} else if q.IndexFirst {
 		rels, indexed = t.fromIndex(ctx, q.Text, q.Categories)
 	}
 	if !indexed {
@@ -200,6 +206,19 @@ func (t *Tracker) query(ctx context.Context, text string, cats []int) ([]Release
 	return mergeReleases(live, indexed), meta, err
 }
 
+// masterOnly: a site that may ask this server's address for a code, whose releases the master walks: a search never goes
+// to it, whoever asks and however (a card shows the index and then asks everything live: that is what the site took for
+// suspicious). The master has its new releases within a couple of hours. Until the master's counts are known: taken so.
+func (t *Tracker) masterOnly() bool {
+	if !t.mayAskCode() || !t.indexed() || theMaster() == nil {
+		return false
+	}
+	n, _ := counts(t.info.ID)
+	masterCounts.Lock()
+	defer masterCounts.Unlock()
+	return n > 0 || masterCounts.n == nil
+}
+
 // fromIndex: the index's releases for text (none too), when this user's search goes through it (false — it does
 // not: searched live); the live search runs behind, filling the cache and the index for the next time (one at a time
 // per text: the cache's own)
@@ -212,11 +231,6 @@ func (t *Tracker) fromIndex(ctx context.Context, text string, cats []int) ([]Rel
 	if err != nil {
 		t.log.Warn("index search, searching live", "query", text, "err", err)
 		return nil, false
-	}
-	if n, known := counts(t.info.ID); t.mayAskCode() && known && n > 0 {
-		// the master walks it: its releases are here already, and every search spared is one less for the site to
-		// suspect. A title the index has nothing of is still searched live (watch: no match).
-		return rels, true
 	}
 	go func() {
 		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
@@ -270,7 +284,7 @@ func (t *Tracker) captcha() {
 	if t.health.restFor(captchaRest) {
 		t.log.Warn("captcha: the site asks for a code from a picture, not asked for a day", "until", time.Now().Add(captchaRest).Format(time.DateTime))
 		if t.mayAskCode() && hasFirefox() {
-			go tellAdmins(context.Background(), t.info.Name+" просит код с картинки. Поиск по нему пока идёт только по базе. "+
+			go tellAdmins(context.Background(), t.info.Name+" просит код с картинки и пока не пускает KinoGo, раздачи берутся из базы. "+
 				"Введите код: Настройки → Трекеры → "+t.info.Name+" → «Ввести код с картинки».")
 		}
 	}

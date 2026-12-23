@@ -992,10 +992,11 @@ export function Settings({ section, active = true }: { section?: SettingsSection
           {accounts.map((a) => (
             <div key={a.id} class="param-row">
               <Param name={a.name}
-                value={!a.enabled ? 'выключен' : a.private && !a.lent && !a.username && !a.cookie_set && !a.user_agent ? 'нужен вход' : a.healthy ? 'работает' : 'сбоит'}
+                warn={a.enabled && a.captcha_now}
+                value={!a.enabled ? 'выключен' : a.captcha_now ? 'введите код' : a.private && !a.lent && !a.username && !a.cookie_set && !a.user_agent ? 'нужен вход' : a.healthy ? 'работает' : 'сбоит'}
                 descr={[a.adult ? '18+' : '', !a.private ? 'аккаунт не нужен' : a.lent ? 'аккаунт сервера' : a.username ? 'аккаунт ' + a.username : a.cookie_set ? 'вход по cookie из браузера' : a.user_agent ? 'вход через браузер сервера' : 'аккаунт не задан',
                   a.own ? 'свой: живой поиск, без общего кеша' : '',
-                  a.enabled && !a.healthy && a.error ? a.error : ''].filter(Boolean).join(' · ')}
+                  a.enabled && a.captcha_now ? 'сайт просит код с картинки: нажмите, чтобы ввести' : a.enabled && !a.healthy && a.error ? a.error : ''].filter(Boolean).join(' · ')}
                 onClick={() => setAsk({ kind: 'tracker', account: a })} />
               <Switch on={a.enabled} title={a.enabled ? 'Выключить' : 'Включить'} onClick={() => api.setEnabled(a.id, !a.enabled).then((r) => {
                 setAccounts((list) => list && list.map((x) => (x.id === r.id ? r : x)))
@@ -1447,7 +1448,7 @@ function TrackerAsk({ account, onClose }: { account: TrackerAccount; onClose: (c
         <>
           <Button icon="🔢" onClick={() => setBrowsing(true)}>Ввести код с картинки</Button>
           <div class="muted">{account.captcha_now
-            ? 'Сайт просит код с картинки, поиск пока идёт только по базе. Откроется браузер сервера: введите код, и поиск по сайту включится сразу.'
+            ? 'Сайт просит код с картинки и пока не пускает KinoGo, раздачи берутся из базы. Откроется браузер сервера: введите код, и сайт снова пустит.'
             : 'Сейчас KinoGo сайт пускает. Кнопка нужна, когда сайт просит код с картинки: откроется браузер сервера, где его можно ввести.'}</div>
         </>
       ) : null}
