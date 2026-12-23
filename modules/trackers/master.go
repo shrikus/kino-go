@@ -8,6 +8,8 @@ package trackers
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"maps"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,11 +27,15 @@ type Master interface {
 	Seeds(ctx context.Context, rows []SeedRow) (int, error)
 	// Releases: the releases a live search here found (submit.go): the master adds the ones it lacks -> how many
 	Releases(ctx context.Context, rows []ReleaseRow) (int, error)
-	// Codes: the trackers that asked the master's walk for a code from a picture (told to its admin's KinoGo only)
+	// Codes: the trackers that asked the master's walk for a code from a picture (told to its admin's KinoGo only); ErrNoCall: an
+	// older master
 	Codes(ctx context.Context) ([]CodeAsked, error)
 	// CodeTyped: the code is typed from this address: the master's walk goes on -> whether it waited
 	CodeTyped(ctx context.Context, tracker string) (bool, error)
 }
+
+// ErrNoCall: the master (an older one) has no such call
+var ErrNoCall = errors.New("the master has no such call")
 
 // CodeAsked: a tracker the master's walk rests from until a person types the code
 type CodeAsked struct {
@@ -107,19 +113,27 @@ const (
 
 var asked struct {
 	sync.Mutex
-	at map[string]time.Time
+	at    map[string]time.Time
+	swept time.Time // when the ones past their time were last dropped
 }
+
+// maxText: a longer text is no title and is not asked of the master
+const maxText = 500
 
 // fromMaster: the master's releases of a tracker for text, into the index (once in masterFresh a text)
 func (x *Index) fromMaster(ctx context.Context, tracker, text string, tm *searchTimes) []syncRow {
 	r := theMaster()
-	if r == nil || strings.TrimSpace(text) == "" {
+	if r == nil || strings.TrimSpace(text) == "" || len(text) > maxText {
 		return nil
 	}
 	key := tracker + "|" + searchText(strings.TrimSpace(text))
 	asked.Lock()
 	if asked.at == nil {
 		asked.at = map[string]time.Time{}
+	}
+	if now := time.Now(); now.Sub(asked.swept) > masterRetry {
+		asked.swept = now
+		maps.DeleteFunc(asked.at, func(_ string, t time.Time) bool { return now.After(t) })
 	}
 	if time.Now().Before(asked.at[key]) {
 		asked.Unlock()

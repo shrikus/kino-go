@@ -44,9 +44,9 @@ type Account struct {
 // Session is a tracker's HTTP client: cookie jar persisted in the store, site charset, limited concurrency.
 type Session struct {
 	ID      string
-	key     string // where its cookies and User-Agent are kept: the tracker's id, "id@user" for a user's own
-	Base    *url.URL
-	Account Account // drivers read it while logging in (under the tracker's login lock); else account()
+	key     string                   // where its cookies and User-Agent are kept: the tracker's id, "id@user" for a user's own
+	base    *atomic.Pointer[url.URL] // the site's address, one for all its sessions: setSite moves them while they work
+	Account Account                  // drivers read it while logging in (under the tracker's login lock); else account()
 	accMu   sync.RWMutex
 	client  *http.Client
 	jar     *jar
@@ -84,7 +84,8 @@ func newSession(id, site, cs string, parallel int, acc Account, store *core.Stor
 		return nil, fmt.Errorf("site %q: %w", site, err)
 	}
 	j := newJar()
-	s := &Session{ID: id, key: id, Base: base, Account: acc, jar: j, store: store, sem: make(chan struct{}, max(parallel, 1)), solver: solver, log: log}
+	s := &Session{ID: id, key: id, base: new(atomic.Pointer[url.URL]), Account: acc, jar: j, store: store, sem: make(chan struct{}, max(parallel, 1)), solver: solver, log: log}
+	s.base.Store(base)
 	s.ua = acc.UserAgent
 	if s.ua == "" {
 		s.ua = defaultUA
@@ -100,7 +101,7 @@ func newSession(id, site, cs string, parallel int, acc Account, store *core.Stor
 // forUser: a session of the same site for one user's own account — its own cookies, the same limit on parallel
 // requests (the site counts our address, not our users).
 func (s *Session) forUser(user string, acc Account) *Session {
-	n := &Session{ID: s.ID, key: userKey(s.ID, user), Base: s.Base, Account: acc, jar: newJar(), enc: s.enc, store: s.store,
+	n := &Session{ID: s.ID, key: userKey(s.ID, user), base: s.base, Account: acc, jar: newJar(), enc: s.enc, store: s.store,
 		sem: s.sem, solver: s.solver, referer: s.referer, refererURL: s.refererURL, transport: s.transport,
 		log: s.log.With("user", user)}
 	n.ua = acc.UserAgent
@@ -111,11 +112,14 @@ func (s *Session) forUser(user string, acc Account) *Session {
 	return n
 }
 
+// Base: the site's address now
+func (s *Session) Base() *url.URL { return s.base.Load() }
+
 // URL resolves a site-relative path ("forum/tracker.php") or returns an absolute URL unchanged.
 func (s *Session) URL(path string) string {
-	u, err := s.Base.Parse(path)
+	u, err := s.Base().Parse(path)
 	if err != nil {
-		return s.Base.String() + strings.TrimLeft(path, "/")
+		return s.Base().String() + strings.TrimLeft(path, "/")
 	}
 	return u.String()
 }
@@ -197,7 +201,7 @@ func (s *Session) page(req *http.Request) (*Page, error) {
 
 // SetCookie puts a cookie for the whole site into the jar (static gate cookies some sites require).
 func (s *Session) SetCookie(name, value string) {
-	s.jar.SetCookies(s.Base, []*http.Cookie{{Name: name, Value: value, Path: "/"}})
+	s.jar.SetCookies(s.Base(), []*http.Cookie{{Name: name, Value: value, Path: "/"}})
 }
 
 // dump saves fetched pages to $KINO_DUMP (debugging, test fixtures).
@@ -332,7 +336,7 @@ func (s *Session) do(req *http.Request) (*http.Response, []byte, error) {
 	}
 	req.Header.Set("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.8")
 	if s.referer && req.Header.Get("Referer") == "" {
-		req.Header.Set("Referer", s.Base.String())
+		req.Header.Set("Referer", s.Base().String())
 	}
 	if c := s.account().Cookie; c != "" {
 		req.Header.Set("Cookie", c)
@@ -405,8 +409,8 @@ type savedCookie struct {
 
 // cookieURLs: cookies set for these paths are persisted (phpBB/TorrentPier sites scope them to /forum/).
 func (s *Session) cookieURLs() []*url.URL {
-	forum, _ := s.Base.Parse("forum/")
-	return []*url.URL{s.Base, forum}
+	forum, _ := s.Base().Parse("forum/")
+	return []*url.URL{s.Base(), forum}
 }
 
 // saveCookies persists the jar when it changed (after login and after requests that refresh the session).
@@ -431,35 +435,40 @@ func (s *Session) saveCookies(ctx context.Context) {
 	}
 }
 
-func (s *Session) loadCookies(ctx context.Context) {
-	if ua, ok, _ := s.store.KV(ctx, "ua/"+s.key); ok && len(ua) > 0 {
+func (s *Session) loadCookies(ctx context.Context) error {
+	ua, ok, err := s.store.KV(ctx, "ua/"+s.key)
+	if err != nil {
+		return err
+	}
+	if ok && len(ua) > 0 {
 		s.mu.Lock()
 		s.ua = string(ua)
 		s.mu.Unlock()
 	}
-	data, ok, _ := s.store.KV(ctx, "cookies/"+s.key)
-	if !ok {
-		return
+	data, ok, err := s.store.KV(ctx, "cookies/"+s.key)
+	if err != nil || !ok {
+		return err
 	}
 	var list []savedCookie
 	if json.Unmarshal(data, &list) != nil {
-		return
+		return nil
 	}
 	cs := make([]*http.Cookie, 0, len(list))
 	for _, c := range list {
 		cs = append(cs, &http.Cookie{Name: c.Name, Value: c.Value, Path: "/"})
 	}
-	s.jar.SetCookies(s.Base, cs)
+	s.jar.SetCookies(s.Base(), cs)
 	s.mu.Lock()
 	s.saved = string(data)
 	s.mu.Unlock()
+	return nil
 }
 
 // dropCookie: one cookie out of the jar, whatever its domain
 func (s *Session) dropCookie(name string) {
 	var keep []*http.Cookie
 	found := false
-	for _, c := range s.jar.Cookies(s.Base) {
+	for _, c := range s.jar.Cookies(s.Base()) {
 		if c.Name == name {
 			found = true
 			continue
@@ -468,7 +477,7 @@ func (s *Session) dropCookie(name string) {
 	}
 	if found {
 		s.jar.reset()
-		s.jar.SetCookies(s.Base, keep)
+		s.jar.SetCookies(s.Base(), keep)
 	}
 }
 
@@ -476,13 +485,13 @@ func (s *Session) dropCookie(name string) {
 // gate's, the login's POST meets the gate).
 func (s *Session) clearCookies(ctx context.Context) {
 	var keep []*http.Cookie
-	for _, c := range s.jar.Cookies(s.Base) {
+	for _, c := range s.jar.Cookies(s.Base()) {
 		if strings.HasPrefix(c.Name, "cf_") || strings.HasPrefix(c.Name, "__cf") || c.Name == gateCookie {
 			keep = append(keep, &http.Cookie{Name: c.Name, Value: c.Value, Path: "/"})
 		}
 	}
 	s.jar.reset()
-	s.jar.SetCookies(s.Base, keep)
+	s.jar.SetCookies(s.Base(), keep)
 	s.mu.Lock()
 	s.saved = ""
 	s.mu.Unlock()

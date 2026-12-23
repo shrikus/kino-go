@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,7 +59,7 @@ type Tracker struct {
 
 	own     *acct    // the owner's side: the server's own account and session (s is its session)
 	users   sync.Map // user -> *acct: their own accounts of a private tracker (users.go)
-	enabled sync.Map // user -> bool: their own switch
+	enabled sync.Map // user -> bool: their own switch (nil: none set, the default)
 	allow   sync.Map // user -> bool: a private tracker opened to them by an admin
 	lend    *lends   // users the server's accounts are lent to (lend.go)
 
@@ -69,7 +70,8 @@ type Tracker struct {
 
 	// a site that may ask for a code (codeAsker): its requests one after another, codeGap apart
 	turnMu sync.Mutex
-	turnAt time.Time // when the next one may go
+	turnAt time.Time  // when the next one may go
+	tellMu sync.Mutex // one message to the admins at a time (codes.go: tellOwn)
 	// codes.go: the master's walk waits for the code since (0: it does not); when a person last typed one here
 	masterCode, codeTyped atomic.Int64
 
@@ -285,9 +287,8 @@ const captchaRest = 24 * time.Hour
 func (t *Tracker) captcha() {
 	if t.health.restFor(captchaRest) {
 		t.log.Warn("captcha: the site asks for a code from a picture, not asked for a day", "until", time.Now().Add(captchaRest).Format(time.DateTime))
-		if t.mayAskCode() && hasFirefox() && t.masterCode.Load() == 0 { // the master's asking told already: one code for both
-			go tellAdmins(context.Background(), t.info.Name+" просит код с картинки и пока не пускает KinoGo, раздачи берутся из базы. "+
-				"Введите код: Настройки → Трекеры → "+t.info.Name+" → «Ввести код с картинки».")
+		if t.mayAskCode() && codeHere() && t.masterCode.Load() == 0 { // the master's asking told already: one code for both
+			go t.tellOwn(context.Background()) // not told now: askCodes tells it later
 		}
 	}
 }
@@ -296,13 +297,28 @@ func (t *Tracker) captcha() {
 // and the original one): torrent.by asked for a code on such pairs.
 var codeGap = 4 * time.Second
 
-// turn waits for this request's turn, on a site that may ask for a code; errCaptcha while the site rests
+// turnWait: the longest wait for a turn; a request further back is refused at once, so a flood of them never holds up
+// the ones after it
+const turnWait = 15 * time.Second
+
+// errBusy: too many requests wait for their turn already
+var errBusy = errors.New("the site is asked slowly, too many requests wait already")
+
+// turn waits for this request's turn, on a site that may ask for a code; errCaptcha while the site rests, errBusy when
+// its turn would come too late
 func (t *Tracker) turn(ctx context.Context) error {
 	if t.mayAskCode() {
 		t.turnMu.Lock()
 		at := time.Now()
 		if t.turnAt.After(at) {
 			at = t.turnAt
+		}
+		if until, ok := ctx.Deadline(); ctx.Err() != nil || time.Until(at) > turnWait || ok && at.After(until) {
+			t.turnMu.Unlock()
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return errBusy
 		}
 		t.turnAt = at.Add(codeGap)
 		t.turnMu.Unlock()
@@ -382,6 +398,15 @@ func (t *Tracker) download(ctx context.Context, ref string) (*Download, error) {
 	if a.user != "" {
 		key += "@" + a.user // last: dropCached finds a user's files by it
 	}
+	if t.mayAskCode() && !t.private() {
+		// a site that may ask for a code is spared: a file kept here, else the index's magnet, and only then its file
+		if data, _, ok := t.files.Peek(key, t.dlPol); ok {
+			return asDownload(data), nil
+		}
+		if m := t.indexMagnet(ctx, ref); m != "" {
+			return &Download{Magnet: m}, nil
+		}
+	}
 	data, _, err := t.files.Get(ctx, key, t.dlPol, func(ctx context.Context) ([]byte, error) {
 		if t.health.resting() {
 			return nil, errCaptcha
@@ -410,18 +435,33 @@ func (t *Tracker) download(ctx context.Context, ref string) (*Download, error) {
 		// the site gives no file (the release removed there, the site down or resting): its peers may still be there, and
 		// the magnet finds them. Not kept in the cache: the file is asked for again the next time. A private tracker's
 		// torrent works only with its own file.
-		if t.index != nil && !t.private() && ctx.Err() == nil {
-			if m := t.index.Magnet(ctx, t.info.ID, ref); m != "" {
+		if !t.private() {
+			if m := t.indexMagnet(ctx, ref); m != "" {
 				t.log.Info("no file from the site, the magnet instead", "ref", ref, "err", err)
 				return &Download{Magnet: m}, nil
 			}
 		}
 		return nil, err
 	}
+	return asDownload(data), nil
+}
+
+// asDownload: what the files' cache keeps — a .torrent or a magnet
+func asDownload(data []byte) *Download {
 	if bytes.HasPrefix(data, []byte("magnet:")) {
-		return &Download{Magnet: string(data)}, nil
+		return &Download{Magnet: string(data)}
 	}
-	return &Download{Torrent: data}, nil
+	return &Download{Torrent: data}
+}
+
+// indexMagnet: the index's magnet for ref ("" none), also when the caller's time has just run out on the site
+func (t *Tracker) indexMagnet(ctx context.Context, ref string) string {
+	if t.index == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	return t.index.Magnet(ctx, t.info.ID, ref)
 }
 
 // withLogin runs fn; when the driver reports a lost session it logs side a in once and retries.
@@ -493,7 +533,7 @@ func (t *Tracker) setSession(ctx context.Context, cookies []*http.Cookie) {
 	for _, c := range cookies {
 		c.Path = "/"
 	}
-	a.s.jar.SetCookies(a.s.Base, cookies)
+	a.s.jar.SetCookies(a.s.Base(), cookies)
 	a.s.saveCookies(ctx)
 	a.loginBlocked = time.Time{}
 	a.loginAt = time.Now()
@@ -547,8 +587,18 @@ func (t *Tracker) keylessQuery(ctx context.Context, ref string) string {
 	return "?apikey=" + t.dlSig(ref)
 }
 
+// keyInURL: an address with a personal key in it (a release's page never has one)
+var keyInURL = regexp.MustCompile(`(?i)[?&;](passkey|authkey|torrent_pass|apikey|uk|pk|key)=`)
+
 // item converts a release into the common model; Link is relative (/dl/...), the API makes it absolute.
 func (t *Tracker) item(r Release) source.Item {
+	if t.private() {
+		// the results are everybody's: the passkey of whoever searched never leaves in them
+		r.Magnet = bareMagnet(r.Magnet)
+		if keyInURL.MatchString(r.Details) {
+			r.Details = ""
+		}
+	}
 	return source.Item{
 		Source: t.info.ID,
 		Title:  r.Title,
@@ -681,6 +731,16 @@ func (h *health) restFor(d time.Duration) bool {
 	return true
 }
 
+// restUntil: when its rest ends (zero: it does not rest)
+func (h *health) restUntil() time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if time.Now().Before(h.rest) {
+		return h.rest
+	}
+	return time.Time{}
+}
+
 func (h *health) resting() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -705,7 +765,7 @@ func (h *health) state(t *Tracker) HealthState {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	st := HealthState{
-		ID: t.info.ID, Name: t.info.Name, Site: t.s.Base.String(), Tags: t.tags, Healthy: h.fails < 3,
+		ID: t.info.ID, Name: t.info.Name, Site: t.s.Base().String(), Tags: t.tags, Healthy: h.fails < 3,
 		LastOK: h.lastOK, LastError: h.lastErr, LastErrAt: h.lastErrAt, Fails: h.fails, LastMs: h.lastMs,
 		LastCount: h.lastCount, Searches: h.searches, Errors: h.errors, Login: h.login, Enabled: t.On(),
 	}

@@ -33,7 +33,7 @@ func TestFailover(t *testing.T) {
 	mirrors["mirrortest"] = []string{downURL, up.URL + "/"}
 	defer delete(mirrors, "mirrortest")
 	tr.failover(context.Background())
-	if got := tr.s.Base.String(); got != up.URL+"/" {
+	if got := tr.s.Base().String(); got != up.URL+"/" {
 		t.Fatalf("moved to %s, want the answering one", got)
 	}
 	if b, ok, _ := st.KV(context.Background(), siteKey("mirrortest")); !ok || string(b) != up.URL+"/" {
@@ -42,7 +42,28 @@ func TestFailover(t *testing.T) {
 	// asked again at once: not looked for twice within 10 minutes
 	tr.setSite(siteURL(downURL))
 	tr.failover(context.Background())
-	if tr.s.Base.String() != downURL {
+	if tr.s.Base().String() != downURL {
 		t.Fatal("a second failover within 10 minutes")
+	}
+}
+
+// the address changes while the sessions work (go test -race); a user's session follows
+func TestSetSiteWhileUsed(t *testing.T) {
+	w := newWorld(t)
+	side := w.priv.side(w.anna)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 200 {
+			side.s.URL("x")
+			w.priv.Status()
+		}
+	}()
+	for range 200 {
+		w.priv.setSite(siteURL("https://other.invalid"))
+	}
+	<-done
+	if u := side.s.URL("x"); u != "https://other.invalid/x" {
+		t.Fatal(u)
 	}
 }

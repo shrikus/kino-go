@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -330,5 +331,55 @@ func TestAccessAPI(t *testing.T) {
 	}
 	if c := set("anna", "pub", true); c != 200 || !w.pub.onFor(w.anna) {
 		t.Fatalf("reopened: %d, on %v", c, w.pub.onFor(w.anna))
+	}
+}
+
+// a request given up before the store answered leaves nothing behind: no default is remembered over what is kept
+func TestUnreadNotRemembered(t *testing.T) {
+	w := newWorld(t)
+	bg := context.Background()
+	w.st.SetKV(bg, allowKey("pub@anna"), []byte("0"))
+	w.open(w.priv, "bob")
+	kept, _ := json.Marshal(storedAccount{Username: "anna", Password: "pw"})
+	w.st.SetKV(bg, accountKey("priv@anna"), kept)
+	w.st.SetKV(bg, enabledKey("priv@anna"), []byte("1"))
+	w.st.SetKV(bg, lendKey("bob"), []byte("1"))
+	l := &lends{store: w.st}
+	w.priv.lend, w.pub.lend = l, l
+	for _, v := range []context.Context{w.anna, w.bob} {
+		dead, cancel := context.WithCancel(v)
+		cancel()
+		if w.pub.allowed(dead) {
+			t.Fatal("let in unread")
+		}
+		w.pub.onFor(dead)
+		w.priv.onFor(dead)
+		a := w.priv.side(dead)
+		if a == w.priv.own {
+			t.Fatal("unread: given the owner's account")
+		}
+		if err := w.priv.saveAccount(bg, a, Account{}); err == nil {
+			t.Fatal("saved over an unread account")
+		}
+	}
+	if w.pub.allowed(w.anna) || !w.priv.onFor(w.anna) || !w.priv.side(w.anna).hasAccount() {
+		t.Fatal("anna:", w.pub.allowed(w.anna), w.priv.onFor(w.anna), w.priv.side(w.anna).hasAccount())
+	}
+	if !w.priv.onFor(w.bob) || w.priv.side(w.bob) != w.priv.own {
+		t.Fatal("bob's lent account lost")
+	}
+}
+
+// what a search answers holds nobody's passkey
+func TestItemNoPasskey(t *testing.T) {
+	w := newWorld(t)
+	h := strings.Repeat("ab", 20)
+	b, _ := json.Marshal(w.priv.item(Release{Ref: "1", Title: "Film", Details: "https://x.invalid/details.php?id=1&passkey=s3cret",
+		Magnet: "magnet:?xt=urn:btih:" + h + "&dn=Film&tr=" + url.QueryEscape("https://t.invalid/announce?passkey=s3cret")}))
+	if strings.Contains(string(b), "s3cret") || !strings.Contains(string(b), h) {
+		t.Fatal(string(b))
+	}
+	if d := w.priv.item(Release{Ref: "1", Details: "https://x.invalid/viewtopic.php?t=1"}).Torrent.Details; d == "" {
+		t.Fatal("a release's page dropped")
 	}
 }

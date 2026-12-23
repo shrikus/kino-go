@@ -185,13 +185,21 @@ func (r releases) Releases(ctx context.Context, rows []trackers.ReleaseRow) (int
 func (r releases) Codes(ctx context.Context) ([]trackers.CodeAsked, error) {
 	var out []trackers.CodeAsked
 	err := r.m.rpc(ctx, "tracker_codes", map[string]any{}, &out)
-	return out, err
+	return out, noCall(err)
 }
 
 func (r releases) CodeTyped(ctx context.Context, tracker string) (bool, error) {
 	var ok bool
 	err := r.m.rpc(ctx, "tracker_code_typed", map[string]any{"p_tracker": tracker}, &ok)
-	return ok, err
+	return ok, noCall(err)
+}
+
+// noCall: a 404 is an older master without the call
+func noCall(err error) error {
+	if errors.Is(err, api.ErrNotFound) {
+		return trackers.ErrNoCall
+	}
+	return err
 }
 
 // --- torrserver.Master

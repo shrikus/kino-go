@@ -183,18 +183,29 @@ func Tell(ctx context.Context, id int64, text string, offers ...Offer) error {
 	return sendOffers(ctx, api, id, text, offers)
 }
 
-// TellAdmins writes to the admins who linked their Telegram
-func TellAdmins(ctx context.Context, text string) {
+// TellAdmins writes to the admins who linked their Telegram; an error: none of them got it
+func TellAdmins(ctx context.Context, text string) error {
 	m, api, err := liveAPI()
 	if err != nil {
-		return
+		return err
 	}
 	m.mu.Lock()
 	chats := m.adminChats()
 	m.mu.Unlock()
+	err = errors.New("no admin linked their Telegram")
+	told := false
 	for _, c := range chats {
-		m.say(ctx, api, c, text)
+		if _, e := api.send(ctx, c, text); e != nil {
+			m.log.Warn("telegram: send", "err", e)
+			err = e
+		} else {
+			told = true
+		}
 	}
+	if told {
+		return nil
+	}
+	return err
 }
 
 // sendOffers: a message with a button per offer, each on a row of its own

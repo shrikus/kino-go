@@ -76,16 +76,24 @@ func tbyParseDate(s string, now time.Time) time.Time {
 // tbyAsksCode: the page is the one asking for a code (any other has the help table, a search with no results too: the
 // words searched for are not taken for it)
 func tbyAsksCode(body []byte) bool {
-	return !bytes.Contains(body, []byte(`href="/help/"`)) && tbyCaptcha.Match(body)
+	return !tbyPage(body) && tbyCaptcha.Match(body)
 }
 
-// AsksCode implements codeAsker: one section's page asked for
+// tbyPage: the site's usual page
+func tbyPage(body []byte) bool { return bytes.Contains(body, []byte(`href="/help/"`)) }
+
+// AsksCode implements codeAsker: one section's page asked for; neither that page nor the code's (maintenance, a
+// provider's stub) is an error
 func (torrentby) AsksCode(ctx context.Context, s *Session) (bool, error) {
 	p, err := s.Get(ctx, "films/", "")
 	if err != nil {
 		return false, err
 	}
-	return tbyAsksCode(p.Body), nil
+	asks := tbyAsksCode(p.Body)
+	if !asks && !tbyPage(p.Body) {
+		return false, errors.New("not the site's usual page")
+	}
+	return asks, nil
 }
 
 const tbySolveAttempts = 2

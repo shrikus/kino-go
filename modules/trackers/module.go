@@ -119,7 +119,9 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 			site = info.Site
 		}
 		acc := Account{Username: tc.Username, Password: tc.Password, Cookie: tc.Cookie, UserAgent: tc.UserAgent}
-		applyStored(ctx, h.Store(), id, &acc) // set from the device: over the config
+		if err := applyStored(ctx, h.Store(), id, &acc); err != nil { // set from the device: over the config
+			return fmt.Errorf("tracker %s: its account: %w", id, err)
+		}
 		log := h.Log().With("tracker", id)
 		s, err := newSession(id, site, info.Charset, cmp.Or(info.Parallel, 2), acc, h.Store(), timeout, solver, log)
 		if err != nil {

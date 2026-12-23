@@ -3,6 +3,8 @@ package trackers
 import (
 	"context"
 	"errors"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -12,9 +14,18 @@ type codesMaster struct {
 	asked []CodeAsked
 	typed []string
 	down  bool
+	old   bool // has no such calls
 }
 
-func (c *codesMaster) Codes(context.Context) ([]CodeAsked, error) { return c.asked, nil }
+func (c *codesMaster) Codes(context.Context) ([]CodeAsked, error) {
+	if c.old {
+		return nil, ErrNoCall
+	}
+	if c.down {
+		return nil, errors.New("down")
+	}
+	return c.asked, nil
+}
 func (c *codesMaster) CodeTyped(_ context.Context, id string) (bool, error) {
 	if c.down {
 		return false, errors.New("down")
@@ -31,8 +42,7 @@ func TestMasterCodes(t *testing.T) {
 	mm := &codesMaster{}
 	SetMaster(mm)
 	told := 0
-	defer func(f func(context.Context, string), g func() bool) { tellAdmins, codeHere = f, g; SetMaster(nil) }(tellAdmins, codeHere)
-	tellAdmins, codeHere = func(context.Context, string) { told++ }, func() bool { return true }
+	stubTell(t, func() error { told++; return nil })
 	bg := context.Background()
 	ask := func() {
 		t.Helper()
@@ -65,13 +75,109 @@ func TestMasterCodes(t *testing.T) {
 	mm.asked = []CodeAsked{{"pub", time.Now().Unix() + 60}} // asked anew: told anew, unless we rest and told it ourselves
 	w.pub.health.restFor(time.Hour)
 	ask()
-	if told != 1 {
-		t.Fatal("one code told twice")
+	ask()
+	if told != 2 {
+		t.Fatal("one code for both: told", told)
 	}
 	mm.asked[0].At++
 	w.pub.health.reset()
 	ask()
-	if told != 2 {
+	if told != 3 {
 		t.Fatal("the new asking not told")
+	}
+}
+
+// stubTell: a code can be typed here, and the bot's messages to the admins are the test's
+func stubTell(t *testing.T, tell func() error) {
+	f, g := tellAdmins, codeHere
+	t.Cleanup(func() { tellAdmins, codeHere = f, g; SetMaster(nil) })
+	tellAdmins, codeHere = func(context.Context, string) error { return tell() }, func() bool { return true }
+}
+
+// nobody told (the bot off, no admin linked): told again by the job until somebody is, then not again
+func TestCodeNoticeRetried(t *testing.T) {
+	w := newWorld(t)
+	w.pub.drv = askingDrv{&captchaDrv{fakeDrv: w.drv}}
+	var told atomic.Int32
+	var off atomic.Bool
+	stubTell(t, func() error {
+		if off.Load() {
+			return errors.New("off")
+		}
+		told.Add(1)
+		return nil
+	})
+	bg := context.Background()
+	ask := func(want int32) {
+		t.Helper()
+		if err := w.m.askCodes(bg, w.st); err != nil {
+			t.Fatal(err)
+		}
+		if n := told.Load(); n != want {
+			t.Fatalf("told %d times, want %d", n, want)
+		}
+	}
+	off.Store(true)
+	w.pub.health.restFor(time.Hour) // our own, no master at all
+	ask(0)
+	off.Store(false)
+	ask(1)
+	ask(1)
+	w.pub.health.reset()
+	off.Store(true)
+	mm := &codesMaster{asked: []CodeAsked{{"pub", time.Now().Unix()}}}
+	SetMaster(mm)
+	ask(1)
+	off.Store(false)
+	mm.down = true // told of though the master is down now
+	ask(2)
+	mm.down = false
+	ask(2)
+}
+
+// a master that is gone, or has no such call, waits for no code; one merely down still does
+func TestMasterCodeCleared(t *testing.T) {
+	w := newWorld(t)
+	w.pub.drv = askingDrv{&captchaDrv{fakeDrv: w.drv}}
+	stubTell(t, func() error { return nil })
+	bg := context.Background()
+	at := time.Now().Unix() - 60
+	waits := func(mm Master, want bool) {
+		t.Helper()
+		SetMaster(mm)
+		if err := w.m.askCodes(bg, w.st); err != nil {
+			t.Fatal(err)
+		}
+		if got := w.pub.masterCode.Load() != 0; got != want {
+			t.Fatalf("waits %v, want %v", got, want)
+		}
+	}
+	waits(&codesMaster{asked: []CodeAsked{{"pub", at}}}, true)
+	waits(&codesMaster{down: true}, true)
+	waits(&codesMaster{old: true}, false)
+	waits(&codesMaster{asked: []CodeAsked{{"pub", at}}}, true)
+	waits(nil, false)
+	w.pub.masterCode.Store(at)
+	w.m.codeTyped(bg, w.pub)
+	if w.pub.masterCode.Load() != 0 {
+		t.Fatal("typed with no master: still waits")
+	}
+}
+
+// the texts asked of the master are forgotten once they may be asked again
+func TestAskedForgotten(t *testing.T) {
+	x, _ := testIndex(t)
+	SetMaster(countsMaster{})
+	defer SetMaster(nil)
+	bg := context.Background()
+	asked.Lock()
+	asked.at, asked.swept = map[string]time.Time{"old": time.Now().Add(-time.Second)}, time.Time{}
+	asked.Unlock()
+	x.fromMaster(bg, "pub", "film", &searchTimes{})
+	x.fromMaster(bg, "pub", strings.Repeat("a", maxText+1), &searchTimes{})
+	asked.Lock()
+	defer asked.Unlock()
+	if len(asked.at) != 1 || asked.at["pub|film"].IsZero() {
+		t.Fatal(asked.at)
 	}
 }

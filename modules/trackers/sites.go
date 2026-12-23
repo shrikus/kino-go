@@ -53,9 +53,9 @@ func siteURL(s string) *url.URL {
 // setSite moves the tracker and every user's side of it to the address (a login refused at the old one is not held
 // against the new one)
 func (t *Tracker) setSite(u *url.URL) {
+	t.own.s.base.Store(u) // the users' sessions share it
 	move := func(a *acct) {
 		a.loginMu.Lock()
-		a.s.Base = u
 		a.loginBlocked, a.loginErr = time.Time{}, nil
 		a.loginMu.Unlock()
 	}
@@ -160,7 +160,7 @@ func (m *Module) handleSites(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sites := append([]string{}, mirrors[t.ID()]...)
-	if cur := t.s.Base.String(); !contains(sites, cur) {
+	if cur := t.s.Base().String(); !contains(sites, cur) {
 		sites = append([]string{cur}, sites...)
 	}
 	out := make([]siteState, len(sites))
@@ -200,7 +200,7 @@ func (t *Tracker) failover(ctx context.Context) {
 	}
 	t.failAt = time.Now()
 	t.failMu.Unlock()
-	cur := t.s.Base.String()
+	cur := t.s.Base().String()
 	if t.probeSite(ctx, cur).State == "ok" {
 		return // the site answers: the failures are something else (a login, a page change)
 	}

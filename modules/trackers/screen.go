@@ -80,6 +80,6 @@ func (s *Session) useBrowser(ctx context.Context, ua string, cookies []*http.Coo
 	s.ua = ua
 	s.mu.Unlock()
 	s.store.SetKV(ctx, "ua/"+s.key, []byte(ua))
-	s.jar.SetCookies(s.Base, cookies)
+	s.jar.SetCookies(s.Base(), cookies)
 	s.saveCookies(ctx)
 }

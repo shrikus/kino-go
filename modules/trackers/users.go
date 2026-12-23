@@ -21,6 +21,7 @@ package trackers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"sync"
@@ -73,7 +74,11 @@ func (t *Tracker) allowedFor(ctx context.Context, user string) bool {
 		return a.(bool)
 	}
 	a := !t.private() // the default: public open, private closed
-	if b, ok, _ := t.own.s.store.KV(ctx, allowKey(userKey(t.ID(), user))); ok {
+	b, ok, err := t.own.s.store.KV(ctx, allowKey(userKey(t.ID(), user)))
+	if err != nil {
+		return false // not known (a cancelled request): closed, and asked again the next time
+	}
+	if ok {
 		a = string(b) == "1"
 	}
 	t.allow.Store(user, a)
@@ -84,6 +89,8 @@ func (t *Tracker) allowedFor(ctx context.Context, user string) bool {
 type acct struct {
 	user string // "" = the owner's (the server's own)
 	s    *Session
+	// unread: what is kept for them could not be read; for one request only, nothing is saved over it
+	unread bool
 
 	loginMu      sync.Mutex
 	loginAt      time.Time
@@ -102,7 +109,7 @@ func (a *acct) usable() bool {
 		}
 	}
 	acc := a.s.account()
-	return acc.Username != "" && acc.Password != "" || acc.Cookie != "" || len(a.s.jar.Cookies(a.s.Base)) > 0
+	return acc.Username != "" && acc.Password != "" || acc.Cookie != "" || len(a.s.jar.Cookies(a.s.Base())) > 0
 }
 
 func (t *Tracker) private() bool { return t.info.Type != "public" }
@@ -118,7 +125,7 @@ func ownerOf(ctx context.Context) (core.Viewer, bool) {
 // none of their own (lend.go).
 func (t *Tracker) side(ctx context.Context) *acct {
 	a := t.accountSide(ctx)
-	if a != t.own && !a.hasAccount() && t.lentTo(ctx) {
+	if a != t.own && !a.unread && !a.hasAccount() && t.lentTo(ctx) {
 		return t.own
 	}
 	return a
@@ -140,9 +147,15 @@ func (t *Tracker) mine(ctx context.Context, user string) *acct {
 		return a.(*acct)
 	}
 	acc := Account{}
-	applyStored(ctx, t.own.s.store, userKey(t.ID(), user), &acc)
+	err := applyStored(ctx, t.own.s.store, userKey(t.ID(), user), &acc)
 	a := &acct{user: user, s: t.own.s.forUser(user, acc)}
-	a.s.loadCookies(ctx)
+	if err == nil {
+		err = a.s.loadCookies(ctx)
+	}
+	if err != nil {
+		a.unread = true
+		return a
+	}
 	got, _ := t.users.LoadOrStore(user, a)
 	return got.(*acct)
 }
@@ -163,15 +176,21 @@ func (t *Tracker) onFor(ctx context.Context) bool {
 	if !t.allowed(ctx) {
 		return false
 	}
-	if on, ok := t.enabled.Load(v.Name); ok {
-		return on.(bool)
+	kept, ok := t.enabled.Load(v.Name)
+	if !ok {
+		b, set, err := t.own.s.store.KV(ctx, enabledKey(userKey(t.ID(), v.Name)))
+		if err != nil {
+			return false // not known (a cancelled request): asked again the next time
+		}
+		if set {
+			kept = string(b) == "1"
+		}
+		t.enabled.Store(v.Name, kept)
 	}
-	on := !t.private() || t.lentTo(ctx) // a private one: on while the server's account is lent
-	if b, ok, _ := t.own.s.store.KV(ctx, enabledKey(userKey(t.ID(), v.Name))); ok {
-		on = string(b) == "1"
+	if on, set := kept.(bool); set {
+		return on
 	}
-	t.enabled.Store(v.Name, on)
-	return on
+	return !t.private() || t.lentTo(ctx) // a private one: on while the server's account is lent
 }
 
 // setOnFor switches the tracker for ctx's user
@@ -195,8 +214,13 @@ func (t *Tracker) setOnFor(ctx context.Context, on bool) error {
 	return nil
 }
 
+var errUnread = errors.New("аккаунт не прочитан, попробуйте ещё раз")
+
 // saveAccount keeps an account for side a (the owner's under the tracker's own key)
 func (t *Tracker) saveAccount(ctx context.Context, a *acct, acc Account) error {
+	if a.unread {
+		return errUnread
+	}
 	key := t.ID()
 	if a.user != "" {
 		key = userKey(t.ID(), a.user)

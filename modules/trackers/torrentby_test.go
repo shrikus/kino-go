@@ -225,7 +225,7 @@ func TestCaptchaTyped(t *testing.T) {
 	w.pub.health.restFor(captchaRest)
 	add := func(token string) {
 		remotes.Lock()
-		remotes.m[token] = &remote{fx: &firefox{stop: func() {}}, tracker: "pub", site: w.pub.s.Base}
+		remotes.m[token] = &remote{fx: &firefox{stop: func() {}}, tracker: "pub", site: w.pub.s.Base()}
 		remotes.Unlock()
 	}
 	add("tok")
@@ -240,6 +240,10 @@ func TestCaptchaTyped(t *testing.T) {
 	if c := done(owner); c != 400 || !w.pub.health.resting() {
 		t.Fatalf("still asked: %d, resting %v", c, w.pub.health.resting())
 	}
+	page = `<html>Технические работы</html>`
+	if c := done(owner); c != 502 || !w.pub.health.resting() {
+		t.Fatalf("a page that is not the site's: %d, resting %v", c, w.pub.health.resting())
+	}
 	page = `<a href="/help/"></a>`
 	if c := done(owner); c != 200 || w.pub.health.resting() {
 		t.Fatalf("let in: %d, resting %v", c, w.pub.health.resting())
@@ -252,5 +256,105 @@ func TestSiteRoots(t *testing.T) {
 	}
 	if _, err := siteRoots("none.pem"); err == nil {
 		t.Fatal("a missing file must fail")
+	}
+}
+
+// any admin types the code of a site that asks for one, in a browser of their own; other accounts stay the owner's
+func TestAdminTypesCode(t *testing.T) {
+	w := newWorld(t)
+	w.pub.drv = torrentby{}
+	w.pub.own.s = testSession(t, torrentby{}, func(*http.Request) []byte { return []byte(`<a href="/help/"></a>`) })
+	w.pub.s = w.pub.own.s
+	add := func(token, user string) {
+		remotes.Lock()
+		remotes.m[token] = &remote{fx: &firefox{stop: func() {}, exited: make(chan struct{})}, tracker: "pub", user: user, site: w.pub.s.Base()}
+		remotes.Unlock()
+		t.Cleanup(func() { closeRemote(token) })
+	}
+	done := func(ctx context.Context, tracker, token string) int {
+		return serve(w.m.handleRemoteDone, "POST /{tracker}/browser/done", ctx, "POST", "/"+tracker+"/browser/done", `{"token":"`+token+`"}`).Code
+	}
+	add("owners", "")
+	add("boss", "boss")
+	if c := done(w.admin, "pub", "owners"); c != 410 {
+		t.Fatalf("the owner's browser: %d", c)
+	}
+	if !reserveRemote("boss") {
+		t.Fatal("no slot")
+	}
+	releaseRemote("boss")
+	remotes.Lock()
+	kept, closed := remotes.m["owners"] != nil, remotes.m["boss"] == nil
+	remotes.Unlock()
+	if !kept || !closed {
+		t.Fatalf("another start: the owner's kept %v, their own closed %v", kept, closed)
+	}
+	add("boss", "boss")
+	if c := done(w.admin, "pub", "boss"); c != 200 {
+		t.Fatalf("an admin: %d", c)
+	}
+	if c := done(w.anna, "pub", "owners"); c != 403 {
+		t.Fatalf("a viewer: %d", c)
+	}
+	w.pub.drv = w.drv // a public site that asks for none
+	if c := done(w.admin, "pub", "owners"); c != 403 {
+		t.Fatalf("another tracker's shared account: %d", c)
+	}
+}
+
+// requests given up do not hold up the ones after them: a turn too far away is refused at once
+func TestTurnsBounded(t *testing.T) {
+	defer func(d time.Duration) { codeGap = d }(codeGap)
+	codeGap = time.Second
+	w := newWorld(t)
+	w.pub.drv = askingDrv{&captchaDrv{fakeDrv: w.drv}}
+	bg := context.Background()
+	dead, cancel := context.WithCancel(bg)
+	cancel()
+	for range 100 {
+		if err := w.pub.turn(dead); !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	}
+	if !w.pub.turnAt.IsZero() {
+		t.Fatal("a cancelled request took a turn")
+	}
+	w.pub.turnAt = time.Now().Add(5 * time.Second)
+	short, cancel := context.WithTimeout(bg, time.Second)
+	defer cancel()
+	if err := w.pub.turn(short); !errors.Is(err, errBusy) || short.Err() != nil {
+		t.Fatal("past the deadline:", err)
+	}
+	w.pub.turnAt = time.Now().Add(turnWait + time.Second)
+	at := w.pub.turnAt
+	if err := w.pub.turn(bg); !errors.Is(err, errBusy) || w.pub.turnAt != at {
+		t.Fatal("too far:", err)
+	}
+}
+
+// a site that may ask for a code: the file kept here, else the index's magnet; only then is the site asked
+func TestCodeSiteMagnetFirst(t *testing.T) {
+	w := newWorld(t)
+	x, _ := testIndex(t)
+	bg, h := context.Background(), strings.Repeat("ab", 20)
+	x.Upsert(bg, "pub", []Release{{Ref: "1", Title: "Film", InfoHash: h}, {Ref: "2", Title: "Bare"}})
+	w.pub.index = x
+	if d, err := w.pub.download(w.anna, "1"); err != nil || d.Torrent == nil { // any other site: its file, kept
+		t.Fatal(d, err)
+	}
+	w.pub.drv = askingDrv{&captchaDrv{fakeDrv: w.drv}}
+	if d, err := w.pub.download(w.anna, "1"); err != nil || d.Torrent == nil || w.drv.dls != 1 {
+		t.Fatal("the file kept:", d, err, w.drv.dls)
+	}
+	w.pub.files.Drop()
+	dead, cancel := context.WithCancel(w.anna)
+	cancel()
+	for _, ctx := range []context.Context{w.anna, dead} { // the caller's time out too
+		if d, err := w.pub.download(ctx, "1"); err != nil || !strings.Contains(d.Magnet, h) || w.drv.dls != 1 {
+			t.Fatal("the magnet:", d, err, w.drv.dls)
+		}
+	}
+	if d, err := w.pub.download(w.anna, "2"); err != nil || d.Torrent == nil || w.drv.dls != 2 {
+		t.Fatal("no magnet:", d, err, w.drv.dls)
 	}
 }

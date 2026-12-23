@@ -132,3 +132,31 @@ func TestFlood(t *testing.T) {
 		t.Fatal("somebody else not answered")
 	}
 }
+
+// TellAdmins says whether any admin got it
+func TestTellAdmins(t *testing.T) {
+	bg := context.Background()
+	if err := TellAdmins(bg, "x"); !errors.Is(err, ErrOff) {
+		t.Fatal(err)
+	}
+	w := newWorld(t)
+	live.Store(w.m)
+	t.Cleanup(func() { live.Store(nil) })
+	w.linkAs(t, "ann", annTG)
+	n := len(w.bot.to(annTG.ID))
+	if err := TellAdmins(bg, "x"); err == nil {
+		t.Fatal("no admin linked, taken as told")
+	}
+	w.linkAs(t, "boss", bossTG)
+	if err := TellAdmins(bg, "news"); err != nil {
+		t.Fatal(err)
+	}
+	if l := w.bot.to(bossTG.ID); l[len(l)-1].Text != "news" || len(w.bot.to(annTG.ID)) != n {
+		t.Fatal(l)
+	}
+	dead, cancel := context.WithCancel(bg)
+	cancel()
+	if err := TellAdmins(dead, "lost"); err == nil {
+		t.Fatal("not delivered, taken as told")
+	}
+}

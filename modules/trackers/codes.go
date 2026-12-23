@@ -7,6 +7,8 @@ package trackers
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strconv"
 	"time"
 
 	"kino-go/core"
@@ -17,24 +19,30 @@ var codeHere = hasFirefox
 
 const codesKV = "codes/told" // tracker -> the asking (its time) the admins were told of
 
-// masterCodes: which trackers ask the master for a code; a job
+// ownCodeKV: the rest of ours (its end) the admins were told of
+func ownCodeKV(id string) string { return "codes/own/" + id }
+
+// masterCodes: which trackers ask the master for a code, and the admins told of what they were not told yet; a job
 func (m *Module) masterCodes(ctx context.Context) error { return m.askCodes(ctx, m.h.Store()) }
 
 func (m *Module) askCodes(ctx context.Context, store *core.Store) error {
-	mm := theMaster()
-	if mm == nil || !codeHere() { // no browser here to type it in
+	if !codeHere() { // no browser here to type it in
 		return nil
 	}
-	asked, err := mm.Codes(ctx)
-	if err != nil {
-		return nil // an older master, or it is down: Settings shows that
-	}
-	now := map[string]int64{}
-	for _, c := range asked {
-		now[c.Tracker] = c.At
+	now, known := map[string]int64{}, true // no master, or an older one without the call: nothing waits there
+	if mm := theMaster(); mm != nil {
+		asked, err := mm.Codes(ctx)
+		known = err == nil || errors.Is(err, ErrNoCall) // else it is down (Settings shows that): as it was last
+		for _, c := range asked {
+			now[c.Tracker] = c.At
+		}
 	}
 	told := map[string]int64{}
-	if b, ok, _ := store.KV(ctx, codesKV); ok {
+	b, ok, err := store.KV(ctx, codesKV)
+	if err != nil {
+		return err
+	}
+	if ok {
 		json.Unmarshal(b, &told)
 	}
 	changed := false
@@ -43,18 +51,26 @@ func (m *Module) askCodes(ctx context.Context, store *core.Store) error {
 			continue
 		}
 		at := now[t.ID()]
-		if at != 0 && at <= t.codeTyped.Load() { // typed since, the master did not hear it then
+		if !known {
+			at = t.masterCode.Load()
+		} else if at != 0 && at <= t.codeTyped.Load() { // typed since, the master did not hear it then
 			m.codeTyped(ctx, t)
+			at = 0
+		} else {
+			t.masterCode.Store(at)
+		}
+		waits := at != 0 && told[t.ID()] != at
+		// one code for both: told of one asking, they are told of the other too
+		if t.health.resting() && (at == 0 || waits) {
+			if t.tellOwn(ctx) != nil {
+				continue // the bot is off, or no admin linked their Telegram: again the next time
+			}
+		} else if waits && tellAdmins(ctx, t.info.Name+" просит код с картинки у kinoapi, новые раздачи оттуда пока не приходят. "+
+			"Введите код: Настройки → Трекеры → "+t.info.Name+" → «Ввести код с картинки», дальше всё продолжится само.") != nil {
 			continue
 		}
-		t.masterCode.Store(at)
-		if at == 0 || told[t.ID()] == at {
-			continue
-		}
-		told[t.ID()], changed = at, true
-		if !t.health.resting() { // our own asking is told already: one code for both
-			tellAdmins(ctx, t.info.Name+" просит код с картинки у kinoapi, новые раздачи оттуда пока не приходят. "+
-				"Введите код: Настройки → Трекеры → "+t.info.Name+" → «Ввести код с картинки», дальше всё продолжится само.")
+		if waits {
+			told[t.ID()], changed = at, true
 		}
 	}
 	if changed {
@@ -64,16 +80,34 @@ func (m *Module) askCodes(ctx context.Context, store *core.Store) error {
 	return nil
 }
 
+// tellOwn tells the admins that the site asks this server for a code, once a rest; an error: nobody was told
+func (t *Tracker) tellOwn(ctx context.Context) error {
+	t.tellMu.Lock()
+	defer t.tellMu.Unlock()
+	until := t.health.restUntil()
+	if until.IsZero() {
+		return nil // typed meanwhile
+	}
+	st, end := t.own.s.store, strconv.FormatInt(until.Unix(), 10)
+	if b, _, err := st.KV(ctx, ownCodeKV(t.ID())); err != nil || string(b) == end {
+		return err
+	}
+	if err := tellAdmins(ctx, t.info.Name+" просит код с картинки и пока не пускает KinoGo, раздачи берутся из базы. "+
+		"Введите код: Настройки → Трекеры → "+t.info.Name+" → «Ввести код с картинки»."); err != nil {
+		return err
+	}
+	return st.SetKV(ctx, ownCodeKV(t.ID()), []byte(end))
+}
+
 // codeTyped: a person typed the code here (the site lets this address in): the master's walk goes on
 func (m *Module) codeTyped(ctx context.Context, t *Tracker) {
-	mm := theMaster()
-	if mm == nil {
-		return
-	}
-	waited, err := mm.CodeTyped(ctx, t.ID())
-	if err != nil { // masterCodes says it again
-		t.log.Warn("the master not told that the code is typed", "err", err)
-		return
+	waited := false
+	if mm := theMaster(); mm != nil {
+		var err error
+		if waited, err = mm.CodeTyped(ctx, t.ID()); err != nil && !errors.Is(err, ErrNoCall) { // masterCodes says it again
+			t.log.Warn("the master not told that the code is typed", "err", err)
+			return
+		}
 	}
 	t.masterCode.Store(0)
 	if waited {

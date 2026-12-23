@@ -33,15 +33,16 @@ type storedAccount struct {
 	UserAgent string `json:"user_agent,omitempty"` // the browser the cookie came from (a site binds its session to it)
 }
 
-// applyStored lays a stored account (key: the tracker's id, or "id@user") over acc
-func applyStored(ctx context.Context, store *core.Store, key string, acc *Account) {
+// applyStored lays a stored account (key: the tracker's id, or "id@user") over acc; an error: the store was not read
+// (a cancelled request), what is kept there is not known
+func applyStored(ctx context.Context, store *core.Store, key string, acc *Account) error {
 	b, ok, err := store.KV(ctx, accountKey(key))
 	if err != nil || !ok {
-		return
+		return err
 	}
 	var s storedAccount
 	if json.Unmarshal(b, &s) != nil {
-		return
+		return nil
 	}
 	if s.Username != "" {
 		acc.Username = s.Username
@@ -55,6 +56,7 @@ func applyStored(ctx context.Context, store *core.Store, key string, acc *Accoun
 	if s.Cookie != "" {
 		acc.Cookie = s.Cookie
 	}
+	return nil
 }
 
 type accountView struct {
@@ -94,8 +96,8 @@ func (t *Tracker) accountView(ctx context.Context) accountView {
 		Username: acc.Username, PasswordSet: acc.Password != "", CookieSet: acc.Cookie != "", UserAgent: acc.UserAgent,
 		Freeleech: t.info.Freeleech, FLOnly: t.flOnlyFor(ctx), Browser: t.private() && hasFirefox(), Enabled: t.onFor(ctx),
 		Adult: t.Adult(), Healthy: st.Healthy, Error: st.LastError, Own: a != t.own && !t.shared(ctx),
-		Site: t.s.Base.String(), Mirrors: mirrors[t.ID()]}
-	if a == t.own && ownerOrNobody(ctx) && t.mayAskCode() && hasFirefox() {
+		Site: t.s.Base().String(), Mirrors: mirrors[t.ID()]}
+	if a == t.own && t.mayAskCode() && t.mayBrowse(ctx) && hasFirefox() {
 		v.Captcha, v.CaptchaNow = true, t.health.resting() || t.masterCode.Load() != 0
 	}
 	if a == t.own && t.lent(ctx) {
@@ -195,6 +197,13 @@ func (m *Module) handleSetAccount(w http.ResponseWriter, r *http.Request) {
 	v := t.accountView(r.Context())
 	v.Error = "" // saved (and logged in, if it logs in): an older search error is not this answer
 	core.WriteJSON(w, 200, v)
+}
+
+// mayBrowse: ctx's user may open the server's browser for the shared account (t.own): its owner; for a site that asks
+// for a code from a picture any admin (they are told of it; no account is behind it)
+func (t *Tracker) mayBrowse(ctx context.Context) bool {
+	v, owner := ownerOf(ctx)
+	return owner || v.Admin && t.mayAskCode() && !t.private()
 }
 
 func ownerOrNobody(ctx context.Context) bool {

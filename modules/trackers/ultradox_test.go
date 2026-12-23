@@ -98,7 +98,7 @@ func TestRefererOnRedirect(t *testing.T) {
 		return []byte("ok")
 	})
 	s.refererURL = "https://www.google.com/"
-	srv := s.Base.String()
+	srv := s.Base().String()
 	redirect := &http.Client{Transport: s.client.Transport, CheckRedirect: s.client.CheckRedirect}
 	req, _ := http.NewRequest("GET", srv+"start", nil)
 	if _, err := redirect.Do(req); err != nil {

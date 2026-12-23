@@ -34,7 +34,10 @@ func (l *lends) on(ctx context.Context, user string) bool {
 	if v, ok := l.m.Load(user); ok {
 		return v.(bool)
 	}
-	b, ok, _ := l.store.KV(ctx, lendKey(user))
+	b, ok, err := l.store.KV(ctx, lendKey(user))
+	if err != nil {
+		return false // not known (a cancelled request): asked again the next time
+	}
 	on := ok && string(b) == "1"
 	l.m.Store(user, on)
 	return on
@@ -112,7 +115,7 @@ func (m *Module) handleSetLend(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		t.enabled.Delete(v.Name) // their default changes: on while lent
-		if !req.On && !t.mine(core.WithViewer(ctx, v), v.Name).hasAccount() {
+		if a := t.mine(core.WithViewer(ctx, v), v.Name); !req.On && !a.unread && !a.hasAccount() {
 			// taken back: a tracker they switched on with the server's account goes off again (no account to search with)
 			t.own.s.store.DeleteKV(ctx, enabledKey(userKey(t.ID(), v.Name)))
 		}

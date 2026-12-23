@@ -84,7 +84,8 @@ var loginPaths = map[string]string{
 	"kinozal": "login.php", "noname-club": "forum/login.php", "lostfilm": "login", "torrentby": "films/", // the page AsksCode asks
 }
 
-// remoteSide: the account the asking user logs in for (as for a password: theirs, or the shared one by its owner)
+// remoteSide: the account the asking user logs in for (as for a password: theirs, or the shared one by its owner; a
+// code from a picture: any admin)
 func (m *Module) remoteSide(w http.ResponseWriter, r *http.Request) (*Tracker, *acct, bool) {
 	t := m.byID[r.PathValue("tracker")]
 	if t == nil {
@@ -92,19 +93,32 @@ func (m *Module) remoteSide(w http.ResponseWriter, r *http.Request) (*Tracker, *
 		return nil, nil, false
 	}
 	a := t.accountSide(r.Context()) // their own even while the server's is lent
-	if !t.allowed(r.Context()) || guestOf(r.Context()) || (a == t.own && !ownerOrNobody(r.Context())) {
+	if !t.allowed(r.Context()) || guestOf(r.Context()) || (a == t.own && !t.mayBrowse(r.Context())) {
 		core.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "нельзя"})
+		return nil, nil, false
+	}
+	if a.unread {
+		core.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": errUnread.Error()})
 		return nil, nil, false
 	}
 	return t, a, true
 }
 
+// remoteUser: whose browser it is ("" the owner's): the person's, not the account's — admins type a code for one account
+func remoteUser(ctx context.Context) string {
+	v, owner := ownerOf(ctx)
+	if owner {
+		return ""
+	}
+	return v.Name
+}
+
 // remoteOf: the asking user's open browser for this tracker
-func remoteOf(r *http.Request, t *Tracker, a *acct, token string) *remote {
+func remoteOf(r *http.Request, t *Tracker, token string) *remote {
 	remotes.Lock()
 	defer remotes.Unlock()
 	x := remotes.m[token]
-	if x == nil || x.tracker != t.ID() || x.user != a.user {
+	if x == nil || x.tracker != t.ID() || x.user != remoteUser(r.Context()) {
 		return nil
 	}
 	x.seen = time.Now()
@@ -182,17 +196,18 @@ func (m *Module) handleRemoteStart(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	})
-	if !reserveRemote(a.user) {
+	user := remoteUser(r.Context())
+	if !reserveRemote(user) {
 		core.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "браузер сервера сейчас занят — попробуйте через пару минут"})
 		return
 	}
-	defer releaseRemote(a.user)
+	defer releaseRemote(user)
 	ff, ok := serverFirefox()
 	if !ok {
 		core.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": errNoBrowser.Error()})
 		return
 	}
-	site := a.s.Base
+	site := a.s.Base()
 	login := site.String()
 	if p := loginPaths[t.ID()]; p != "" {
 		login = a.s.URL(p)
@@ -210,7 +225,7 @@ func (m *Module) handleRemoteStart(w http.ResponseWriter, r *http.Request) {
 	b := make([]byte, 12)
 	rand.Read(b)
 	token := hex.EncodeToString(b)
-	x := &remote{fx: fx, a: a, tracker: t.ID(), user: a.user, site: site, login: login, seen: time.Now()}
+	x := &remote{fx: fx, a: a, tracker: t.ID(), user: user, site: site, login: login, seen: time.Now()}
 	remotes.Lock()
 	remotes.m[token] = x
 	remotes.Unlock()
@@ -224,12 +239,12 @@ func (m *Module) handleRemoteStart(w http.ResponseWriter, r *http.Request) {
 			if life.Err() != nil {
 				why = "its time ran out"
 			}
-			t.log.Info("the login browser closed", "user", a.user, "why", why)
+			t.log.Info("the login browser closed", "user", user, "why", why)
 		}
 		closeRemote(token)
 	}()
 	go x.watchSite()
-	t.log.Info("a browser for a login opened", "user", a.user)
+	t.log.Info("a browser for a login opened", "user", user)
 	core.WriteJSON(w, 200, map[string]any{"token": token, "width": remoteW, "height": remoteH})
 }
 
@@ -285,11 +300,11 @@ func (x *remote) watchSite() {
 }
 
 func (m *Module) handleRemoteFrame(w http.ResponseWriter, r *http.Request) {
-	t, a, ok := m.remoteSide(w, r)
+	t, _, ok := m.remoteSide(w, r)
 	if !ok {
 		return
 	}
-	x := remoteOf(r, t, a, r.URL.Query().Get("token"))
+	x := remoteOf(r, t, r.URL.Query().Get("token"))
 	if x == nil {
 		http.Error(w, "закрыт", http.StatusGone)
 		return
@@ -343,11 +358,11 @@ func (x *remote) loggedIn(ctx context.Context) ([]*http.Cookie, bool) {
 }
 
 func (m *Module) handleRemoteState(w http.ResponseWriter, r *http.Request) {
-	t, a, ok := m.remoteSide(w, r)
+	t, _, ok := m.remoteSide(w, r)
 	if !ok {
 		return
 	}
-	x := remoteOf(r, t, a, r.URL.Query().Get("token"))
+	x := remoteOf(r, t, r.URL.Query().Get("token"))
 	if x == nil {
 		core.WriteJSON(w, http.StatusGone, map[string]string{"error": "браузер закрыт"})
 		return
@@ -365,7 +380,7 @@ func (m *Module) handleRemoteState(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Module) handleRemoteInput(w http.ResponseWriter, r *http.Request) {
-	t, a, ok := m.remoteSide(w, r)
+	t, _, ok := m.remoteSide(w, r)
 	if !ok {
 		return
 	}
@@ -382,7 +397,7 @@ func (m *Module) handleRemoteInput(w http.ResponseWriter, r *http.Request) {
 		core.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
-	x := remoteOf(r, t, a, req.Token)
+	x := remoteOf(r, t, req.Token)
 	if x == nil {
 		core.WriteJSON(w, http.StatusGone, map[string]string{"error": "браузер закрыт"})
 		return
@@ -451,7 +466,7 @@ func (m *Module) handleRemoteDone(w http.ResponseWriter, r *http.Request) {
 		Force bool // the person says they are in: the session kept though the page shows no sign we know
 	}
 	json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&req)
-	x := remoteOf(r, t, a, req.Token)
+	x := remoteOf(r, t, req.Token)
 	if x == nil {
 		core.WriteJSON(w, http.StatusGone, map[string]string{"error": "браузер закрыт — откройте снова"})
 		return
@@ -471,7 +486,7 @@ func (m *Module) handleRemoteDone(w http.ResponseWriter, r *http.Request) {
 		closeRemote(req.Token)
 		t.health.reset()
 		t.noteTyped()
-		t.log.Info("the code typed in the server's browser: the rest ended", "user", a.user)
+		t.log.Info("the code typed in the server's browser: the rest ended", "user", x.user)
 		m.codeTyped(ctx, t)
 		core.WriteJSON(w, 200, t.accountView(r.Context()))
 		return
@@ -505,13 +520,13 @@ func (m *Module) handleRemoteDone(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Module) handleRemoteClose(w http.ResponseWriter, r *http.Request) {
-	t, a, ok := m.remoteSide(w, r)
+	t, _, ok := m.remoteSide(w, r)
 	if !ok {
 		return
 	}
 	var req struct{ Token string }
 	json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&req)
-	if remoteOf(r, t, a, req.Token) != nil {
+	if remoteOf(r, t, req.Token) != nil {
 		closeRemote(req.Token)
 	}
 	core.WriteJSON(w, 200, map[string]any{})
