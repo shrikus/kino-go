@@ -255,6 +255,16 @@ func (x *Index) Title(ctx context.Context, tracker, ref string) string {
 	return t
 }
 
+// Magnet: a release's magnet as the index has it (made of its info hash when it keeps only that), "" when neither
+func (x *Index) Magnet(ctx context.Context, tracker, ref string) string {
+	var magnet, hash string
+	x.db.QueryRowContext(ctx, `SELECT magnet, infohash FROM trackers_releases WHERE tracker = ? AND ref = ?`, tracker, ref).Scan(&magnet, &hash)
+	if magnet == "" && hash != "" {
+		magnet = "magnet:?xt=urn:btih:" + strings.ToLower(hash)
+	}
+	return magnet
+}
+
 func (x *Index) Count(ctx context.Context, tracker string) int {
 	var n int
 	x.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM trackers_releases WHERE tracker = ?`, tracker).Scan(&n)

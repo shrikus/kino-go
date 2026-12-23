@@ -344,11 +344,21 @@ func (t *Tracker) download(ctx context.Context, ref string) (*Download, error) {
 			return []byte(d.Magnet), nil
 		}
 		if !bytes.HasPrefix(d.Torrent, []byte("d")) {
+			t.log.Warn("download: not a torrent file", "ref", ref, "bytes", len(d.Torrent))
 			return nil, fmt.Errorf("download %s: not a torrent file", ref)
 		}
 		return d.Torrent, nil
 	})
 	if err != nil {
+		// the site gives no file (the release removed there, the site down or resting): its peers may still be there, and
+		// the magnet finds them. Not kept in the cache: the file is asked for again the next time. A private tracker's
+		// torrent works only with its own file.
+		if t.index != nil && !t.private() && ctx.Err() == nil {
+			if m := t.index.Magnet(ctx, t.info.ID, ref); m != "" {
+				t.log.Info("no file from the site, the magnet instead", "ref", ref, "err", err)
+				return &Download{Magnet: m}, nil
+			}
+		}
 		return nil, err
 	}
 	if bytes.HasPrefix(data, []byte("magnet:")) {
