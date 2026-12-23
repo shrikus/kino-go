@@ -1,0 +1,8 @@
+#!/bin/sh
+# ffprobe as TorrServer runs it (docker-compose.yml puts this before the real one). A torrent's "film" may be a playlist
+# (HLS, DASH, concat, SDP…), and ffprobe would call every address in it from inside the server's network. Only files that
+# hold their own content are opened, over the plain http TorrServer gives them by; other protocols are closed too.
+formats=matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi,mpegts,mpeg,mpegvideo,m4v,h264,hevc,vvc,av1,obu,ivf,vc1,flv,asf,ogg,rm,nut,nsv,mxf,wtv,dv
+formats=$formats,mp3,aac,ac3,eac3,ac4,dts,dtshd,truehd,mlp,flac,wav,w64,aiff,caf,au,ape,wv,tta,tak,dsf,iff,amr,mpc,mpc8
+formats=$formats,srt,ass,webvtt,sami,subviewer,microdvd,mpl2,stl,sup
+exec /usr/bin/ffprobe -format_whitelist "$formats" -protocol_whitelist http,tcp "$@"

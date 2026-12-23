@@ -4,8 +4,15 @@
 # TorrServer наружу не выходит: у него открыт только порт для пиров. Не публикуйте его порт 8090. Пароль (TS_PASS) знает
 # только шлюз: без него раздача с хитрым адресом трекера могла бы заставить TorrServer выключить самого себя.
 name: ts-node
+
+# чего ни одной из программ не нужно: взломанной останется меньше
+x-hardening: &hardening
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [NET_RAW, MKNOD, SYS_CHROOT, AUDIT_WRITE, SETFCAP]
+
 services:
   torrserver:
+    <<: *hardening
     image: ghcr.io/yourok/torrserver:${TORRSERVER_VERSION:-MatriX.152}
     restart: unless-stopped
     environment:
@@ -17,6 +24,8 @@ services:
     volumes:
       - ts-config:/opt/ts/config
       - ts-cache:/opt/ts/cache
+      # TorrServer берёт ffprobe из PATH, эта папка в нём раньше /usr/bin
+      - ./ffprobe:/usr/local/bin/ffprobe:ro
     configs:
       - source: ts-accounts
         target: /opt/ts/config/accs.db
@@ -27,12 +36,15 @@ services:
       - "${PEERS_PORT:-32000}:${PEERS_PORT:-32000}/udp"
 
   gate:
+    <<: *hardening
+    cap_drop: [ALL]
     image: ts-gate:local
     build:
       context: ../..
       dockerfile: install/ts-node/Dockerfile
     restart: unless-stopped
     environment:
+      GOMEMLIMIT: 400MiB
       KINO_URL: ${KINO_URL:?}
       KINO_KEY: ${KINO_KEY:?}
       TS_URL: http://torrserver:8090
@@ -46,14 +58,15 @@ services:
     depends_on: [torrserver]
 
   caddy:
+    <<: *hardening
     image: caddy:2-alpine
     restart: unless-stopped
     configs:
       - source: caddyfile
         target: /etc/caddy/Caddyfile
     ports:
-      - "80:80"
-      - "443:443"
+      - "${LISTEN_IP:+${LISTEN_IP}:}80:80" # LISTEN_IP не задан — все адреса, и IPv6 тоже
+      - "${LISTEN_IP:+${LISTEN_IP}:}443:443"
     volumes:
       - caddy-data:/data
     networks: [inside]
@@ -61,7 +74,7 @@ services:
 
 networks:
   inside:
-    enable_ipv6: ${IPV6:-false} # без него зрители по IPv6 приходят к шлюзу под одним адресом: не давайте тогда имени AAAA
+    enable_ipv6: ${IPV6:-false} # без него зрители по IPv6 приходят к шлюзу под одним адресом: тогда LISTEN_IP=0.0.0.0
 
 configs:
   ts-accounts:
