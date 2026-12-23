@@ -110,7 +110,7 @@ var page = template.Must(template.New("page").Parse(`<!doctype html>
     <a class="btn" href="/rent/pay?days={{.Days}}&amp;by=crypto">Оплатить криптовалютой</a>
     {{if $.Bot}}<a class="btn btn--quiet" href="https://t.me/{{$.Bot}}?start=rent">Звёздами Telegram: {{.Stars}} ⭐</a>{{end}}
   </section></div>
-  <p class="lead">Оплачивая, вы принимаете <a href="/rent/terms">пользовательское соглашение</a> и <a href="/rent/privacy">политику конфиденциальности</a>. <a href="/rent">Другие тарифы</a></p>{{end}}
+  <p class="lead">Оплачивая, вы принимаете <a href="/rent/terms" target="_blank" rel="noopener">пользовательское соглашение</a> и <a href="/rent/privacy" target="_blank" rel="noopener">политику конфиденциальности</a>. <a href="/rent">Другие тарифы</a></p>{{end}}
   {{if .Shop}}<div class="buy">
     {{if .Bot}}<a class="btn" href="https://t.me/{{.Bot}}?start=rent">Купить в Telegram</a>{{end}}
     <a class="btn btn--quiet" href="/">Войти и купить на сайте</a>
@@ -128,8 +128,8 @@ var page = template.Must(template.New("page").Parse(`<!doctype html>
 <footer class="wrap foot">
   <a href="/apps">Приложения и TorrServer</a>
   <a href="/rent">Аренда TorrServer</a>
-  <a href="/rent/terms">Пользовательское соглашение</a>
-  <a href="/rent/privacy">Политика конфиденциальности</a>
+  <a href="/rent/terms" target="_blank" rel="noopener">Пользовательское соглашение</a>
+  <a href="/rent/privacy" target="_blank" rel="noopener">Политика конфиденциальности</a>
   {{if .Bot}}<a href="https://t.me/{{.Bot}}?start=support">Поддержка</a>{{end}}
 </footer>
 </body>

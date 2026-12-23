@@ -121,8 +121,8 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
               {inBrowser && rent ? (
                 <nav class="login__docs" aria-label="Аренда TorrServer">
                   <a href="/rent">Аренда TorrServer</a>
-                  <a href="/rent/terms">Пользовательское соглашение</a>
-                  <a href="/rent/privacy">Политика конфиденциальности</a>
+                  <a href="/rent/terms" target="_blank" rel="noopener">Пользовательское соглашение</a>
+                  <a href="/rent/privacy" target="_blank" rel="noopener">Политика конфиденциальности</a>
                   <a href="/rent#support">Поддержка</a>
                 </nav>
               ) : null}
