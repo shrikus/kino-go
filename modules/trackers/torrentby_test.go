@@ -2,13 +2,18 @@ package trackers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"kino-go/core"
 )
 
 func tbyTestRow(n int, date, id, hash string, xl int64, title string, seeds int) string {
@@ -120,6 +125,90 @@ func (d *captchaDrv) Search(context.Context, *Session, Query) ([]Release, error)
 	d.asked.Add(1)
 	return nil, errCaptcha
 }
+
+// a site that may ask for a code: a card's two titles are not asked at once, and the second not at all once the first
+// met the code's page
+func TestCodeSiteTurns(t *testing.T) {
+	defer func(d time.Duration) { codeGap = d }(codeGap)
+	codeGap = 60 * time.Millisecond
+	w := newWorld(t)
+	bg := context.Background()
+	if err := w.pub.turn(bg); err != nil || !w.pub.turnAt.IsZero() {
+		t.Fatal("another site is not held back", err)
+	}
+	drv := &captchaDrv{fakeDrv: w.drv}
+	w.pub.drv = askingDrv{drv}
+	start := time.Now()
+	for range 3 {
+		if err := w.pub.turn(bg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if d := time.Since(start); d < 2*codeGap {
+		t.Fatalf("three requests in %s", d)
+	}
+	var wg sync.WaitGroup
+	for _, q := range []string{"дюна", "dune"} {
+		wg.Add(1)
+		go func() { defer wg.Done(); w.pub.query(w.anna, q, nil) }()
+	}
+	wg.Wait()
+	if n := drv.asked.Load(); n != 1 {
+		t.Fatalf("asked %d times", n)
+	}
+}
+
+type countsMaster struct{ Master }
+
+func (countsMaster) Search(context.Context, string, string, int) (json.RawMessage, error) {
+	return json.RawMessage(`[]`), nil
+}
+func (countsMaster) Counts(context.Context) (map[string]int, error) {
+	return map[string]int{"pub": 9}, nil
+}
+
+// a site that may ask for a code, its releases in the master: the index answers, no live search behind it
+func TestCodeSiteIndexOnly(t *testing.T) {
+	w := newWorld(t)
+	db, err := core.OpenDB(filepath.Join(t.TempDir(), "i.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if w.pub.index, err = openIndex(db); err != nil {
+		t.Fatal(err)
+	}
+	w.pub.indexOn = true
+	drv := &captchaDrv{fakeDrv: w.drv}
+	w.pub.drv = askingDrv{drv}
+	SetMaster(countsMaster{})
+	reset := func(n map[string]int, at time.Time) {
+		masterCounts.Lock()
+		masterCounts.n, masterCounts.at = n, at
+		masterCounts.Unlock()
+	}
+	reset(map[string]int{"pub": 9}, time.Now())
+	defer func() { SetMaster(nil); reset(nil, time.Time{}) }()
+	if _, ok := w.pub.fromIndex(w.anna, "дюна", nil); !ok {
+		t.Fatal("the index does not answer")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := drv.asked.Load(); n != 0 {
+		t.Fatalf("asked the site %d times", n)
+	}
+	reset(map[string]int{}, time.Now()) // the master has none of it: searched live behind, as any site
+	w.pub.fromIndex(w.anna, "дюна", nil)
+	for i := 0; i < 100 && drv.asked.Load() == 0; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if drv.asked.Load() != 1 {
+		t.Fatal("not searched live")
+	}
+}
+
+type askingDrv struct{ *captchaDrv }
+
+func (askingDrv) AsksCode(context.Context, *Session) (bool, error) { return true, nil }
 
 // the code typed by an admin in the server's browser: "done" ends the rest only once the site lets the server in
 func TestCaptchaTyped(t *testing.T) {

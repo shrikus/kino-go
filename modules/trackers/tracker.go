@@ -67,6 +67,10 @@ type Tracker struct {
 
 	dlSecret []byte // signs a guest's links to this tracker's files (public trackers: dlSig)
 
+	// a site that may ask for a code (codeAsker): its requests one after another, codeGap apart
+	turnMu sync.Mutex
+	turnAt time.Time // when the next one may go
+
 	// failover: the last time another address was looked for (sites.go), once in 10 minutes at most
 	failMu sync.Mutex
 	failAt time.Time
@@ -209,6 +213,11 @@ func (t *Tracker) fromIndex(ctx context.Context, text string, cats []int) ([]Rel
 		t.log.Warn("index search, searching live", "query", text, "err", err)
 		return nil, false
 	}
+	if n, known := counts(t.info.ID); t.mayAskCode() && known && n > 0 {
+		// the master walks it: its releases are here already, and every search spared is one less for the site to
+		// suspect. A title the index has nothing of is still searched live (watch: no match).
+		return rels, true
+	}
 	go func() {
 		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
 		defer cancel()
@@ -267,10 +276,39 @@ func (t *Tracker) captcha() {
 	}
 }
 
+// codeGap: between two requests to a site that may ask for a code. A card's search is two at once (the Russian title
+// and the original one): torrent.by asked for a code on such pairs.
+var codeGap = 4 * time.Second
+
+// turn waits for this request's turn, on a site that may ask for a code; errCaptcha while the site rests
+func (t *Tracker) turn(ctx context.Context) error {
+	if t.mayAskCode() {
+		t.turnMu.Lock()
+		at := time.Now()
+		if t.turnAt.After(at) {
+			at = t.turnAt
+		}
+		t.turnAt = at.Add(codeGap)
+		t.turnMu.Unlock()
+		select {
+		case <-time.After(time.Until(at)):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if t.health.resting() { // asked last: the request before may have met the code's page
+		return errCaptcha
+	}
+	return nil
+}
+
 // fetch searches the site as side a
 func (t *Tracker) fetch(ctx context.Context, a *acct, q Query, shared bool) ([]Release, error) {
 	if t.health.resting() {
 		return nil, errCaptcha
+	}
+	if err := t.turn(ctx); err != nil {
+		return nil, err
 	}
 	start := time.Now()
 	rels, err := withLogin(ctx, t, a, func() ([]Release, error) { return t.drv.Search(ctx, a.s, q) })
@@ -331,6 +369,9 @@ func (t *Tracker) download(ctx context.Context, ref string) (*Download, error) {
 	data, _, err := t.files.Get(ctx, key, t.dlPol, func(ctx context.Context) ([]byte, error) {
 		if t.health.resting() {
 			return nil, errCaptcha
+		}
+		if err := t.turn(ctx); err != nil {
+			return nil, err
 		}
 		d, err := withLogin(ctx, t, a, func() (*Download, error) { return t.drv.Download(ctx, a.s, ref) })
 		if errors.Is(err, errCaptcha) {
