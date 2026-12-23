@@ -4,9 +4,11 @@ package trackers
 // (?page=N from 0), each row with its magnet (the exact size in it), the date ("Сегодня", "Вчера", "2026-12-11"),
 // size and peers; search (search/?search=) gives the same rows with no section. Every page starts with a short table
 // of releases that need seeding (the same on all pages): skipped. The .torrent is d/?id=<id>, no account needed.
+// An address it suspects gets a page asking for a code from a picture instead (a 200 with no rows): errCaptcha.
 // The site serves its certificate without the intermediate that signed it: certs/lencr-y.pem is trusted for it.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"html"
@@ -38,16 +40,17 @@ var tbyCats = []Cat{
 var tbyNewest = []string{"films", "movies", "serials", "series", "cartoons", "anime"}
 
 var (
-	tbyRow    = regexp.MustCompile(`(?s)<tr class="ttable_col\d">(.*?)</tr>`)
-	tbyDate   = regexp.MustCompile(`<td style="white-space:nowrap;text-align:center;">\s*([^<]+?)\s*</td>`)
-	tbyMagnet = regexp.MustCompile(`<a class="magnet" href="(magnet:\?xt=urn:btih:[^"]+)"`)
-	tbyTitle  = regexp.MustCompile(`<a name="search_select"[^>]*href="/((\d+)/[^"]*)">([^<]+)</a>`)
-	tbySize   = regexp.MustCompile(`<td style="white-space:nowrap;">([\d.,]+\s*[KMGT]?B)</td>`)
-	tbySeeds  = regexp.MustCompile(`<font color="green">&uarr;\s*(\d+)`)
-	tbyPeers  = regexp.MustCompile(`<font color="red">&darr;\s*(\d+)`)
-	tbyXL     = regexp.MustCompile(`[?&]xl=(\d+)`)
-	tbyHelp   = regexp.MustCompile(`(?s)<h2><a href="/help/">.*?</table>`)
-	tbyDay    = regexp.MustCompile(`^(\d{4})-(\d{2})-(\d{2})$`)
+	tbyRow     = regexp.MustCompile(`(?s)<tr class="ttable_col\d">(.*?)</tr>`)
+	tbyDate    = regexp.MustCompile(`<td style="white-space:nowrap;text-align:center;">\s*([^<]+?)\s*</td>`)
+	tbyMagnet  = regexp.MustCompile(`<a class="magnet" href="(magnet:\?xt=urn:btih:[^"]+)"`)
+	tbyTitle   = regexp.MustCompile(`<a name="search_select"[^>]*href="/((\d+)/[^"]*)">([^<]+)</a>`)
+	tbySize    = regexp.MustCompile(`<td style="white-space:nowrap;">([\d.,]+\s*[KMGT]?B)</td>`)
+	tbySeeds   = regexp.MustCompile(`<font color="green">&uarr;\s*(\d+)`)
+	tbyPeers   = regexp.MustCompile(`<font color="red">&darr;\s*(\d+)`)
+	tbyXL      = regexp.MustCompile(`[?&]xl=(\d+)`)
+	tbyHelp    = regexp.MustCompile(`(?s)<h2><a href="/help/">.*?</table>`)
+	tbyCaptcha = regexp.MustCompile(`(?i)подозрительные\s+запросы|проверочный\s+код`)
+	tbyDay     = regexp.MustCompile(`^(\d{4})-(\d{2})-(\d{2})$`)
 )
 
 // tbyDate: "Сегодня", "Вчера", "2026-12-11" (the site's day: Minsk's, as Moscow's)
@@ -65,6 +68,12 @@ func tbyParseDate(s string, now time.Time) time.Time {
 		return time.Date(atoi(m[1]), time.Month(atoi(m[2])), atoi(m[3]), 0, 0, 0, 0, msk)
 	}
 	return time.Time{}
+}
+
+// tbyAsksCode: the page is the one asking for a code (any other has the help table, a search with no results too: the
+// words searched for are not taken for it)
+func tbyAsksCode(body []byte) bool {
+	return !bytes.Contains(body, []byte(`href="/help/"`)) && tbyCaptcha.Match(body)
 }
 
 // tbyRows: the releases of a list or search page (the table of releases that need seeding left out)
@@ -117,6 +126,9 @@ func (d torrentby) Search(ctx context.Context, s *Session, q Query) ([]Release, 
 	if err != nil {
 		return nil, err
 	}
+	if tbyAsksCode(p.Body) {
+		return nil, errCaptcha
+	}
 	return tbyRows(s, p.Body, ""), nil
 }
 
@@ -132,6 +144,9 @@ func (torrentby) List(ctx context.Context, s *Session, listing, cursor string) (
 	if err != nil {
 		return nil, "", err
 	}
+	if tbyAsksCode(p.Body) {
+		return nil, "", errCaptcha
+	}
 	rels := tbyRows(s, p.Body, listing)
 	if len(rels) == 0 {
 		return nil, "", nil
@@ -145,6 +160,9 @@ func (torrentby) Download(ctx context.Context, s *Session, ref string) (*Downloa
 	data, _, err := s.Fetch(ctx, "d/?id="+url.QueryEscape(ref))
 	if err != nil {
 		return nil, err
+	}
+	if tbyAsksCode(data) {
+		return nil, errCaptcha
 	}
 	if len(data) == 0 || data[0] != 'd' {
 		return nil, errNotTorrent

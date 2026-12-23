@@ -25,6 +25,7 @@ type savedHealth struct {
 	LastCount int       `json:"last_results,omitempty"`
 	Searches  int64     `json:"searches,omitempty"`
 	Errors    int64     `json:"errors,omitempty"`
+	Rest      time.Time `json:"rest,omitzero"`
 }
 
 // take: the health to save, when it changed since the last take
@@ -36,13 +37,16 @@ func (h *health) take() (savedHealth, bool) {
 	}
 	h.dirty = false
 	return savedHealth{LastOK: h.lastOK, LastErrAt: h.lastErrAt, LastErr: h.lastErr, Fails: h.fails, LastMs: h.lastMs,
-		LastCount: h.lastCount, Searches: h.searches, Errors: h.errors}, true
+		LastCount: h.lastCount, Searches: h.searches, Errors: h.errors, Rest: h.rest}, true
 }
 
 // restore: the saved health as the server starts (a search already made since keeps its own)
 func (h *health) restore(s savedHealth) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if s.Rest.After(h.rest) {
+		h.rest = s.Rest
+	}
 	if h.searches > 0 {
 		return
 	}

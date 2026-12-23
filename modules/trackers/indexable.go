@@ -12,13 +12,13 @@ import (
 	"time"
 )
 
-// nonVideoTitle: a title that is plainly no film: e-books, audio books, music, software. MP3 is often typed in
+// nonVideoTitle: a title that is plainly no film: e-books, comics, audio books, music, software. MP3 is often typed in
 // Cyrillic (МР3); Go's \b knows only ASCII letters, so the word's edges are spelled out.
-var nonVideoTitle = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])(?:fb2|epub|pdf|djvu|mobi|azw3|[mм][pр]3|flac|ape|alac|m4b|wav|aiff?|dsd|dsf|dff|ogg)(?:[^\p{L}\p{N}_]|$)|аудиокниг|дискографи|discography`)
+var nonVideoTitle = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])(?:fb2|epub|pdf|djvu|mobi|azw3|[mм][pр]3|flac|ape|alac|m4b|cbr|cbz|wav|aiff?|dsd|dsf|dff|ogg)(?:[^\p{L}\p{N}_]|$)|аудиокниг|дискографи|discography`)
 
 // gameTitle: a game or a program, whatever section it came in (SeleZen guesses a film of any title): "(2024) PC",
-// "/ 2024 / PC", "RePack от …", "[v 1.2 + DLCs]"
-var gameTitle = regexp.MustCompile(`(?i)(?:\(\d{4}(?:-\d{4})?\)|/\s*\d{4}\s*/)\s*(?:\[[^\]]*\]\s*)?PC(?:[\s|/,]|$)|\b(?:RePack|Portable)\s+(?:от|by)\s|\[v\s?\d[^\]]*\+\s*DLC`)
+// "(2012) XBOX360", "/ 2024 / PC", "RePack от …", "[v 1.2 + DLCs]"
+var gameTitle = regexp.MustCompile(`(?i)(?:\(\d{4}(?:-\d{4})?\)|/\s*\d{4}\s*/)\s*(?:\[[^\]]*\]\s*)?(?:PC|Xbox(?:\s?(?:360|One|Series))?|PS\s?[1-5]|PS\s?Vita|PlayStation(?:\s?\d)?|(?:Nintendo\s)?(?:Switch|Wii(?:\sU)?))(?:[\s|/,]|$)|\b(?:RePack|Portable)\s+(?:от|by)\s|\[v\s?\d[^\]]*\+\s*DLC`)
 
 // families: the Newznab families the tracker indexes (2 films, 5 TV; 6 an adult tracker's)
 func (t *Tracker) families() map[int]bool {
@@ -113,7 +113,7 @@ func (m *Module) purge(ctx context.Context) (int, error) {
 		for rows.Next() {
 			var id int64
 			var title string
-			if rows.Scan(&id, &title) == nil && nonVideoTitle.MatchString(title) {
+			if rows.Scan(&id, &title) == nil && !t.keeps(fam, "", title) {
 				ids = append(ids, id)
 			}
 		}

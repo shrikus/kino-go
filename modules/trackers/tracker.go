@@ -235,13 +235,34 @@ func (t *Tracker) cached(ctx context.Context, key string, q Query, a, then *acct
 	})
 }
 
+// errCaptcha: the site asks this server's address for a code from a picture, one a person types
+var errCaptcha = errors.New("captcha: the site asks for a code from a picture")
+
+// captchaRest: how long a site that asked for a code is left alone (searches go by the index meanwhile)
+const captchaRest = 24 * time.Hour
+
+// captcha notes the site's asking for a code: the tracker rests from now
+func (t *Tracker) captcha() {
+	if t.health.restFor(captchaRest) {
+		t.log.Warn("captcha: the site asks for a code from a picture, not asked for a day", "until", time.Now().Add(captchaRest).Format(time.DateTime))
+	}
+}
+
 // fetch searches the site as side a
 func (t *Tracker) fetch(ctx context.Context, a *acct, q Query, shared bool) ([]Release, error) {
+	if t.health.resting() {
+		return nil, errCaptcha
+	}
 	start := time.Now()
 	rels, err := withLogin(ctx, t, a, func() ([]Release, error) { return t.drv.Search(ctx, a.s, q) })
 	if errors.Is(err, ErrSolving) {
 		t.log.Info("search skipped: Cloudflare challenge being solved", "query", q.Text, "user", a.user)
 		return nil, err // the site is up: not its failure (no failover)
+	}
+	if errors.Is(err, errCaptcha) {
+		t.health.record(err, time.Since(start), 0)
+		t.captcha()
+		return nil, err // the site is up and knows our address: no failover
 	}
 	if a == t.own {
 		t.health.record(err, time.Since(start), len(rels))
@@ -289,7 +310,13 @@ func (t *Tracker) download(ctx context.Context, ref string) (*Download, error) {
 		key += "@" + a.user // last: dropCached finds a user's files by it
 	}
 	data, _, err := t.files.Get(ctx, key, t.dlPol, func(ctx context.Context) ([]byte, error) {
+		if t.health.resting() {
+			return nil, errCaptcha
+		}
 		d, err := withLogin(ctx, t, a, func() (*Download, error) { return t.drv.Download(ctx, a.s, ref) })
+		if errors.Is(err, errCaptcha) {
+			t.captcha()
+		}
 		if err != nil {
 			t.log.Warn("download failed", "ref", ref, "err", err)
 			return nil, err
@@ -494,8 +521,9 @@ type health struct {
 	lastCount int
 	searches  int64
 	errors    int64
-	login     string // "" | ok | failed: ...
-	dirty     bool   // changed since it was last saved (health_store.go)
+	login     string    // "" | ok | failed: ...
+	rest      time.Time // not asked until then: the site wants a code from a picture
+	dirty     bool      // changed since it was last saved (health_store.go)
 }
 
 type HealthState struct {
@@ -508,6 +536,7 @@ type HealthState struct {
 	LastError string    `json:"last_error,omitempty"`
 	LastErrAt time.Time `json:"last_error_at,omitzero"`
 	Fails     int       `json:"consecutive_fails"`
+	RestUntil time.Time `json:"rest_until,omitzero"` // the site asked for a code: left alone until then
 	LastMs    int64     `json:"last_ms"`
 	LastCount int       `json:"last_results"`
 	Searches  int64     `json:"searches"`
@@ -551,8 +580,25 @@ func (h *health) loginFailed(err error) {
 // reset: a fresh start (another address of the site)
 func (h *health) reset() {
 	h.mu.Lock()
-	h.fails, h.lastErr, h.login = 0, "", ""
+	h.fails, h.lastErr, h.login, h.rest, h.dirty = 0, "", "", time.Time{}, true
 	h.mu.Unlock()
+}
+
+// restFor leaves the site alone for d from now; false when it already is
+func (h *health) restFor(d time.Duration) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if time.Now().Before(h.rest) {
+		return false
+	}
+	h.rest, h.dirty = time.Now().Add(d), true
+	return true
+}
+
+func (h *health) resting() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return time.Now().Before(h.rest)
 }
 
 // failing: failures in a row now
@@ -572,9 +618,13 @@ func (h *health) healthy() bool {
 func (h *health) state(t *Tracker) HealthState {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return HealthState{
+	st := HealthState{
 		ID: t.info.ID, Name: t.info.Name, Site: t.s.Base.String(), Tags: t.tags, Healthy: h.fails < 3,
 		LastOK: h.lastOK, LastError: h.lastErr, LastErrAt: h.lastErrAt, Fails: h.fails, LastMs: h.lastMs,
 		LastCount: h.lastCount, Searches: h.searches, Errors: h.errors, Login: h.login, Enabled: t.On(),
 	}
+	if time.Now().Before(h.rest) {
+		st.RestUntil = h.rest
+	}
+	return st
 }

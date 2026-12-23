@@ -328,6 +328,7 @@ function CatalogTable({ c, master }: { c: Awaited<ReturnType<typeof api.kinodbSt
 // trackerError: a tracker's error as a viewer reads it (the server's own words stay in the tooltip)
 function trackerError(e: string): string {
   const l = e.toLowerCase()
+  if (/captcha: the site/.test(l)) return 'сайт просит код с картинки: сутки ищем только по базе'
   if (/connection reset|broken pipe|eof\b/.test(l)) return 'сайт оборвал соединение'
   if (/timeout|deadline exceeded/.test(l)) return 'сайт не ответил вовремя'
   if (/no such host|server misbehaving/.test(l)) return 'адрес сайта не находится (DNS)'
@@ -344,6 +345,7 @@ function trackerError(e: string): string {
 // trackerState: works · fails now and then (1–2 in a row) · does not answer (3+) · not asked yet
 function trackerState(t: any): [string, string] {
   const fails = t.consecutive_fails || 0
+  if (t.rest_until && Date.parse(t.rest_until) > Date.now()) return ['на паузе', 'warn']
   if (fails >= 3) return ['не отвечает', 'bad']
   if (fails > 0) return ['сбоит', 'warn']
   if (!t.last_ok && !t.searches) return ['ещё не спрашивали', 'muted']

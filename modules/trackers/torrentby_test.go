@@ -2,9 +2,11 @@ package trackers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -53,6 +55,70 @@ func TestTorrentByRows(t *testing.T) {
 	if err != nil || len(d.Torrent) == 0 {
 		t.Fatalf("download: %v", err)
 	}
+}
+
+func TestTorrentByCaptcha(t *testing.T) {
+	page := `<p>С вашего IP адреса поступают подозрительные запросы.</p>Введите проверочный код:`
+	drv, bg := torrentby{}, context.Background()
+	s := testSession(t, drv, func(*http.Request) []byte { return []byte(page) })
+	if _, _, err := drv.List(bg, s, "films", ""); !errors.Is(err, errCaptcha) {
+		t.Fatalf("list: %v", err)
+	}
+	for _, q := range []string{"", "Дюна"} {
+		if _, err := drv.Search(bg, s, Query{Text: q}); !errors.Is(err, errCaptcha) {
+			t.Fatalf("search %q: %v", q, err)
+		}
+	}
+	if _, err := drv.Download(bg, s, "1"); !errors.Is(err, errCaptcha) {
+		t.Fatalf("download: %v", err)
+	}
+	// nothing found, the words searched for on the page: no captcha
+	page = `<h2><a href="/help/">Раздачи требующие поддержки</a></h2><table></table>Введите проверочный код`
+	if rels, err := drv.Search(bg, s, Query{Text: "Введите проверочный код"}); err != nil || len(rels) != 0 {
+		t.Fatalf("empty: %v %d", err, len(rels))
+	}
+}
+
+func TestCaptchaRests(t *testing.T) {
+	w := newWorld(t)
+	drv := &captchaDrv{fakeDrv: w.drv}
+	w.pub.drv = drv
+	for _, q := range []string{"one", "two"} { // the second is not asked of the site
+		if _, _, err := w.pub.query(w.anna, q, nil); !errors.Is(err, errCaptcha) {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if _, err := w.pub.download(w.anna, "7"); !errors.Is(err, errCaptcha) || w.drv.dls != 0 {
+		t.Fatalf("download: %v, asked %d", err, w.drv.dls)
+	}
+	if drv.asked.Load() != 1 {
+		t.Fatalf("asked %d times", drv.asked.Load())
+	}
+	st := w.pub.Status()
+	if d := time.Until(st.RestUntil); d < 23*time.Hour || d > 24*time.Hour || !st.Healthy {
+		t.Fatalf("status: %+v", st)
+	}
+	// kept over a restart; an admin setting the address lifts it
+	saved, ok := w.pub.health.take()
+	var h health
+	h.restore(saved)
+	if !ok || !h.resting() {
+		t.Fatal("the rest is lost at a restart")
+	}
+	h.reset()
+	if h.resting() {
+		t.Fatal("a reset lifts the rest")
+	}
+}
+
+type captchaDrv struct {
+	*fakeDrv
+	asked atomic.Int32
+}
+
+func (d *captchaDrv) Search(context.Context, *Session, Query) ([]Release, error) {
+	d.asked.Add(1)
+	return nil, errCaptcha
 }
 
 func TestSiteRoots(t *testing.T) {
