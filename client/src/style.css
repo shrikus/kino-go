@@ -1376,7 +1376,12 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 .offer-bar__more { padding: 0.4rem 1.2rem; border: 0; border-radius: 2rem; background: var(--accent); color: #111; font: inherit; font-weight: 700; text-align: center; text-decoration: none; cursor: pointer; }
 .login__docs { flex: 1 0 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 0.2rem 1.4rem; font-size: 0.9rem; color: var(--muted); }
 .login__docs a, .login__docs span { color: var(--muted); padding: 0.3rem 0; text-underline-offset: 0.2em; }
-.side__foot { flex: none; display: flex; flex-direction: column; gap: 0.3rem; position: sticky; bottom: -1.2rem; margin: auto 0 -1.2rem; padding: 0.4rem 0 1rem; background: var(--bg); }
+/* the menu in a browser: the sections scroll, the foot (the guide, settings, status, plans, support) stays */
+.side__list { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 0.3rem; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; }
+.side__list::-webkit-scrollbar { display: none; }
+.side__foot { flex: none; display: flex; flex-direction: column; gap: 0.3rem; margin-top: auto; padding-top: 0.4rem; border-top: 1px solid rgba(128, 128, 128, 0.3); } /* the line: more sections may be scrolled under it */
+.side__foot:empty { display: none; }
+@media (max-height: 560px) { .side__list { flex: none; overflow: visible; } } /* a low window: the foot would leave no room, the menu scrolls whole */
 .offer-docs { display: flex; flex-wrap: wrap; gap: 0.3rem 1.4rem; margin: 0.3rem 0; font-size: 0.95rem; color: var(--muted); }
 .offer-docs a { color: var(--muted); text-underline-offset: 0.2em; }
 .modal__box:has(.offer-plans) { min-width: 0; width: 54rem; max-width: 94vw; }

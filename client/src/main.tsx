@@ -51,6 +51,14 @@ function grouped<T extends { group?: number }>(list: T[]) {
   return list.map((m, i) => ({ m, gap: whole && i > 0 && g(m) !== g(list[i - 1]) }))
 }
 
+// tailOf: where the server's items (the guide, settings, status) that end the menu begin: in a browser they stay at its
+// foot while the sections scroll. One the user moved up among the sections is a section as any
+function tailOf(list: { group?: number }[]): number {
+  let i = list.length
+  while (i > 0 && list[i - 1].group === 2) i--
+  return i
+}
+
 const menu: { id: string; title: string; icon: () => JSX.Element; route: Route; match: (r: Route) => boolean; group?: number; kids?: boolean; tv?: boolean; adult?: boolean; browser?: boolean }[] = [
   { id: 'search', title: 'Поиск', kids: true, icon: IconSearch, route: { name: 'search' }, match: (r) => r.name === 'search' },
   { id: 'home', title: 'Главная', kids: true, icon: IconHome, route: { name: 'home' }, match: (r) => r.name === 'home' },
@@ -300,18 +308,29 @@ function App({ user }: { user?: AuthState['user'] }) {
     enterScreen(document.querySelector('.screen.active'))
   }, [top.key])
 
+  const items = grouped(arrange(menu, settings.get()).filter((m) => (!kidsMode || m.kids) && (!m.tv || (hasTv && !(user && user.guest))) && (!m.adult || (hasAdult && !kidsMode)) && (!m.browser || inBrowser)))
+  const tail = tailOf(items.map((x) => x.m))
+  const sideItem = ({ m, gap }: typeof items[number]) => (
+    <button key={m.title} class={'side__item' + (m.match(root) ? ' side__item--on' : '') + (gap ? ' side__item--gap' : '')}
+      data-f tabIndex={-1} onClick={() => section(m.route)}>
+      <span class="side__icon"><m.icon /></span>
+      <span class="side__label">{m.title}</span>
+    </button>
+  )
+
   return (
     <div class={'app' + (top.route.name === 'player' ? ' app--player' : '')}>
       <nav class="side">
         <BrandLogo />
-        {grouped(arrange(menu, settings.get()).filter((m) => (!kidsMode || m.kids) && (!m.tv || (hasTv && !(user && user.guest))) && (!m.adult || (hasAdult && !kidsMode)) && (!m.browser || inBrowser))).map(({ m, gap }) => (
-          <button key={m.title} class={'side__item' + (m.match(root) ? ' side__item--on' : '') + (gap ? ' side__item--gap' : '')}
-            data-f tabIndex={-1} onClick={() => section(m.route)}>
-            <span class="side__icon"><m.icon /></span>
-            <span class="side__label">{m.title}</span>
-          </button>
-        ))}
-        <SideOffer on={!kidsMode} />
+        {inBrowser ? (
+          <>
+            <div class="side__list">{items.slice(0, tail).map(sideItem)}</div>
+            <div class="side__foot">
+              {items.slice(tail).map((x) => sideItem({ m: x.m, gap: false }))}
+              <SideOffer on={!kidsMode} />
+            </div>
+          </>
+        ) : items.map(sideItem)}
       </nav>
       <header class="topbar">
         {/* with the remote — nothing (Left opens the menu, Back goes back); with a pointer (and in the desktop view,

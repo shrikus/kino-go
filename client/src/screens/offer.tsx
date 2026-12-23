@@ -69,10 +69,8 @@ export function SideOffer({ on }: { on: boolean }) {
   )
   return (
     <>
-      <div class="side__foot">
-        {rent.on && rent.plans ? item('plans', 'Тарифы', IconPlans) : null}
-        {item('help', 'Поддержка', IconHelp)}
-      </div>
+      {rent.on && rent.plans ? item('plans', 'Тарифы', IconPlans) : null}
+      {item('help', 'Поддержка', IconHelp)}
       {/* out of the menu: a phone's slides with a transform, and a window would slide with it */}
       {open ? createPortal(open === 'plans' ? <Plans rent={rent} onClose={close} /> : <Help rent={rent} onClose={close} />, document.querySelector('.app') || document.body) : null}
     </>
