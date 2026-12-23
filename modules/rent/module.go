@@ -861,5 +861,6 @@ func (m *Module) handleSync(w http.ResponseWriter, r *http.Request) {
 	}
 	m.known[id] = known
 	sort.Slice(list, func(i, j int) bool { return list[i].Login < list[j].Login })
-	core.WriteJSON(w, 200, map[string]any{"accounts": list})
+	// off: nobody is given only while the server is; its users' lists stay on it (an older gate does not look)
+	core.WriteJSON(w, 200, map[string]any{"accounts": list, "off": !m.servers[id].On})
 }

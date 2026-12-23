@@ -123,3 +123,21 @@ func TestRent(t *testing.T) {
 		t.Fatal("the term ended")
 	}
 }
+
+// A server switched off gives nobody, and says why: its users' lists stay on it. An older gate reads the accounts alone.
+func TestSwitchedOff(t *testing.T) {
+	m := setup(t)
+	boss := core.Viewer{Name: "boss", Admin: true}
+	key := call(t, m.handleAddServer, boss, nil, `{"url":"https://ts1.example.com"}`, "", 200)["key"].(string)
+	call(t, m.handleTerm, boss, map[string]string{"user": "ann"}, `{"days":30}`, "", 200)
+	for _, on := range []bool{true, false, true} {
+		body, n := `{"on":false}`, 0
+		if on {
+			body, n = `{"on":true}`, 1
+		}
+		call(t, m.handleSetServer, boss, map[string]string{"id": "1"}, body, "", 200)
+		if x := call(t, m.handleSync, core.Viewer{}, nil, `{}`, key, 200); x["off"] != !on || len(x["accounts"].([]any)) != n {
+			t.Fatalf("on %v: %v", on, x)
+		}
+	}
+}
