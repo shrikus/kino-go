@@ -45,7 +45,7 @@ WORKDIR /app
 # earlier images' (a /data volume made by them stays writable)
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends firefox-esr libnss3-tools xvfb xauth dumb-init \
-      procps curl ffmpeg ca-certificates tzdata fonts-liberation >/dev/null \
+      procps curl ffmpeg ca-certificates tzdata fonts-liberation tesseract-ocr >/dev/null \
  && dpkg --purge --force-depends mesa-libgallium adwaita-icon-theme $(dpkg-query -W -f='${Package} ' 'libllvm*' 'libz3-*') >/dev/null \
  && rm -rf /var/lib/apt/lists/* /usr/lib/*-linux-gnu/libmfxhw* /usr/lib/*-linux-gnu/mfx \
  && useradd -u 1000 --home-dir /app --shell /bin/sh kino \

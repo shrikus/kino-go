@@ -5,6 +5,8 @@ package trackers
 // size and peers; search (search/?search=) gives the same rows with no section. Every page starts with a short table
 // of releases that need seeding (the same on all pages): skipped. The .torrent is d/?id=<id>, no account needed.
 // An address it suspects gets a page asking for a code from a picture instead (a 200 with no rows): errCaptcha.
+// The code is read by tesseract (captcha_ocr.go) and submitted to /ban_free/ automatically; the page asked for is
+// requested again. If OCR fails or the answer is wrong twice, errCaptcha as before.
 // The site serves its certificate without the intermediate that signed it: certs/lencr-y.pem is trusted for it.
 
 import (
@@ -12,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"html"
+	"log/slog"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -85,6 +88,55 @@ func (torrentby) AsksCode(ctx context.Context, s *Session) (bool, error) {
 	return tbyAsksCode(p.Body), nil
 }
 
+const tbySolveAttempts = 2
+
+// tbySolveCaptcha fetches the captcha image, reads it with tesseract, and submits the answer. True if the site let
+// this address in (the next request will get the real page).
+func tbySolveCaptcha(ctx context.Context, s *Session) bool {
+	for attempt := range tbySolveAttempts {
+		imgBytes, _, err := s.Fetch(ctx, "captcha_no_bd.png")
+		if err != nil {
+			return false
+		}
+		code := ocrCaptcha(imgBytes)
+		if len(code) != 4 {
+			slog.Info("captcha OCR gave unexpected result", "module", "trackers", "tracker", "torrentby",
+				"code", code, "attempt", attempt+1)
+			continue
+		}
+		slog.Info("captcha OCR", "module", "trackers", "tracker", "torrentby",
+			"code", code, "attempt", attempt+1)
+		p, err := s.PostForm(ctx, "ban_free/", url.Values{"captcha": {code}})
+		if err != nil {
+			return false
+		}
+		if !tbyAsksCode(p.Body) {
+			slog.Info("captcha solved", "module", "trackers", "tracker", "torrentby")
+			return true
+		}
+		slog.Info("captcha answer wrong", "module", "trackers", "tracker", "torrentby",
+			"attempt", attempt+1, "of", tbySolveAttempts)
+	}
+	return false
+}
+
+// tbyGet fetches a page with captcha solving: if the page is a captcha, solve it and retry the original request.
+func tbyGet(ctx context.Context, s *Session, path, query string) (*Page, error) {
+	p, err := s.Get(ctx, path, query)
+	if err != nil {
+		return nil, err
+	}
+	if tbyAsksCode(p.Body) {
+		if tbySolveCaptcha(ctx, s) {
+			p, err = s.Get(ctx, path, query)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return p, nil
+}
+
 // tbyRows: the releases of a list or search page (the table of releases that need seeding left out)
 func tbyRows(s *Session, body []byte, cat string) []Release {
 	b := tbyHelp.ReplaceAllString(string(body), "")
@@ -131,7 +183,7 @@ func (d torrentby) Search(ctx context.Context, s *Session, q Query) ([]Release, 
 		}
 		return out, nil
 	}
-	p, err := s.Get(ctx, "search/", "search="+url.QueryEscape(q.Text))
+	p, err := tbyGet(ctx, s, "search/", "search="+url.QueryEscape(q.Text))
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +201,7 @@ func (torrentby) List(ctx context.Context, s *Session, listing, cursor string) (
 	if page > 0 {
 		query = "page=" + strconv.Itoa(page)
 	}
-	p, err := s.Get(ctx, listing+"/", query)
+	p, err := tbyGet(ctx, s, listing+"/", query)
 	if err != nil {
 		return nil, "", err
 	}
@@ -171,7 +223,18 @@ func (torrentby) Download(ctx context.Context, s *Session, ref string) (*Downloa
 		return nil, err
 	}
 	if tbyAsksCode(data) {
-		return nil, errCaptcha
+		// a .torrent download met the captcha: solve it and retry
+		if tbySolveCaptcha(ctx, s) {
+			data, _, err = s.Fetch(ctx, "d/?id="+url.QueryEscape(ref))
+			if err != nil {
+				return nil, err
+			}
+			if tbyAsksCode(data) {
+				return nil, errCaptcha
+			}
+		} else {
+			return nil, errCaptcha
+		}
 	}
 	if len(data) == 0 || data[0] != 'd' {
 		return nil, errNotTorrent
