@@ -133,3 +133,31 @@ func TestSettingsAway(t *testing.T) {
 		}
 	}
 }
+
+// settings not read (a request given up) are neither remembered as empty nor saved over
+func TestSettingsUnread(t *testing.T) {
+	db, err := core.OpenDB(filepath.Join(t.TempDir(), "kino.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	st, bg := core.NewStore(db, t.TempDir(), "torrserver"), context.Background()
+	m := &Module{store: st, users: map[string]local{}}
+	kept := `{"url":"http://anna.home:8090","login":true,"user":"a","password":"p","save_db":false}`
+	st.SetKV(bg, settingsKey+"@anna", []byte(kept))
+	anna := core.WithViewer(bg, core.Viewer{Name: "anna"})
+	dead, cancel := context.WithCancel(anna)
+	cancel()
+	m.confOf(dead)
+	w := httptest.NewRecorder()
+	m.handleSetSettings(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"save_db":true}`)).WithContext(dead))
+	if w.Code != 500 {
+		t.Fatal("saved over the unread:", w.Code)
+	}
+	if u := m.confOf(anna).URL; u != "http://anna.home:8090" {
+		t.Fatalf("remembered as %q", u)
+	}
+	if b, _, _ := st.KV(bg, settingsKey+"@anna"); string(b) != kept {
+		t.Fatalf("stored: %s", b)
+	}
+}

@@ -117,17 +117,28 @@ func keyOf(name string, owner bool) string {
 	return settingsKey + "@" + name
 }
 
-// localOf: what the user set (cached)
+// localOf: what the user set (cached); nothing when it could not be read
 func (m *Module) localOf(ctx context.Context, name string, owner bool) local {
+	l, _ := m.readLocal(ctx, name, owner)
+	return l
+}
+
+// readLocal: what the user set (cached); an error: the store was not read (a cancelled request), nothing is cached
+// and nothing may be saved over what it keeps
+func (m *Module) readLocal(ctx context.Context, name string, owner bool) (local, error) {
 	key := keyOf(name, owner)
 	m.mu.RLock()
 	l, ok := m.users[key]
 	m.mu.RUnlock()
 	if ok {
-		return l
+		return l, nil
 	}
 	l = local{}
-	if b, ok, err := m.store.KV(ctx, key); err == nil && ok {
+	b, ok, err := m.store.KV(ctx, key)
+	if err != nil {
+		return l, err
+	}
+	if ok {
 		json.Unmarshal(b, &l)
 		if moveLogins(&l) { // kept from before logins in addresses were refused: moved once, for good
 			if b, err := json.Marshal(l); err == nil {
@@ -138,7 +149,7 @@ func (m *Module) localOf(ctx context.Context, name string, owner bool) local {
 	m.mu.Lock()
 	m.users[key] = l
 	m.mu.Unlock()
-	return l
+	return l, nil
 }
 
 // ownConf: ctx's user's own TorrServer (URL "" — none); the one in use may be a rented one (rented.go)
@@ -252,7 +263,11 @@ func (m *Module) handleSetSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, owner := whose(ctx)
-	next := m.localOf(ctx, name, owner)
+	next, err := m.readLocal(ctx, name, owner)
+	if err != nil {
+		core.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
 	// a login written into an address goes to its own fields (unless those come too)
 	for _, f := range []struct {
 		addr       *string
