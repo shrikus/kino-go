@@ -485,7 +485,8 @@ function scored(current: HTMLElement, a: DOMRect, list: HTMLElement[], dir: Dir)
 }
 
 // enterScreen focuses the screen's remembered element, else its [data-autofocus], else the first focusable
-export function enterScreen(screen: Element | null) {
+// scroll false: the screen stays where it is (a window opens over it from the menu)
+export function enterScreen(screen: Element | null, scroll = true) {
   if (!screen) return
   // a window has the focus (one opened over the app as it starts — the first run's question): it keeps it; the
   // screen gets it when the window closes (ensureFocus)
@@ -495,9 +496,9 @@ export function enterScreen(screen: Element | null) {
     return
   }
   const last = remembered.get(screen)
-  if (last && document.contains(last)) return focus(last)
+  if (last && document.contains(last)) return focus(last, scroll)
   const el = screen.querySelector<HTMLElement>('[data-autofocus]') || screen.querySelector<HTMLElement>(SEL)
-  if (el) return focus(el)
+  if (el) return focus(el, scroll)
   pending = screen
   if (current && zoneOf(current) === 'side') blur() // a section was picked: the menu closes even before content arrives
 }
@@ -511,7 +512,11 @@ export function ensureFocus() {
 }
 
 export function enterModal(modal: Element | null) {
-  if (modal) focus(modal.querySelector<HTMLElement>('[data-autofocus]') || modal.querySelector<HTMLElement>(SEL))
+  if (!modal) return
+  const auto = modal.querySelector<HTMLElement>('[data-autofocus]')
+  // a window with nothing picked for the focus opens at its top: its first button may be the one at its foot, and the
+  // window could run down to it as it opened (a TV still goes to it: there the focus must be seen)
+  focus(auto || modal.querySelector<HTMLElement>(SEL), !!auto || isTV)
 }
 
 const keys: Record<string, Dir> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }

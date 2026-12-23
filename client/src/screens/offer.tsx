@@ -35,7 +35,7 @@ function Plans({ rent, onClose }: { rent: RentOffer; onClose: () => void }) {
           </section>
         ))}
       </div>
-      <Docs rent={rent} />
+      <Docs />
       <Button onClick={onClose}>Закрыть</Button>
     </Modal>
   )
@@ -61,7 +61,7 @@ export function SideOffer({ on }: { on: boolean }) {
   const close = () => setOpen('')
   const item = (what: 'plans' | 'help', title: string, Icon: typeof IconPlans) => (
     <button class="side__item" data-f tabIndex={-1} title={title}
-      onClick={() => { enterScreen(document.querySelector('.screen.active')); setOpen(what) }}>
+      onClick={() => { enterScreen(document.querySelector('.screen.active'), false); setOpen(what) }}>
       <span class="side__icon"><Icon /></span>
       <span class="side__label">{title}</span>
     </button>
@@ -87,18 +87,17 @@ function Help({ rent, onClose }: { rent: RentOffer; onClose: () => void }) {
           <a class="offer-bar__more" href={'https://t.me/' + rent.bot + '?start=support'} target="_blank" rel="noopener">Написать в поддержку</a>
         </>
       ) : <div>Напишите администратору сайта.</div>}
-      <Docs rent={rent} />
+      <Docs />
       <Button onClick={onClose}>Закрыть</Button>
     </Modal>
   )
 }
 
-function Docs({ rent }: { rent: RentOffer }) {
+function Docs() {
   return (
     <div class="offer-docs">
       <a href="/rent/terms" target="_blank" rel="noopener">Пользовательское соглашение</a>
       <a href="/rent/privacy" target="_blank" rel="noopener">Политика конфиденциальности</a>
-      {rent.word ? <span>{rent.word}</span> : null}
     </div>
   )
 }
