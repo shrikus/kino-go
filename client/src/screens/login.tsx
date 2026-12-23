@@ -78,8 +78,8 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
 
   return (
     <main class="screen screen--out active">
-      <div class={'login' + (rent ? ' login--rent' : '')}>
-        {rent ? <OfferBar rent={rent} /> : null}
+      <div class={'login' + (rent?.on ? ' login--rent' : '')}>
+        {rent?.on ? <OfferBar rent={rent} /> : null}
         <div class="login__box" ref={box}>
           <BrandLogo />
           {setup && !state.setup_allowed ? (
@@ -123,7 +123,7 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
           )}
         </div>
         {!setup ? <div class="login__pair"><PairShow onDone={onDone} /></div> : null}
-        {rent ? <Papers rent={rent} /> : null}
+        {rent?.on ? <Papers rent={rent} /> : null}
       </div>
     </main>
   )

@@ -106,4 +106,9 @@ func TestPages(t *testing.T) {
 	if code, _ := get("/rent"); code != 404 || (seller{m}).Shop(bg) != nil {
 		t.Fatal("shown while nothing is sold", code)
 	}
+	// the support stays, the prices and the word do not
+	x := call(t, m.handleOffer, core.Viewer{}, nil, "", "", 200)
+	if _, bot := x["bot"]; !bot || x["on"] != false || x["plans"] != nil || x["word"] != nil {
+		t.Fatal(x)
+	}
 }

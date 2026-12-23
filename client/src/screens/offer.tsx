@@ -1,5 +1,6 @@
 // The rental in a browser, while TorrServer is for rent here. On the login page: a line with the prices at the top, the
-// plans behind its button, the papers and the support at the foot. After the login: the foot of the side menu.
+// plans behind its button, the papers and the support at the foot. After the login: the foot of the side menu; the
+// support stays there while nothing is sold too (on: false, the bot's name).
 import { createPortal } from 'preact/compat'
 import { useEffect, useState } from 'preact/hooks'
 import { api, type RentOffer } from '../api'
@@ -10,7 +11,7 @@ import { Button, Modal } from '../ui/parts'
 
 export function useOffer(on: boolean): RentOffer | null {
   const [rent, setRent] = useState<RentOffer | null>(null)
-  useEffect(() => { if (inBrowser && on) api.rentOffer().then((x) => { if (x.on) setRent(x) }, () => {}) }, [on])
+  useEffect(() => { if (inBrowser && on) api.rentOffer().then((x) => { if (x.on || x.bot) setRent(x) }, () => {}) }, [on])
   return on ? rent : null
 }
 
@@ -69,7 +70,7 @@ export function SideOffer({ on }: { on: boolean }) {
   return (
     <>
       <div class="side__foot">
-        {rent.plans ? item('plans', 'Тарифы', IconPlans) : null}
+        {rent.on && rent.plans ? item('plans', 'Тарифы', IconPlans) : null}
         {item('help', 'Поддержка', IconHelp)}
       </div>
       {/* out of the menu: a phone's slides with a transform, and a window would slide with it */}
@@ -87,7 +88,7 @@ function Help({ rent, onClose }: { rent: RentOffer; onClose: () => void }) {
           <a class="offer-bar__more" href={'https://t.me/' + rent.bot + '?start=support'} target="_blank" rel="noopener">Написать в поддержку</a>
         </>
       ) : <div>Напишите администратору сайта.</div>}
-      <Docs />
+      {rent.on ? <Docs /> : null}
       <Button onClick={onClose}>Закрыть</Button>
     </Modal>
   )
