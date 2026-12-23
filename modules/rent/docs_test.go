@@ -54,6 +54,16 @@ func TestPages(t *testing.T) {
 			t.Error("no answer to the button", by)
 		}
 	}
+	// the guide at /apps draws the same cards, with the same head and foot
+	m.servers = map[int64]server{1: {}}
+	w := httptest.NewRecorder()
+	m.handleOffer(w, nil)
+	if body := w.Body.String(); !strings.Contains(body, `"period":"1 месяц","price":"300 ₽"`) || !strings.Contains(body, `"days":91`) {
+		t.Error("the plans for the guide", body)
+	}
+	if _, body := get("/rent"); !strings.Contains(body, `<img src="/icon-192.png" alt="" /><span>KinoGo</span>`) || !strings.Contains(body, `href="/apps"`) {
+		t.Error("the page's head and foot")
+	}
 	if code, _ := get("/rent/pay?days=7"); code != 302 {
 		t.Error("no such plan", code)
 	}

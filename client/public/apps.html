@@ -255,7 +255,8 @@
     </div>
     <div data-if="rent" id="rent" hidden>
     <h3 class="sub">Не хотите ставить? Арендуйте TorrServer</h3>
-    <p class="need">Мы держим TorrServer на своих серверах. Ставить ничего не нужно, компьютер дома включать не надо, а работает он сразу на всех ваших устройствах. Цена: <b data-rent-price></b>, оплата звёздами Telegram.</p>
+    <p class="need">Мы держим TorrServer на своих серверах. Ставить ничего не нужно, компьютер дома включать не надо, а работает он сразу на всех ваших устройствах. <span data-if="rent-stars" hidden>Цена: <b data-rent-price></b>, оплата звёздами Telegram.</span></p>
+    <div class="plans" id="plans" hidden></div>
     <ol class="steps">
       <li class="plain"><div>
         <h4>Откройте настройки</h4>
@@ -264,7 +265,7 @@
       <li class="plain"><div>
         <h4>Выберите срок и оплатите</h4>
         <p data-if="rent-try" hidden>Сначала можно нажать «Попробовать бесплатно»: <span data-rent-try></span> без оплаты, один раз.</p>
-        <p>Нажмите «Купить» и выберите срок. На телефоне откроется Telegram, с телевизора наведите камеру телефона на QR-код.</p>
+        <p>Нажмите «Купить» и выберите срок. Для оплаты звёздами на телефоне откроется Telegram, с телевизора наведите камеру телефона на QR-код.</p>
       </div></li>
       <li class="plain"><div>
         <h4>Смотрите</h4>
@@ -309,6 +310,13 @@
     <details><summary>Как обновить приложение</summary><p>На Android оно само предложит новую версию. На Samsung скачайте новый файл с этой страницы и поставьте его через Apps2Samsung поверх старого.</p></details>
   </section>
 </main>
+<footer class="wrap foot">
+  <a href="/apps">Приложения и TorrServer</a>
+  <a href="/rent" data-if="rent" hidden>Аренда TorrServer</a>
+  <a href="/rent/terms" data-if="rent" hidden>Пользовательское соглашение</a>
+  <a href="/rent/privacy" data-if="rent" hidden>Политика конфиденциальности</a>
+  <a id="support" hidden>Поддержка</a>
+</footer>
 
 <script src="/apps/guide.js"></script>
 </body>

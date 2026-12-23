@@ -66,6 +66,7 @@ func (s *static) setBrand(b Brand) {
 	s.mu.Lock()
 	s.br = b
 	s.mu.Unlock()
+	shown.Store(&b)
 }
 
 // isPage: a page served with the analytics and the brand

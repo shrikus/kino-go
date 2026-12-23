@@ -17,6 +17,7 @@ import (
 
 	"kino-go/core"
 	"kino-go/modules/telegram"
+	"kino-go/modules/web"
 )
 
 type block struct {
@@ -31,10 +32,12 @@ type section struct {
 
 // offer: a plan's card on the page
 type offer struct {
-	Days           int
-	Period, Price  string // «1 месяц», «300 ₽»
-	Stars, Streams int
-	IPs            int
+	Days    int    `json:"days"`
+	Period  string `json:"period"` // «1 месяц»
+	Price   string `json:"price"`  // «300 ₽»
+	Stars   int    `json:"stars"`
+	Streams int    `json:"streams"`
+	IPs     int    `json:"ips"`
 }
 
 // cards (m.mu held): the plans with a price in roubles
@@ -82,29 +85,14 @@ var page = template.Must(template.New("page").Parse(`<!doctype html>
 <meta name="description" content="{{.Lead}}" />
 <link rel="icon" type="image/png" href="/favicon.png" />
 <link rel="stylesheet" href="/apps/guide.css" />
-<style>
-.doc { max-width: 46em; margin: 0; padding-bottom: 24px; }
-.doc h2 { font-size: 24px; margin: 36px 0 8px; }
-.doc p { margin: 0 0 10px; }
-.doc ul { margin: 0 0 12px; padding-left: 22px; }
-.doc li { margin: 6px 0; }
-.buy { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
-.plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; max-width: 46em; margin-top: 28px; }
-.plan { display: flex; flex-direction: column; gap: 12px; padding: 24px; border: 1px solid var(--line); border-radius: 16px; }
-.plan h2 { font-size: 20px; margin: 0; }
-.plan b { font-size: 32px; }
-.plan ul { margin: 0 0 8px; padding-left: 20px; }
-.plan .btn { margin-top: auto; }
-.say { max-width: 46em; margin-top: 24px; padding: 18px 22px; border: 2px solid var(--accent); border-radius: 14px; }
-.foot { display: flex; flex-wrap: wrap; gap: 10px 28px; margin-top: 24px; padding-top: 24px; padding-bottom: 48px; border-top: 1px solid var(--line); }
-</style>
 </head>
 <body>
 <header class="wrap top">
-  <a class="brand" href="/"><img src="/icon-192.png" alt="" /><span>{{.Name}}</span></a>
+  <a class="brand" href="/"><img src="{{.Logo}}" alt="" /><span>{{.Name}}</span></a>
   <a class="btn btn--quiet" href="/">Открыть сайт</a>
 </header>
 <main class="wrap">
+  <section class="hero">
   <h1>{{.Title}}</h1>
   <p class="lead">{{.Lead}}</p>
   {{if .Offers}}<div class="plans">{{range .Offers}}<section class="plan">
@@ -127,16 +115,18 @@ var page = template.Must(template.New("page").Parse(`<!doctype html>
     {{if .Bot}}<a class="btn" href="https://t.me/{{.Bot}}?start=rent">Купить в Telegram</a>{{end}}
     <a class="btn btn--quiet" href="/">Войти и купить на сайте</a>
   </div>{{end}}
+  </section>
   <div class="doc">
-  {{range .Sections}}{{if .Head}}<h2>{{.Head}}</h2>{{end}}
+  {{range .Sections}}<section>{{if .Head}}<h2>{{.Head}}</h2>{{end}}
   {{range .Blocks}}{{if .List}}<ul>{{range .List}}<li>{{.}}</li>{{end}}</ul>{{else}}<p>{{.Text}}</p>{{end}}
-  {{end}}{{end}}
-  <h2 id="support">Поддержка</h2>
+  {{end}}</section>{{end}}
+  <section><h2 id="support">Поддержка</h2>
   {{if .Bot}}<p>Напишите нашему боту <a href="https://t.me/{{.Bot}}?start=support">@{{.Bot}}</a>: кнопка «Поддержка» или команда /support. Ответ придёт туда же.</p>
-  {{else}}<p>Напишите администратору сайта.</p>{{end}}
+  {{else}}<p>Напишите администратору сайта.</p>{{end}}</section>
   </div>
 </main>
 <footer class="wrap foot">
+  <a href="/apps">Приложения и TorrServer</a>
   <a href="/rent">Аренда TorrServer</a>
   <a href="/rent/terms">Пользовательское соглашение</a>
   <a href="/rent/privacy">Политика конфиденциальности</a>
@@ -155,7 +145,8 @@ func (m *Module) handlePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	base := core.BaseURL(m.public, r) // the page is the asker's own: the address they came by
-	in := map[string]any{"Name": siteName(base), "Bot": telegram.Bot(), "Title": "Аренда TorrServer", "Shop": true,
+	name, logo := web.Shown()
+	in := map[string]any{"Name": name, "Logo": logo, "Bot": telegram.Bot(), "Title": "Аренда TorrServer", "Shop": true,
 		"Lead": "Готовый сервер для просмотра видео из торрентов: ставить и настраивать ничего не нужно.", "Sections": sections(about), "Offers": cards}
 	if r.URL.Path == "/rent/pay" {
 		var plan *offer

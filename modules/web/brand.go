@@ -25,6 +25,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -117,6 +118,21 @@ func (b Brand) logoURL() string {
 		return ""
 	}
 	return "/brand/logo?v=" + b.Version
+}
+
+// shown: the brand now, for the pages other modules make
+var shown atomic.Pointer[Brand]
+
+// Shown: the server's name and its logo's address, as the client's page has them
+func Shown() (name, logo string) {
+	var b Brand
+	if p := shown.Load(); p != nil {
+		b = *p
+	}
+	if logo = b.logoURL(); logo == "" {
+		logo = "/icon-192.png"
+	}
+	return b.shownName(), logo
 }
 
 // custom: anything set at all

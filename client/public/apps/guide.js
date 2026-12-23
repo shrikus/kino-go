@@ -45,12 +45,34 @@
   // the ways in this server has
   var show = function (what) { all('[data-if="' + what + '"]').forEach(function (e) { e.hidden = false; }); };
   var ask = function (url, then) { fetch(url).then(function (r) { return r.json(); }).then(then).catch(function () {}); };
+  // the plans with a price in roubles: the same cards as on /rent (modules/rent/pages.go)
+  var plans = function (list) {
+    var box = document.getElementById('plans');
+    var add = function (to, tag, text) { var e = document.createElement(tag); if (text) e.textContent = text; return to.appendChild(e); };
+    list.forEach(function (p) {
+      var card = add(box, 'section');
+      card.className = 'plan';
+      add(card, 'h4', 'TorrServer на ' + p.period);
+      add(card, 'b', p.price);
+      var ul = add(card, 'ul');
+      ['свой логин и пароль на весь срок', 'до ' + p.streams + ' видео одновременно', 'до ' + p.ips + ' мест одновременно',
+        'подключение на ваших устройствах само'].forEach(function (t) { add(ul, 'li', t); });
+      var a = add(card, 'a', 'Оплатить ' + p.price);
+      a.className = 'btn';
+      a.href = '/rent/pay?days=' + p.days;
+      if (window.parent !== window) a.target = '_blank';
+    });
+    box.hidden = false;
+  };
   if (document.querySelector('[data-if]')) {
     ask('/api/auth/telegram', function (x) { if (x.on) show('telegram'); });
     ask('/api/rent/offer', function (x) { // TorrServer for rent, while it is sold here
       if (!x.on) return;
       all('[data-rent-price]').forEach(function (e) { e.textContent = x.price; });
       if (x.try) { all('[data-rent-try]').forEach(function (e) { e.textContent = x.try; }); show('rent-try'); }
+      if (x.plans) plans(x.plans); else show('rent-stars');
+      var s = document.getElementById('support');
+      if (x.bot) { s.href = 'https://t.me/' + x.bot + '?start=support'; s.hidden = false; }
       show('rent');
     });
     ask('/api/auth', function (x) { if (x.guest) show('guest'); });

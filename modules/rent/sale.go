@@ -6,7 +6,7 @@ package rent
 //	POST /m/rent/try                 the asker's free try -> as GET /me
 //	POST /m/rent/orders              {"days"} -> {"id", "url", "stars"}  a link to pay a plan, good for an hour
 //	GET  /m/rent/orders/{id}         {"paid"}  the asker's own
-//	GET  /api/rent/offer             {"on", "price", "try"}  open to all: the guide at /apps names it while it is sold
+//	GET  /api/rent/offer             {"on", "price", "try", "plans", "bot"}  open to all: the guide at /apps names it while it is sold
 //	POST /m/rent/sale                (admin) {"on"?, "plans"?, "try_days"?, "seats"?, "rub"?, "ahead"?}
 //	POST /m/rent/payments/refund     (admin) {"charge"}  the Stars go back, the days go with them
 
@@ -679,7 +679,10 @@ func (m *Module) handleOffer(w http.ResponseWriter, _ *http.Request) {
 	out := map[string]any{"on": false}
 	if m.sale.On && len(m.servers) > 0 {
 		p := m.sale.Plans[0]
-		out = map[string]any{"on": true, "price": m.sale.price(p) + " за " + period(p.Days)}
+		out = map[string]any{"on": true, "price": m.sale.price(p) + " за " + period(p.Days), "bot": telegram.Bot()}
+		if cards := m.cards(); cards != nil {
+			out["plans"] = cards
+		}
 		if m.sale.TryDays > 0 {
 			out["try"] = period(m.sale.TryDays)
 		}
