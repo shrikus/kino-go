@@ -41,11 +41,33 @@ func TestPages(t *testing.T) {
 	if _, body := get("/rent"); !strings.Contains(body, "1 месяц: 300 ₽ или 150 ⭐") || !strings.Contains(body, "3 месяца: 900 ₽") || !strings.Contains(body, "СБП") {
 		t.Error("the prices in roubles")
 	}
+	if _, body := get("/rent"); !strings.Contains(body, `href="/rent/pay?days=30">Оплатить 300 ₽`) || !strings.Contains(body, `days=91">Оплатить 900 ₽`) {
+		t.Error("no plan to press")
+	}
+	// the way to the payment, nobody logged in: the plan, the price, the button, its answer
+	if code, body := get("/rent/pay?days=30"); code != 200 || !strings.Contains(body, "300 ₽") || !strings.Contains(body, `days=30&amp;by=sbp">Оплатить по СБП`) ||
+		strings.Contains(body, "временно недоступна") {
+		t.Error("the payment page", code)
+	}
+	for _, by := range []string{"sbp", "crypto"} {
+		if _, body := get("/rent/pay?days=30&by=" + by); !strings.Contains(body, "Оплата временно недоступна") || !strings.Contains(body, "Деньги не списаны") {
+			t.Error("no answer to the button", by)
+		}
+	}
+	if code, _ := get("/rent/pay?days=7"); code != 302 {
+		t.Error("no such plan", code)
+	}
+	if _, body := get("/rent/terms"); strings.Contains(body, "Оплатить 300") {
+		t.Error("the plans on a paper")
+	}
 	m.sale.Plans[0].Roubles = 350
 	if _, body := get("/rent"); !strings.Contains(body, "350 ₽ или 150 ⭐") {
 		t.Error("a plan's own price in roubles")
 	}
 	m.sale.CardSoon = false
+	if code, _ := get("/rent/pay?days=30"); code != 302 {
+		t.Error("a payment page with nothing priced in roubles", code)
+	}
 	bg := context.Background()
 	s := seller{m}.Shop(bg)
 	if s == nil || len(s.Docs) != 2 || !strings.Contains(s.About, "150 ⭐") || s.Site != "" {

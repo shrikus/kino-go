@@ -77,26 +77,46 @@ function Pay({ plan, rub, onPaid, onClose }: { plan: RentPlan; rub: number; onPa
   )
 }
 
+// Ways: how to pay a plan. SBP and crypto are to come: their buttons say so, nothing is charged
+function Ways({ plan, onStars, onClose }: { plan: RentPlan; onStars: () => void; onClose: () => void }) {
+  const [soon, setSoon] = useState('')
+  return (
+    <Modal settings title={'TorrServer на ' + period(plan.days) + ' — ' + plan.roubles + ' ₽'} onClose={onClose}>
+      {soon ? <div class="error">Оплата временно недоступна. {soon}: этот способ скоро заработает. Деньги не списаны, сейчас можно оплатить звёздами Telegram.</div>
+        : <div class="muted">Выберите способ оплаты. Доступ включится сам сразу после неё.</div>}
+      <div class="settings__buttons">
+        <Button primary autofocus onClick={() => setSoon('СБП')}>{'Оплатить по СБП — ' + plan.roubles + ' ₽'}</Button>
+        <Button primary onClick={() => setSoon('Криптовалюта')}>{'Криптовалютой — ' + plan.roubles + ' ₽'}</Button>
+        <Button onClick={onStars}>{'Звёздами Telegram — ' + plan.stars + ' ⭐'}</Button>
+        <Button onClick={onClose}>Закрыть</Button>
+      </div>
+    </Modal>
+  )
+}
+
 export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: boolean; changed: () => Promise<void> }) {
   const [me, setMe] = useState<RentMe | null>(null)
   const [plan, setPlan] = useState<RentPlan | null>(null) // being paid
+  const [ways, setWays] = useState<RentPlan | null>(null) // chosen, how to pay is not yet
   useEffect(() => { api.rentMe().then(setMe, () => {}) }, []) // the module off: nothing to show
   const sale = me && me.sale
   if (!me || (!me.until && !sale)) return null
+  const cost = (p: RentPlan) => (me.card_soon && p.roubles ? p.roubles + ' ₽ или ' + p.stars + ' ⭐' : price(p, sale ? sale.rub : 0))
   const buy = sale ? (
     <>
       {sale.full ? <div class="uadmin__hint muted">{sale.full}</div> : (
-        <Param name={me.active ? 'Продлить' : 'Купить'} value={'от ' + price(sale.plans[0], sale.rub)}
-          descr={(me.active ? 'Дни прибавятся к оставшимся' : 'Заработает сразу после оплаты') + '. Оплата звёздами Telegram'}
+        <Param name={me.active ? 'Продлить' : 'Купить'} value={'от ' + cost(sale.plans[0])}
+          descr={(me.active ? 'Дни прибавятся к оставшимся' : 'Заработает сразу после оплаты') + (me.card_soon ? '' : '. Оплата звёздами Telegram')}
           onClick={() => ask({
             kind: 'pick', title: 'На сколько', current: undefined,
-            options: sale.plans.map((p) => ({ label: period(p.days) + ' — ' + price(p, sale.rub), value: p })),
-            onPick: (p: RentPlan) => setPlan(p),
+            options: sale.plans.map((p) => ({ label: period(p.days) + ' — ' + cost(p), value: p })),
+            onPick: (p: RentPlan) => (me.card_soon && p.roubles ? setWays(p) : setPlan(p)),
           })} />
       )}
       <Param name="Описание, соглашение и поддержка" value={inBrowser ? 'Открыть' : location.host + '/rent'}
         descr={'Что входит, условия возврата, политика конфиденциальности' + (inBrowser ? '' : '. Откройте этот адрес на телефоне или компьютере')}
         onClick={() => { if (inBrowser) window.open('/rent', '_blank', 'noopener') }} />
+      {ways ? <Ways plan={ways} onClose={() => setWays(null)} onStars={() => { setPlan(ways); setWays(null) }} /> : null}
       {plan ? (
         <Pay plan={plan} rub={sale.rub} onClose={() => setPlan(null)} onPaid={async () => {
           setPlan(null)

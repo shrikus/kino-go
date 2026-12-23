@@ -447,6 +447,7 @@ export interface RentMe {
   url?: string // for other programs
   login?: string
   password?: string
+  card_soon?: boolean // the prices in roubles are shown (RentPlan.roubles), SBP and crypto are to come
   sale?: { plans: RentPlan[]; try_days?: number; rub: number; full: string } // while it is sold; full: why not now
 }
 export interface RentPlan { days: number; stars: number; roubles?: number }

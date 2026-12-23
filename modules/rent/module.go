@@ -163,6 +163,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	r.HandleRootFunc("POST /api/rent/sync", m.handleSync)
 	r.HandleRootFunc("GET /api/rent/offer", m.handleOffer)
 	r.HandleRootFunc("GET /rent", m.handlePage)
+	r.HandleRootFunc("GET /rent/pay", m.handlePage)
 	r.HandleRootFunc("GET /rent/terms", m.handlePage)
 	r.HandleRootFunc("GET /rent/privacy", m.handlePage)
 	h.Jobs().Every("rent-payments", 5*time.Minute, time.Minute, m.reconcile)
@@ -490,6 +491,12 @@ func (m *Module) addSale(ctx context.Context, out map[string]any, user string) {
 		return
 	}
 	list, why := m.plans(user)
+	if m.sale.CardSoon {
+		for i := range list { // a copy: the plans set keep theirs
+			list[i].Roubles = m.sale.card(list[i])
+		}
+		out["card_soon"] = true
+	}
 	x := map[string]any{"plans": list, "rub": m.sale.Rub, "full": why}
 	if m.sale.TryDays > 0 && !m.tried(ctx, user, idOf(user)) {
 		x["try_days"] = m.sale.TryDays
