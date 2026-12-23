@@ -128,6 +128,7 @@ type Module struct {
 	sale      sale
 	certs     map[int64]cert
 	downSince map[int64]down
+	refunding map[string]bool // payments whose Stars are going back now (handleRefund)
 }
 
 func (m *Module) Manifest() core.Manifest {
@@ -142,6 +143,11 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	users := h.Accounts()
 	m.exists = func(user string) bool { _, ok := users.Get(user); return ok }
 	m.grown = func(user string) bool { a, ok := users.Get(user); return ok && !a.Kids }
+	if len(users.List()) > 0 { // none at all: the list was not read, or the server is new
+		if err := m.dropGone(ctx); err != nil {
+			return err
+		}
+	}
 	core.OnUserRemoved(m.removed)
 	core.OnUserRenamed(m.rename)
 	torrserver.SetRented(m.rented)
@@ -176,7 +182,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 func (m *Module) open(ctx context.Context, store *core.Store, log *slog.Logger) error {
 	db := store.DB
 	m.db, m.store, m.log, m.started = db, store, log, time.Now()
-	m.certs, m.downSince = map[int64]cert{}, map[int64]down{}
+	m.certs, m.downSince, m.refunding = map[int64]cert{}, map[int64]down{}, map[string]bool{}
 	m.servers, m.terms, m.seen = map[int64]server{}, map[string]term{}, map[int64]seen{}
 	m.known = map[int64]map[string]string{}
 	err := core.Migrate(ctx, db, "kino.db", "rent", []core.Migration{{Version: 1, Name: "servers and terms",
@@ -184,6 +190,12 @@ func (m *Module) open(ctx context.Context, store *core.Store, log *slog.Logger) 
 		{Version: 2, Name: "the sale: orders, payments, tries", Up: func(ctx context.Context, q core.Execer) error {
 			_, err := q.ExecContext(ctx, saleSchema)
 			return err
+		}},
+		{Version: 3, Name: "the period of each payment", Up: func(ctx context.Context, q core.Execer) error {
+			if _, err := q.ExecContext(ctx, periodSchema); err != nil {
+				return err
+			}
+			return guessPeriods(ctx, q)
 		}}}, log)
 	if err != nil {
 		return err
@@ -238,25 +250,76 @@ func putTerm(ctx context.Context, q core.Execer, t term) error {
 func (m *Module) end(ctx context.Context, user string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	_, err := m.db.ExecContext(ctx, `DELETE FROM rent_terms WHERE user = ?`, user)
+	err := m.tx(ctx, func(tx *sql.Tx) (term, error) {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM rent_terms WHERE user = ?`, user); err != nil {
+			return term{}, err
+		}
+		return term{}, cut(ctx, tx, user, time.Now().Unix())
+	})
 	if err == nil {
 		delete(m.terms, user)
 	}
 	return err
 }
 
-// removed: a user is gone — their term too; their payments stay under a name nobody can have, so giving one back never
-// takes the days of a later user of the same name
+// kept: a context for what must be written though the one who asked has gone (a closed page), not without end
+func kept(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+}
+
+// gone: after the name of a removed user, in what is kept of them: no user's name can have it
+const gone = " (удалён)"
+
+// dropGone: users removed while their hook could not write (removed): what is left under their names is not a later
+// user's of the same name
+func (m *Module) dropGone(ctx context.Context) error {
+	rows, err := m.db.QueryContext(ctx, `SELECT user FROM rent_terms UNION SELECT user FROM rent_orders UNION SELECT user FROM rent_payments WHERE lost = 0`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var list []string
+	for rows.Next() {
+		var user string
+		if err := rows.Scan(&user); err != nil {
+			return err
+		}
+		if !strings.HasSuffix(user, gone) && !m.exists(user) {
+			list = append(list, user)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	for _, user := range list {
+		m.log.Warn("what a removed user left is dropped", "user", user, "until", m.terms[user].Until)
+		m.removed(ctx, user)
+	}
+	return nil
+}
+
+// removed: a user is gone — their term too; their payments and orders stay under a name nobody can have: giving a
+// payment back never takes the days of a later user of the same name, an invoice still open never gives them any
 func (m *Module) removed(ctx context.Context, user string) {
-	m.end(ctx, user)
+	ctx, stop := kept(ctx)
+	defer stop()
+	if err := m.end(ctx, user); err != nil {
+		m.log.Error("removed", "user", user, "err", err)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, err := m.db.ExecContext(ctx, `UPDATE rent_payments SET user = user || ' (удалён)' WHERE user = ?`, user); err != nil {
-		m.log.Error("removed", "err", err)
+	delete(m.terms, user) // not written: the next start sees to it (dropGone)
+	for _, q := range []string{`UPDATE rent_payments SET user = ? WHERE user = ?`, `UPDATE rent_orders SET user = ? WHERE user = ?`} {
+		if _, err := m.db.ExecContext(ctx, q, user+gone, user); err != nil {
+			m.log.Error("removed", "user", user, "err", err)
+		}
 	}
 }
 
 func (m *Module) rename(ctx context.Context, from, to string) {
+	ctx, stop := kept(ctx)
+	defer stop()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t, ok := m.terms[from]
@@ -717,7 +780,6 @@ func (m *Module) handleTerm(w http.ResponseWriter, r *http.Request) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	now := time.Now().Unix()
 	t, ok := m.terms[user]
 	if !ok {
 		if req.Days <= 0 {
@@ -727,8 +789,7 @@ func (m *Module) handleTerm(w http.ResponseWriter, r *http.Request) {
 		t = term{User: user, login: "kg" + random(6), password: random(12), Streams: defStreams, IPs: defIPs, Use: true}
 	}
 	if req.Days != 0 {
-		t.Until = max(t.Until, now) + int64(req.Days)*86400
-		t.told, t.span = 0, req.Days
+		t.add(req.Days)
 	}
 	if req.Streams != nil {
 		t.Streams = *req.Streams
@@ -736,7 +797,14 @@ func (m *Module) handleTerm(w http.ResponseWriter, r *http.Request) {
 	if req.IPs != nil {
 		t.IPs = *req.IPs
 	}
-	if err := m.saveTerm(r.Context(), t); err != nil {
+	if err := m.tx(r.Context(), func(tx *sql.Tx) (term, error) {
+		if req.Days < 0 {
+			if err := cut(r.Context(), tx, user, t.Until); err != nil {
+				return t, err
+			}
+		}
+		return t, putTerm(r.Context(), tx, t)
+	}); err != nil {
 		broken(w, err)
 		return
 	}

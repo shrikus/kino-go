@@ -8,7 +8,7 @@ package rent
 //	GET  /m/rent/orders/{id}         {"paid"}  the asker's own
 //	GET  /api/rent/offer             {"on", "price", "try", "plans", "bot", "word"}  open to all: the login page and the guide at /apps name it while it is sold ("bot", the support, stays when it is not)
 //	POST /m/rent/sale                (admin) {"on"?, "plans"?, "try_days"?, "seats"?, "rub"?, "ahead"?}
-//	POST /m/rent/payments/refund     (admin) {"charge"}  the Stars go back, the days go with them
+//	POST /m/rent/payments/refund     (admin) {"charge"}  the Stars go back, what is left of its days goes
 
 import (
 	"context"
@@ -52,6 +52,61 @@ CREATE TABLE IF NOT EXISTS rent_payments (
 	refunded INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
 `
+
+// periodSchema: what each payment's days cover, so that giving it back takes only what is left of them; and the
+// payments nobody could be given the days of
+const periodSchema = `
+ALTER TABLE rent_payments ADD COLUMN since INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE rent_payments ADD COLUMN till  INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE rent_payments ADD COLUMN lost  INTEGER NOT NULL DEFAULT 0;   -- its order or user is gone: no days given
+`
+
+// guessPeriods: the periods of the payments made before they were kept. Each begins where the one before it ended, or
+// when it was paid; then, from the last one back, none goes past the term's end or the start of the next. Days given
+// by hand or to try, not known here, only make the guess earlier than it was: a refund takes too few days, not too many.
+func guessPeriods(ctx context.Context, q core.Execer) error {
+	type row struct {
+		charge, user              string
+		at, days, until, from, to int64
+	}
+	rows, err := q.QueryContext(ctx, `SELECT p.charge, p.user, p.at, p.days, coalesce(t.until, 0)
+FROM rent_payments p LEFT JOIN rent_terms t ON t.user = p.user WHERE p.refunded = 0 ORDER BY p.user, p.at, p.charge`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var list []row
+	for rows.Next() {
+		var x row
+		if err := rows.Scan(&x.charge, &x.user, &x.at, &x.days, &x.until); err != nil {
+			return err
+		}
+		x.from = x.at
+		if n := len(list); n > 0 && list[n-1].user == x.user {
+			x.from = max(x.from, list[n-1].to)
+		}
+		x.to = x.from + x.days*86400
+		list = append(list, x)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	for i := len(list) - 1; i >= 0; i-- {
+		x := &list[i]
+		end := x.until
+		if i+1 < len(list) && list[i+1].user == x.user {
+			end = list[i+1].from
+		}
+		if x.to > end {
+			x.from, x.to = min(x.from, end-x.days*86400), end
+		}
+		if _, err := q.ExecContext(ctx, `UPDATE rent_payments SET since = ?, till = ? WHERE charge = ?`, x.from, x.to, x.charge); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 const orderLife = time.Hour
 
@@ -225,14 +280,27 @@ func (m *Module) plans(user string) (list []Plan, why string) {
 	return list, why
 }
 
+// add: days more (or fewer) of a term. What comes on top of a running one, or is taken off it, does not make it a
+// shorter one: a day given for a trouble is no try (span)
+func (t *term) add(days int) {
+	if days > 0 {
+		if t.active() {
+			t.span = max(t.span, days)
+		} else {
+			t.span = days
+		}
+	}
+	t.Until = max(t.Until, time.Now().Unix()) + int64(days)*86400
+	t.told = 0
+}
+
 // give (m.mu held) adds days to a user's term, making it when there is none
 func (m *Module) give(ctx context.Context, q core.Execer, user string, days int) (term, error) {
 	t, ok := m.terms[user]
 	if !ok {
 		t = term{User: user, login: "kg" + random(6), password: random(12), Streams: defStreams, IPs: defIPs, Use: true}
 	}
-	t.Until = max(t.Until, time.Now().Unix()) + int64(days)*86400
-	t.told, t.span = 0, days
+	t.add(days)
 	return t, putTerm(ctx, q, t)
 }
 
@@ -253,8 +321,14 @@ func (m *Module) handleTry(w http.ResponseWriter, r *http.Request) {
 	m.handleMe(w, r)
 }
 
-// idOf: the Telegram a user linked, 0 — none (a fake in tests)
-var idOf = telegram.IDOf
+// the bot, as the sale uses it (fakes in tests)
+var (
+	idOf         = telegram.IDOf // the Telegram a user linked, 0 — none
+	botOf        = telegram.BotID
+	tell         = telegram.Tell
+	transactions = telegram.Transactions
+	setCommands  = telegram.SetCommands
+)
 
 func tryKeys(user string, id int64) []string {
 	keys := []string{"user:" + user}
@@ -432,11 +506,17 @@ func (s seller) Check(ctx context.Context, pay string, stars int) string {
 	}
 	s.m.mu.Lock()
 	defer s.m.mu.Unlock()
+	if !s.m.sale.On { // switched off since the invoice was opened
+		return "Аренда сейчас не продаётся."
+	}
 	if why := s.m.room(o.User); why != "" {
 		return why
 	}
 	return s.m.ahead(o.User, o.Days) // of several invoices opened at once the later ones stop here
 }
+
+// errNobody: the days of a payment have nobody to go to
+var errNobody = errors.New("нет получателя")
 
 func (s seller) Paid(ctx context.Context, p telegram.Payment) (string, error) {
 	id, ok := strings.CutPrefix(p.Payload, payload)
@@ -444,29 +524,40 @@ func (s seller) Paid(ctx context.Context, p telegram.Payment) (string, error) {
 		return "", errors.New("not an order: " + p.Payload)
 	}
 	o, err := s.m.order(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("%w: счёта больше нет", errNobody)
+	}
 	if err != nil {
 		return "", err
 	}
 	m := s.m
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.refunding[p.Charge] {
+		return "", errors.New("the payment is being given back")
+	}
 	n := 0
-	if err := m.db.QueryRowContext(ctx, `SELECT count(*) FROM rent_payments WHERE charge = ?`, p.Charge).Scan(&n); err != nil {
+	if err := m.db.QueryRowContext(ctx, taken, p.Charge).Scan(&n); err != nil {
 		return "", err
 	}
 	if n == 0 {
 		if !m.exists(o.User) {
-			return "", errors.New("user " + o.User + " is gone")
+			return "", fmt.Errorf("%w: пользователя %s больше нет", errNobody, o.User)
 		}
 		err := m.tx(ctx, func(tx *sql.Tx) (term, error) {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO rent_payments (charge, ord, user, days, stars, payer, name, at) VALUES (?,?,?,?,?,?,?,?)`,
-				p.Charge, o.ID, o.User, o.Days, p.Stars, p.Payer.ID, p.Payer.Name, p.At); err != nil {
+			t, err := m.give(ctx, tx, o.User, o.Days)
+			if err != nil {
+				return t, err
+			}
+			// OR REPLACE: noted as lost before
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO rent_payments (charge, ord, user, days, stars, payer, name, at, since, till) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+				p.Charge, o.ID, o.User, o.Days, p.Stars, p.Payer.ID, p.Payer.Name, p.At, t.Until-int64(o.Days)*86400, t.Until); err != nil {
 				return term{}, err
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE rent_orders SET paid = ? WHERE id = ?`, p.At, o.ID); err != nil {
 				return term{}, err
 			}
-			return m.give(ctx, tx, o.User, o.Days)
+			return t, nil
 		})
 		if err != nil {
 			return "", err
@@ -529,15 +620,32 @@ func (s seller) Order(ctx context.Context, user, data string) (string, error) {
 // reconcile: payments the bot took and we did not (we went down between the two), and Stars given back not from the
 // panel: Telegram's own list is asked
 func (m *Module) reconcile(ctx context.Context) error {
-	if !telegram.On() {
+	bot := botOf()
+	if bot == "" {
 		return nil
 	}
-	offset := 0
-	if b, ok, _ := m.store.KV(ctx, "star_offset"); ok {
-		offset, _ = strconv.Atoi(string(b))
+	// a place in the list of this very bot: another one's list is another
+	key := "star_offset/" + bot
+	b, ok, err := m.store.KV(ctx, key)
+	if err != nil {
+		return err
 	}
+	if !ok { // kept before it was a bot's own: the bot of now has it, once
+		if b, ok, err = m.store.KV(ctx, "star_offset"); err != nil {
+			return err
+		}
+		if ok {
+			if err := m.store.SetKV(ctx, key, b); err != nil {
+				return err
+			}
+			if err := m.store.DeleteKV(ctx, "star_offset"); err != nil {
+				return err
+			}
+		}
+	}
+	offset, _ := strconv.Atoi(string(b))
 	for {
-		list, n, err := telegram.Transactions(ctx, offset)
+		list, n, err := transactions(ctx, offset)
 		if err != nil {
 			return err
 		}
@@ -545,7 +653,7 @@ func (m *Module) reconcile(ctx context.Context) error {
 			return err
 		}
 		if n < 100 || len(list) > 0 && time.Since(time.Unix(list[len(list)-1].At, 0)) < 2*time.Minute { // the last page, or one with payments left for later: read again the next time
-			return m.store.SetKV(ctx, "star_offset", []byte(strconv.Itoa(offset)))
+			return m.store.SetKV(ctx, key, []byte(strconv.Itoa(offset)))
 		}
 		offset += n
 	}
@@ -577,65 +685,108 @@ func (m *Module) returned(ctx context.Context, p telegram.Payment) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var user string
-	var days int
-	err := m.db.QueryRowContext(ctx, `SELECT user, days FROM rent_payments WHERE charge = ? AND refunded = 0`, p.Charge).Scan(&user, &days)
+	err := m.db.QueryRowContext(ctx, `SELECT user FROM rent_payments WHERE charge = ? AND refunded = 0`, p.Charge).Scan(&user)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if err := m.takeBack(ctx, p.Charge, user, days, p.At); err != nil {
+	if err := m.takeBack(ctx, p.Charge, p.At); err != nil {
 		return err
 	}
 	m.log.Warn("refunded not from the panel", "user", user, "charge", p.Charge)
 	return nil
 }
 
-// takeBack (m.mu held): a payment is noted as given back, and its days go
-func (m *Module) takeBack(ctx context.Context, charge, user string, days int, at int64) error {
+// takeBack (m.mu held): a payment is noted as given back, and what is left of its days goes; what was paid after it
+// begins so much earlier
+func (m *Module) takeBack(ctx context.Context, charge string, at int64) error {
+	// read before the transaction: one that reads first and writes after does not wait for another writer, it fails
+	var user string
+	var since, till, rest int64
+	if err := m.db.QueryRowContext(ctx, `SELECT user, since, till FROM rent_payments WHERE charge = ?`, charge).Scan(&user, &since, &till); err != nil {
+		return err
+	}
+	t, ok := m.terms[user]
+	if ok {
+		rest = max(0, min(till, t.Until)-max(since, time.Now().Unix()))
+	}
 	return m.tx(ctx, func(tx *sql.Tx) (term, error) {
-		if _, err := tx.ExecContext(ctx, `UPDATE rent_payments SET refunded = ? WHERE charge = ?`, at, charge); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE rent_payments SET refunded = ?, till = till - ? WHERE charge = ?`, at, rest, charge); err != nil {
 			return term{}, err
 		}
-		t, ok := m.terms[user]
-		if !ok {
+		if rest == 0 {
 			return term{}, nil
 		}
-		t.Until -= int64(days) * 86400
+		if _, err := tx.ExecContext(ctx, `UPDATE rent_payments SET since = since - ?, till = till - ? WHERE user = ? AND charge <> ? AND since >= ?`,
+			rest, rest, user, charge, till); err != nil {
+			return term{}, err
+		}
+		t.Until -= rest
 		return t, putTerm(ctx, tx, t)
 	})
 }
+
+// cut: a term made to end earlier by an admin — the payments' days past its end are no more
+func cut(ctx context.Context, q core.Execer, user string, until int64) error {
+	_, err := q.ExecContext(ctx, `UPDATE rent_payments SET since = min(since, ?), till = ? WHERE user = ? AND till > ?`, until, until, user, until)
+	return err
+}
+
+// taken: the payment is dealt with — its days given, or its Stars back
+const taken = `SELECT count(*) FROM rent_payments WHERE charge = ? AND (lost = 0 OR refunded > 0)`
 
 func (m *Module) missed(ctx context.Context, p telegram.Payment) error {
 	if !strings.HasPrefix(p.Payload, payload) || time.Since(time.Unix(p.At, 0)) < time.Minute {
 		return nil // somebody else's, or the bot is about to bring it
 	}
 	n := 0
-	if err := m.db.QueryRowContext(ctx, `SELECT count(*) FROM rent_payments WHERE charge = ?`, p.Charge).Scan(&n); err != nil || n > 0 {
+	if err := m.db.QueryRowContext(ctx, taken, p.Charge).Scan(&n); err != nil || n > 0 {
 		return err
 	}
 	text, err := seller{m}.Paid(ctx, p)
-	if err != nil { // its user or order is gone: a person decides; said once
-		key := "lost/" + p.Charge
-		if _, ok, _ := m.store.KV(ctx, key); !ok {
-			m.log.Error("a payment for nobody", "charge", p.Charge, "err", err)
-			telegram.TellAdmins(ctx, fmt.Sprintf("Оплата без получателя: %d ⭐ от %s (id %d). Номер: %s. %v", p.Stars, p.Payer.Name, p.Payer.ID, p.Charge, err))
-			return m.store.SetKV(ctx, key, []byte("1"))
-		}
-		return nil
+	if errors.Is(err, errNobody) { // a person decides; said once
+		return m.lose(ctx, p, err)
+	}
+	if err != nil {
+		return err // the page is read again
 	}
 	m.log.Warn("a payment found late", "charge", p.Charge)
-	telegram.Tell(ctx, p.Payer.ID, text)
+	tell(ctx, p.Payer.ID, text)
+	return nil
+}
+
+// lose notes a payment nobody could be given the days of: it is in the panel's list, where its Stars can be given back
+func (m *Module) lose(ctx context.Context, p telegram.Payment, why error) error {
+	o, err := m.order(ctx, strings.TrimPrefix(p.Payload, payload))
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	user := "без получателя"
+	if o.User != "" {
+		user = strings.TrimSuffix(o.User, gone) + gone
+	}
+	res, err := m.db.ExecContext(ctx, `INSERT OR IGNORE INTO rent_payments (charge, ord, user, days, stars, payer, name, at, lost) VALUES (?,?,?,?,?,?,?,?,1)`,
+		p.Charge, o.ID, user, o.Days, p.Stars, p.Payer.ID, p.Payer.Name, p.At)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil // known
+	}
+	m.log.Error("a payment for nobody", "charge", p.Charge, "err", why)
+	telegram.TellAdmins(ctx, fmt.Sprintf("Оплата без получателя: %d ⭐ от %s (id %d). Номер: %s. %v. Вернуть звёзды можно в списке оплат.", p.Stars, p.Payer.Name, p.Payer.ID, p.Charge, why))
 	return nil
 }
 
 // remind: 3 days and 1 day before the end, and at it; a short term (the try) — only at the end
 func (m *Module) remind(ctx context.Context) error {
-	if !telegram.On() {
+	if botOf() == "" {
 		return nil
 	}
 	type word struct {
+		was    term // before it was noted as told
 		id     int64
 		text   string
 		offers []telegram.Offer
@@ -656,26 +807,46 @@ func (m *Module) remind(ctx context.Context) error {
 		if stage <= t.told {
 			continue
 		}
+		was := t
 		t.told = stage
 		if err := m.saveTerm(ctx, t); err != nil {
 			m.mu.Unlock()
 			return err
 		}
-		if id := telegram.IDOf(t.User); id != 0 && now-t.Until < 3*86400 {
+		if id := idOf(t.User); id != 0 && now-t.Until < 3*86400 {
 			offers := m.offers(t.User)
 			if len(offers) > 0 {
 				text += " Продлить можно здесь или в KinoGo: Настройки → TorrServer."
 			}
-			out = append(out, word{id, text, offers})
+			out = append(out, word{was, id, text, offers})
 		}
 	}
 	m.mu.Unlock()
 	for _, x := range out {
-		if err := telegram.Tell(ctx, x.id, x.text, x.offers...); err != nil {
+		if err := tell(ctx, x.id, x.text, x.offers...); err != nil {
 			m.log.Warn("reminder", "err", err)
+			if !errors.Is(err, telegram.ErrRefused) { // Telegram did not answer: said the next time
+				m.untold(ctx, x.was)
+			}
 		}
 	}
 	return nil
+}
+
+// untold: a reminder did not get through — the term is as it was, unless it has changed since
+func (m *Module) untold(ctx context.Context, was term) {
+	ctx, stop := kept(ctx)
+	defer stop()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.terms[was.User]
+	if !ok || t.Until != was.Until || t.told <= was.told {
+		return
+	}
+	t.told = was.told
+	if err := m.saveTerm(ctx, t); err != nil {
+		m.log.Error("reminder", "err", err)
+	}
 }
 
 func (m *Module) handleOffer(w http.ResponseWriter, _ *http.Request) {
@@ -726,6 +897,13 @@ func (m *Module) handleSale(w http.ResponseWriter, r *http.Request) {
 		broken(w, err)
 		return
 	}
+	if s.On != m.sale.On { // the bot's «Меню» names what is sold (asks Shop: once m.mu is free)
+		go func() {
+			ctx, stop := kept(r.Context())
+			defer stop()
+			setCommands(ctx)
+		}()
+	}
 	m.sale = s
 	core.WriteJSON(w, 200, s)
 }
@@ -771,22 +949,45 @@ func (m *Module) handleRefund(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	var user string
-	var days int
 	var payer, refunded int64
-	if err := m.db.QueryRowContext(ctx, `SELECT user, days, payer, refunded FROM rent_payments WHERE charge = ?`, req.Charge).
-		Scan(&user, &days, &payer, &refunded); err != nil || refunded > 0 {
+	state := func(ctx context.Context) error {
+		return m.db.QueryRowContext(ctx, `SELECT user, payer, refunded FROM rent_payments WHERE charge = ?`, req.Charge).Scan(&user, &payer, &refunded)
+	}
+	m.mu.Lock()
+	err := state(ctx)
+	busy := m.refunding[req.Charge]
+	if err == nil && refunded == 0 && !busy {
+		m.refunding[req.Charge] = true
+		defer func() { // after the unlock below: deferred before it
+			m.mu.Lock()
+			delete(m.refunding, req.Charge)
+			m.mu.Unlock()
+		}()
+	}
+	m.mu.Unlock()
+	switch {
+	case err != nil || refunded > 0:
 		fail(w, http.StatusBadRequest, "нет такой оплаты или она уже возвращена")
 		return
+	case busy:
+		fail(w, http.StatusBadRequest, "эту оплату сейчас возвращают")
+		return
 	}
-	// refunded there and not noted here (a crash between the two): Telegram says so, and it is noted now
+	// not under the lock: Telegram may answer slowly, and everybody's playback asks for it.
+	// Refunded there and not noted here (a crash between the two): Telegram says so, and it is noted now
 	if err := m.refund(ctx, payer, req.Charge); err != nil && !strings.Contains(err.Error(), "CHARGE_ALREADY_REFUNDED") {
 		fail(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	if err := m.takeBack(ctx, req.Charge, user, days, time.Now().Unix()); err != nil {
+	ctx, stop := kept(ctx) // the Stars are back: noted though the admin's page is closed
+	defer stop()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err = state(ctx); err == nil && refunded == 0 { // else reconcile has seen it in Telegram's list meanwhile
+		err = m.takeBack(ctx, req.Charge, time.Now().Unix())
+	}
+	if err != nil {
 		broken(w, err)
 		return
 	}

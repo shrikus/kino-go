@@ -3,6 +3,8 @@ package rent
 import (
 	"context"
 	"errors"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -300,5 +302,319 @@ func TestRefundOutside(t *testing.T) {
 	}
 	if left(m, "ann") < 0 {
 		t.Fatal("the days taken twice")
+	}
+}
+
+// paidFor: a user's payment of 30 days taken in
+func paidFor(t *testing.T, m *Module, user, charge string) telegram.Payment {
+	t.Helper()
+	id := call(t, m.handleOrder, core.Viewer{Name: user}, nil, `{"days":30}`, "", 200)["id"].(string)
+	p := telegram.Payment{Charge: charge, Payload: payload + id, Stars: 150, At: time.Now().Unix() - 300}
+	if _, err := (seller{m}).Paid(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// pass: so many days go by for a user
+func pass(t *testing.T, m *Module, user string, days int64) {
+	t.Helper()
+	x := m.terms[user]
+	x.Until -= days * 86400
+	if err := m.saveTerm(context.Background(), x); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.db.Exec(`UPDATE rent_payments SET at = at - ?1, since = since - ?1, till = till - ?1 WHERE user = ?2`, days*86400, user); err != nil {
+		t.Fatal(err)
+	}
+}
+
+var boss = core.Viewer{Name: "boss", Admin: true}
+
+// A payment given back takes what is left of its own days, never those of another one.
+func TestRefundPeriods(t *testing.T) {
+	refund := func(m *Module, charge string, want int64) {
+		t.Helper()
+		call(t, m.handleRefund, boss, nil, `{"charge":"`+charge+`"}`, "", 200)
+		if got := max(0, left(m, "ann")); got != want {
+			t.Fatalf("%s given back: %d days left, want %d", charge, got, want)
+		}
+	}
+	setDays := func(m *Module, days string) {
+		t.Helper()
+		call(t, m.handleTerm, boss, map[string]string{"user": "ann"}, `{"days":`+days+`}`, "", 200)
+	}
+
+	m, _ := shop(t) // used up, and another bought later
+	paidFor(t, m, "ann", "a")
+	pass(t, m, "ann", 40)
+	paidFor(t, m, "ann", "b")
+	refund(m, "a", 30)
+	refund(m, "b", 0)
+
+	m, _ = shop(t) // paid ahead: the running one is given back, the next ones begin earlier
+	paidFor(t, m, "ann", "a")
+	paidFor(t, m, "ann", "b")
+	paidFor(t, m, "ann", "c")
+	pass(t, m, "ann", 10)
+	refund(m, "a", 60)
+	pass(t, m, "ann", 10) // 10 days of b are used
+	refund(m, "b", 30)
+	refund(m, "c", 0)
+
+	m, _ = shop(t) // renewed before the end; the later one first
+	paidFor(t, m, "ann", "a")
+	pass(t, m, "ann", 25)
+	paidFor(t, m, "ann", "b")
+	refund(m, "b", 5)
+	refund(m, "a", 0)
+
+	m, _ = shop(t) // days taken off by hand are not taken twice; those given by hand stay
+	paidFor(t, m, "ann", "a")
+	setDays(m, "-10")
+	paidFor(t, m, "ann", "b")
+	setDays(m, "7")
+	refund(m, "a", 37)
+	refund(m, "b", 7)
+
+	m, _ = shop(t) // ended by hand, bought again
+	paidFor(t, m, "ann", "a")
+	if err := m.end(context.Background(), "ann"); err != nil {
+		t.Fatal(err)
+	}
+	paidFor(t, m, "ann", "b")
+	refund(m, "a", 30)
+}
+
+// Payments made before their periods were kept get them by the step of the migration.
+func TestGuessPeriods(t *testing.T) {
+	m, _ := shop(t)
+	bg, now := context.Background(), time.Now().Unix()
+	const d = 86400
+	add := func(user, charge string, at int64) {
+		if _, err := m.db.Exec(`INSERT INTO rent_payments (charge, ord, user, days, stars, payer, at) VALUES (?, '', ?, 30, 150, 1, ?)`, charge, user, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	term := func(user string, until int64) {
+		if err := m.saveTerm(bg, term{User: user, login: user, password: "p", Until: until}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("ann", "a1", now-10*d) // paid ahead
+	add("ann", "a2", now-9*d)
+	term("ann", now+50*d)
+	add("bob", "b1", now-10*d) // ended by hand on the 5th day, bought again a day later
+	add("bob", "b2", now-4*d)
+	term("bob", now+26*d)
+	add("cat", "c1", now-50*d) // no term any more
+	if err := guessPeriods(bg, m.db); err != nil {
+		t.Fatal(err)
+	}
+	for charge, want := range map[string][2]int64{"a1": {-10, 20}, "a2": {20, 50}, "b1": {-34, -4}, "b2": {-4, 26}} {
+		var since, till int64
+		if err := m.db.QueryRow(`SELECT since, till FROM rent_payments WHERE charge = ?`, charge).Scan(&since, &till); err != nil {
+			t.Fatal(err)
+		}
+		if since != now+want[0]*d || till != now+want[1]*d {
+			t.Errorf("%s: from %d to %d, want %v", charge, (since-now)/d, (till-now)/d, want)
+		}
+	}
+	call(t, m.handleRefund, boss, nil, `{"charge":"b1"}`, "", 200)
+	call(t, m.handleRefund, boss, nil, `{"charge":"c1"}`, "", 200)
+	if left(m, "bob") != 26 {
+		t.Fatal("bob lost days of the later payment", left(m, "bob"))
+	}
+}
+
+// Telegram answering a refund slowly holds nobody up; the same payment is not given back twice at once.
+func TestRefundUnlocked(t *testing.T) {
+	m, _ := shop(t)
+	p := paidFor(t, m, "ann", "a")
+	asked, answer, done := make(chan bool), make(chan bool), make(chan bool)
+	ctx, leave := context.WithCancel(core.WithViewer(context.Background(), boss))
+	m.refund = func(context.Context, int64, string) error { asked <- true; <-answer; return nil }
+	go func() {
+		m.handleRefund(httptest.NewRecorder(), httptest.NewRequest("POST", "/", strings.NewReader(`{"charge":"a"}`)).WithContext(ctx))
+		close(done)
+	}()
+	<-asked
+	free := make(chan bool)
+	go func() { call(t, m.handleOffer, core.Viewer{}, nil, "", "", 200); close(free) }()
+	select {
+	case <-free:
+	case <-time.After(5 * time.Second):
+		t.Error("everybody waits for Telegram")
+	}
+	if !t.Failed() {
+		call(t, m.handleRefund, boss, nil, `{"charge":"a"}`, "", 400)
+		if _, err := (seller{m}).Paid(context.Background(), p); err == nil {
+			t.Error("taken in while it is given back")
+		}
+	}
+	leave() // the admin closed the page
+	close(answer)
+	<-done
+	if max(0, left(m, "ann")) != 0 || len(m.refunding) != 0 {
+		t.Fatal("given back, and the days stay", left(m, "ann"), m.refunding)
+	}
+}
+
+// What a removed user left goes to no later user of the same name: the invoices open or paid, the term — written
+// though the admin's page is closed, or dropped at the next start.
+func TestRemovedLeavesNothing(t *testing.T) {
+	m, _ := shop(t)
+	bg := context.Background()
+	exists := true
+	m.exists = func(string) bool { return exists }
+	paidFor(t, m, "bob", "a")
+	id := call(t, m.handleOrder, core.Viewer{Name: "bob"}, nil, `{"days":30}`, "", 200)["id"].(string)
+	closed, stop := context.WithCancel(bg)
+	stop()
+	m.removed(closed, "bob")
+	late := telegram.Payment{Charge: "late", Payload: payload + id, Stars: 150, At: time.Now().Unix() - 300}
+	m.exists = func(user string) bool { return !strings.HasSuffix(user, gone) } // another bob
+	if (seller{m}).Check(bg, late.Payload, 150) == "" {
+		t.Fatal("the old bob's invoice may be paid")
+	}
+	if err := m.missed(bg, late); err != nil || len(m.terms) != 0 {
+		t.Fatal("the new bob has the old one's days", err, m.terms)
+	}
+	again := &Module{}
+	if err := again.open(bg, m.store, m.log); err != nil || len(again.terms) != 0 {
+		t.Fatal("the term is back after a restart", err, again.terms)
+	}
+
+	paidFor(t, m, "cat", "c")
+	m.exists = func(user string) bool { return user != "cat" } // removed, and the hook never ran
+	if err := m.dropGone(bg); err != nil || len(m.terms) != 0 {
+		t.Fatal(err, m.terms)
+	}
+	m.exists = func(string) bool { return true }
+	paidFor(t, m, "cat", "c2")
+	call(t, m.handleRefund, boss, nil, `{"charge":"c"}`, "", 200)
+	if left(m, "cat") != 30 {
+		t.Fatal(left(m, "cat"))
+	}
+}
+
+// A payment for nobody is in the list, once, and its Stars can be given back; one the database did not take is tried
+// again and is not called lost.
+func TestLostPayment(t *testing.T) {
+	m, back := shop(t)
+	bg := context.Background()
+	lost := telegram.Payment{Charge: "x", Payload: payload + "nosuch", Stars: 150, Payer: telegram.Payer{ID: 7, Name: "Ann"}, At: time.Now().Unix() - 300}
+	for range 2 {
+		if err := m.missed(bg, lost); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if list, _, err := m.payments(bg); err != nil || len(list) != 1 || list[0].Charge != "x" {
+		t.Fatal(list, err)
+	}
+	call(t, m.handleRefund, boss, nil, `{"charge":"x"}`, "", 200)
+	if err := m.missed(bg, lost); err != nil || len(*back) != 1 {
+		t.Fatal(err, *back)
+	}
+
+	id := call(t, m.handleOrder, core.Viewer{Name: "ann"}, nil, `{"days":30}`, "", 200)["id"].(string)
+	p := telegram.Payment{Charge: "y", Payload: payload + id, Stars: 150, At: time.Now().Unix() - 300}
+	if _, err := m.db.Exec(`CREATE TRIGGER busy BEFORE INSERT ON rent_terms BEGIN SELECT RAISE(ABORT, 'busy'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.missed(bg, p); err == nil {
+		t.Fatal("not taken in, and the list is read on")
+	}
+	m.db.Exec(`DROP TRIGGER busy`)
+	if err := m.missed(bg, p); err != nil || left(m, "ann") != 30 {
+		t.Fatal(err, left(m, "ann"))
+	}
+}
+
+// The place in Telegram's list is each bot's own; the one kept before that is the bot's of now.
+func TestReconcilePerBot(t *testing.T) {
+	m, _ := shop(t)
+	bg := context.Background()
+	wasBot, wasList := botOf, transactions
+	t.Cleanup(func() { botOf, transactions = wasBot, wasList })
+	bot, asked := "1", -1
+	botOf = func() string { return bot }
+	transactions = func(_ context.Context, offset int) ([]telegram.Payment, int, error) {
+		asked = offset
+		return nil, 0, nil
+	}
+	m.store.SetKV(bg, "star_offset", []byte("200"))
+	for _, x := range []struct {
+		bot  string
+		want int
+	}{{"1", 200}, {"2", 0}, {"1", 200}} {
+		bot = x.bot
+		if err := m.reconcile(bg); err != nil || asked != x.want {
+			t.Fatalf("bot %s: from %d, want %d (%v)", x.bot, asked, x.want, err)
+		}
+	}
+}
+
+// A day given for a trouble, or days taken off, make no try of a paid term.
+func TestSpanStays(t *testing.T) {
+	m, _ := shop(t)
+	paidFor(t, m, "ann", "a")
+	for _, d := range []string{"1", "-5"} {
+		call(t, m.handleTerm, boss, map[string]string{"user": "ann"}, `{"days":`+d+`}`, "", 200)
+		if x := m.terms["ann"]; x.trial() || x.span != 30 {
+			t.Fatal(d, x.span)
+		}
+	}
+	call(t, m.handleTerm, boss, map[string]string{"user": "bob"}, `{"days":1}`, "", 200)
+	if x := m.terms["bob"]; !x.trial() {
+		t.Fatal("a day to try")
+	}
+}
+
+func TestCheckSaleOff(t *testing.T) {
+	m, _ := shop(t)
+	id := call(t, m.handleOrder, core.Viewer{Name: "ann"}, nil, `{"days":30}`, "", 200)["id"].(string)
+	if why := (seller{m}).Check(context.Background(), payload+id, 150); why != "" {
+		t.Fatal(why)
+	}
+	was, told := setCommands, make(chan bool, 1)
+	t.Cleanup(func() { setCommands = was })
+	setCommands = func(ctx context.Context) { (seller{m}).Shop(ctx); told <- true } // it asks what is sold: no deadlock
+	call(t, m.handleSale, boss, nil, `{"on":false}`, "", 200)
+	if (seller{m}).Check(context.Background(), payload+id, 150) == "" {
+		t.Fatal("paid while nothing is sold")
+	}
+	select {
+	case <-told:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the bot's commands are the old ones")
+	}
+}
+
+// A reminder Telegram did not take is given again; one it refused is not.
+func TestRemindAgain(t *testing.T) {
+	m, _ := shop(t)
+	bg := context.Background()
+	wasBot, wasTell := botOf, tell
+	t.Cleanup(func() { botOf, tell = wasBot, wasTell })
+	botOf = func() string { return "1" }
+	n, answer := 0, errors.New("no network")
+	tell = func(context.Context, int64, string, ...telegram.Offer) error { n++; return answer }
+	paidFor(t, m, "ann", "a")
+	pass(t, m, "ann", 28)
+	for i, x := range []struct {
+		err  error
+		want int
+	}{{answer, 1}, {nil, 2}, {nil, 2}} {
+		answer = x.err
+		if err := m.remind(bg); err != nil || n != x.want {
+			t.Fatal(i, n, err)
+		}
+	}
+	pass(t, m, "ann", 1) // the last day's
+	answer = telegram.ErrRefused
+	m.remind(bg)
+	if m.remind(bg); n != 3 {
+		t.Fatal("told again though refused", n)
 	}
 }
