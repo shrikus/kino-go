@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, type RentAdmin, type RentMe, type RentPayment, type RentPlan, type RentSale, type RentServer, type RentTerm } from '../api'
 import { copyText } from '../external'
-import { Button, Modal, Spinner } from '../ui/parts'
+import { Button, Choice, Modal, Spinner } from '../ui/parts'
 import { QR } from '../ui/qr'
 import { noOpen } from '../ui/telegram'
 import { inBrowser } from '../platform'
@@ -242,17 +242,17 @@ function ServerPick({ me, onPick, onClose }: { me: RentMe; onPick: (id: number) 
   }
   return (
     <Modal settings title="Сервер" onClose={onClose}>
-      <Button primary={!current} autofocus={!current} onClick={() => onPick(0)}>Выбирать автоматически</Button>
+      <div class="choices">
+      <Choice on={!current} onClick={() => onPick(0)}>Выбирать автоматически</Choice>
       {servers.map((x) => (
-        <div key={x.id} class="rent-server">
-          <Button primary={x.id === current} autofocus={x.id === current} onClick={() => onPick(x.id)}>{x.name + note(x)}</Button>
-          {typeof got[x.id] === 'number' ? <SpeedBadges mbps={got[x.id] as number} /> : null}
-        </div>
+        <Choice key={x.id} on={x.id === current} onClick={() => onPick(x.id)}
+          extra={typeof got[x.id] === 'number' ? <SpeedBadges mbps={got[x.id] as number} /> : undefined}>{x.name + note(x)}</Choice>
       ))}
+      </div>
       {can ? (
         <>
           <div class="muted">Скорость от сервера до этого устройства. Замер идёт несколько секунд на каждый сервер; видео на это время лучше остановить</div>
-          <Button onClick={measure}>{now ? 'Замеряю…' : Object.keys(got).length ? 'Замерить ещё раз' : 'Замерить скорость'}</Button>
+          <div class="settings__buttons"><Button onClick={measure}>{now ? 'Замеряю…' : Object.keys(got).length ? 'Замерить ещё раз' : 'Замерить скорость'}</Button></div>
         </>
       ) : null}
     </Modal>

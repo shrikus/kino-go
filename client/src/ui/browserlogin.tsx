@@ -3,7 +3,7 @@
 // keeps the session (its cookies, its browser's User-Agent) and the window closes.
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, type TrackerAccount } from '../api'
-import { Button, Modal } from './parts'
+import { Button, Modal, Spinner } from './parts'
 
 // the keys a page needs that are not text
 const special: Record<string, string> = {
@@ -98,28 +98,39 @@ export function BrowserLogin({ account, captcha, onClose }: { account: TrackerAc
         ? 'Это браузер сервера. Если сайт просит код, введите его на странице, дождитесь обычной страницы сайта и нажмите «Готово».'
         : 'Это браузер сервера: войдите на сайте как обычно — логин, пароль, капча. Как только сайт пустит, KinoGo сохранит вход сам.'}</div>
       {error ? <div class="error">{error}</div> : null}
-      {!view && !error ? <div class="muted">Открываю браузер…</div> : null}
-      {view ? (
+ {/* a browser's window: its bar with the site's address, the page under it */}
+      {view || !error ? (
+        <div class="blogin">
+          <div class="blogin__bar"><span class="blogin__dots" aria-hidden="true"><i /><i /><i /></span><span class="blogin__url">{account.site.replace(/^https?:[/][/]/, '').replace(/[/]$/, '')}</span></div>
+      {!view ? <div class="blogin__wait"><Spinner text="Открываю браузер сервера…" /></div> : (
         <div class="blogin__screen" tabIndex={0} data-f onKeyDown={key} style={{ aspectRatio: view.width + ' / ' + view.height }}>
           <img src={`/m/trackers/${id}/browser/frame?token=${view.token}&n=${frame}`} onLoad={() => loaded(450)} onError={() => loaded(3000)} onClick={click as any} alt="" draggable={false} />
         </div>
+      )}
+        </div>
       ) : null}
+      <div class="blogin__foot">
       {view ? (
         <div class="blogin__type">
           <input class="search__input settings__input" data-f placeholder="Текст — в поле, где курсор на странице" value={text}
             onInput={(e) => setText((e.target as HTMLInputElement).value)}
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (text) { send({ type: 'text', text }); setText('') } } }} />
           <Button onClick={() => { if (text) { send({ type: 'text', text }); setText('') } }}>Ввести</Button>
-          <Button onClick={() => send({ type: 'key', key: 'Enter' })}>Enter</Button>
-          <Button onClick={() => send({ type: 'key', key: 'Backspace' })}>⌫</Button>
-          <Button onClick={() => send({ type: 'key', key: 'Tab' })}>Tab</Button>
-          <Button onClick={() => send({ type: 'scroll', dy: 400 })}>↓</Button>
-          <Button onClick={() => send({ type: 'scroll', dy: -400 })}>↑</Button>
+          <span class="blogin__keys">
+            <Button title="Стереть" onClick={() => send({ type: 'key', key: 'Backspace' })}>⌫</Button>
+            <Button title="Следующее поле" onClick={() => send({ type: 'key', key: 'Tab' })}>Tab</Button>
+            <Button title="Enter" onClick={() => send({ type: 'key', key: 'Enter' })}>Enter</Button>
+          </span>
+          <span class="blogin__keys">
+            <Button title="Прокрутить вверх" onClick={() => send({ type: 'scroll', dy: -400 })}>↑</Button>
+            <Button title="Прокрутить вниз" onClick={() => send({ type: 'scroll', dy: 400 })}>↓</Button>
+          </span>
         </div>
       ) : null}
-      <div class="settings__buttons">
+        <div class="settings__buttons">
         {view ? <Button primary onClick={() => finish(false)}>{captcha ? (saving ? 'Проверяю…' : 'Готово, код введён') : saving ? 'Сохраняю…' : 'Готово, я вошёл'}</Button> : null}
         <Button onClick={() => onClose(null)}>Закрыть</Button>
+      </div>
       </div>
     </Modal>
   )

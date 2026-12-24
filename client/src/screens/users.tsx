@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, type AuthState, type DeviceInfo, type TgAdmin, type TrackerAccess, type TsSettings, type UserEntry } from '../api'
 import { roleName } from '../role'
 import type { Watched } from '../store'
-import { Button, Modal, SecretInput, Spinner, SwitchMark, Toggle } from '../ui/parts'
+import { Button, Field, Modal, SecretInput, Spinner, SwitchMark, Toggle } from '../ui/parts'
 import { Avatar, AvatarPicker } from '../ui/avatar'
 import { Devices, tsOf as tsOfDevice } from './devices'
 
@@ -371,13 +371,17 @@ function EditUser({ edit, onClose }: { edit: Edit; onClose: (changed: boolean) =
         <div class="error">Это владелец сервера: его аккаунты трекеров, TorrServer из конфига и домашний вход перейдут к следующему администратору.</div>
       ) : null}
       {edit.kind === 'add' || edit.kind === 'rename' ? (
-        <input class="search__input settings__input" data-f data-autofocus spellcheck={false} placeholder="Имя"
-          value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} onKeyDown={enter} />
+        <Field label="Имя">
+          <input class="search__input settings__input" data-f data-autofocus spellcheck={false}
+            value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} onKeyDown={enter} />
+        </Field>
       ) : null}
       {edit.kind === 'add' || edit.kind === 'password' || edit.kind === 'pin' ? (
-        <SecretInput class="search__input settings__input" inputMode={edit.kind === 'pin' ? 'numeric' : undefined} data-f
-          data-autofocus={edit.kind !== 'add' || undefined} placeholder={edit.kind === 'pin' ? 'От 4 до 8 цифр' : 'Пароль (от 6 символов)'}
-          value={pw} onInput={(e) => setPw((e.target as HTMLInputElement).value)} onKeyDown={enter} />
+        <Field label={edit.kind === 'pin' ? 'PIN' : 'Пароль'} hint={edit.kind === 'pin' ? 'От 4 до 8 цифр' : 'От 6 символов'}>
+          <SecretInput class="search__input settings__input" inputMode={edit.kind === 'pin' ? 'numeric' : undefined} data-f
+            data-autofocus={edit.kind !== 'add' || undefined}
+            value={pw} onInput={(e) => setPw((e.target as HTMLInputElement).value)} onKeyDown={enter} />
+        </Field>
       ) : null}
       {edit.kind === 'pin' ? <div class="muted">Им выходят из детского профиля и переключаются из него на другого пользователя.</div> : null}
       {edit.kind === 'kids' ? <div class="muted">{edit.user.kids
@@ -465,29 +469,32 @@ function TsEdit({ user, ts, onClose }: { user: UserEntry; ts?: TsSettings; onClo
       setError(String((e as Error).message || e))
     }
   }
-  const field = (key: keyof typeof v, label: string, secret = false, first = false) => {
+  const field = (key: keyof typeof v, label: string, placeholder = '', secret = false, first = false) => {
     const props = {
-      class: 'search__input settings__input', 'data-f': true, 'data-autofocus': first ? '' : undefined, placeholder: label, value: v[key],
+      class: 'search__input settings__input', 'data-f': true, 'data-autofocus': first ? '' : undefined, placeholder, value: v[key],
       onInput: (e: Event) => setV({ ...v, [key]: (e.target as HTMLInputElement).value }),
       onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter') save() },
     }
-    return secret ? <SecretInput key={key} {...props} />
-      : <input key={key} {...props} spellcheck={false} autocomplete="off" type="text" />
+    return (
+      <Field key={key} label={label}>
+        {secret ? <SecretInput {...props} /> : <input {...props} spellcheck={false} autocomplete="off" type="text" />}
+      </Field>
+    )
   }
   return (
     <Modal settings title={'TorrServer: ' + user.name} onClose={() => onClose(null)}>
       <div class="muted">Его TorrServer на всех его устройствах, где не задан свой (Устройства). То же, что он задаёт сам в
         Настройках → TorrServer. Адрес — как его видят его устройства (дома: http://192.168.x.x:8090).
         {user.owner ? ' Пусто — адрес из конфига сервера.' : ''}</div>
-      {field('url', 'Адрес: http://…:8090', false, true)}
-      {!ts?.away || ts.public_url ? field('public_url', 'Внешний адрес для плееров вне дома (если есть)') : null}
-      {field('user', 'Логин (если есть)')}
-      {field('password', ts?.has_password ? 'Пароль: задан, пусто — не менять' : 'Пароль (если есть)', true)}
+      {field('url', 'Адрес', 'http://…:8090', false, true)}
+      {!ts?.away || ts.public_url ? field('public_url', 'Внешний адрес для плееров вне дома', 'Если есть') : null}
+      {field('user', 'Логин', 'Если есть')}
+      {field('password', 'Пароль', ts?.has_password ? 'Задан; пусто — не менять' : 'Если есть', true)}
       <div class="ucard__label">Запасной — когда основной не отвечает</div>
-      {field('backup_url', 'Адрес: http://…:8090')}
-      {!ts?.away || ts.backup_public_url ? field('backup_public_url', 'Внешний адрес (если есть)') : null}
-      {field('backup_user', 'Логин (если есть)')}
-      {field('backup_password', ts?.backup_has_password ? 'Пароль: задан, пусто — не менять' : 'Пароль (если есть)', true)}
+      {field('backup_url', 'Адрес', 'http://…:8090')}
+      {!ts?.away || ts.backup_public_url ? field('backup_public_url', 'Внешний адрес', 'Если есть') : null}
+      {field('backup_user', 'Логин', 'Если есть')}
+      {field('backup_password', 'Пароль', ts?.backup_has_password ? 'Задан; пусто — не менять' : 'Если есть', true)}
       {error ? <div class="error">{error}</div> : null}
       <div class="settings__buttons">
         <Button primary onClick={save}>Сохранить</Button>

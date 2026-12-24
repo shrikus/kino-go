@@ -9,7 +9,7 @@ import { api, needsPin, type DeviceInfo } from '../api'
 import { applyDevice, type TvPlaylist } from '../store'
 import { withScheme } from '../torr'
 import { IconLaptop, IconPhone, IconTablet, IconTv } from '../ui/icons'
-import { Button, Modal, PinAsk, SecretInput, Spinner } from '../ui/parts'
+import { Button, Field, Modal, PinAsk, SecretInput, Spinner } from '../ui/parts'
 import { PairConfirm } from '../ui/pair'
 import { TvSettings } from './settings'
 
@@ -199,7 +199,7 @@ function DeviceWindow({ d, all, of, flash, onChanged, onClose }: {
       ) : null}
 
       {step === 'name' ? (
-        <FieldsBody fields={[{ key: 'name', label: 'Например: Зида в зале, Проектор', value: d.name }]} error={error}
+        <FieldsBody fields={[{ key: 'name', label: 'Имя', example: 'Например: Зида в зале, Проектор', value: d.name }]} error={error}
           onCancel={back} onSave={async (v) => {
             try {
               await api.setDevice(d.id, { name: v.name })
@@ -215,9 +215,9 @@ function DeviceWindow({ d, all, of, flash, onChanged, onClose }: {
         <FieldsBody error={error} onCancel={back}
           hint="Пусто — TorrServer пользователя (на всех его устройствах). Адрес — как его видит это устройство (дома: http://192.168.x.x:8090)"
           fields={[
-            { key: 'url', label: 'Адрес: http://…:8090', value: ts },
-            { key: 'user', label: 'Логин (если есть)', value: (d.settings?.device_ts?.user) || '' },
-            { key: 'password', label: 'Пароль (если есть)', value: (d.settings?.device_ts?.password) || '', secret: true },
+            { key: 'url', label: 'Адрес', example: 'http://…:8090', value: ts },
+            { key: 'user', label: 'Логин', example: 'Если есть', value: (d.settings?.device_ts?.user) || '' },
+            { key: 'password', label: 'Пароль', example: 'Если есть', value: (d.settings?.device_ts?.password) || '', secret: true },
           ]}
           onSave={async (v) => {
             const url = await withScheme(v.url) // without a scheme: the one where TorrServer answers
@@ -282,22 +282,25 @@ function DeviceWindow({ d, all, of, flash, onChanged, onClose }: {
 // FieldsBody: a few text fields and Save / Cancel, inside a window
 function FieldsBody({ hint, fields, error, onSave, onCancel }: {
   hint?: string; error?: string
-  fields: { key: string; label: string; value: string; secret?: boolean }[]
+  fields: { key: string; label: string; example?: string; value: string; secret?: boolean }[]
   onSave: (v: Record<string, string>) => Promise<void>; onCancel: () => void
 }) {
   const [v, setV] = useState<Record<string, string>>(Object.fromEntries(fields.map((f) => [f.key, f.value])))
   const go = () => onSave(v)
   return (
     <>
-      {fields.map((f, i) => f.secret ? (
-        <SecretInput key={f.key} class="search__input settings__input" data-f data-autofocus={i === 0 ? '' : undefined}
-          placeholder={f.label} value={v[f.key]}
-          onInput={(e) => setV({ ...v, [f.key]: (e.target as HTMLInputElement).value })} onKeyDown={(e) => { if (e.key === 'Enter') go() }} />
-      ) : (
-        <input key={f.key} class="search__input settings__input" data-f data-autofocus={i === 0 ? '' : undefined} spellcheck={false}
-          autocomplete="off" type="text" placeholder={f.label} value={v[f.key]}
-          onInput={(e) => setV({ ...v, [f.key]: (e.target as HTMLInputElement).value })} onKeyDown={(e) => { if (e.key === 'Enter') go() }} />
-      ))}
+      {fields.map((f, i) => {
+        const props = {
+          class: 'search__input settings__input', 'data-f': true, 'data-autofocus': i === 0 ? '' : undefined, placeholder: f.example, value: v[f.key],
+          onInput: (e: Event) => setV({ ...v, [f.key]: (e.target as HTMLInputElement).value }),
+          onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter') go() },
+        }
+        return (
+          <Field key={f.key} label={f.label}>
+            {f.secret ? <SecretInput {...props} /> : <input {...props} spellcheck={false} autocomplete="off" type="text" />}
+          </Field>
+        )
+      })}
       {hint ? <div class="muted">{hint}</div> : null}
       {error ? <div class="error">{error}</div> : null}
       <div class="settings__buttons">

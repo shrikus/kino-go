@@ -302,11 +302,56 @@ export function Modal({ title, onClose, children, bare, wide, settings }: { titl
     <Layered>
       <div class={'modal' + (bare ? ' modal--bare' : '') + (wide ? ' modal--wide' : '') + (settings ? ' modal--settings ym-hide-content' : '')} ref={ref} onClick={(e) => e.target === ref.current && onClose()}>
         <div class="modal__box">
-          {title ? <h2 class="modal__title">{title}</h2> : null}
+          {title ? (
+            <div class="modal__head">
+              <h2 class="modal__title">{title}</h2>
+              {/* for a mouse and a finger only: a remote has Back, and the focus starts at what the window is for */}
+              <button class="modal__x" type="button" tabIndex={-1} title="Закрыть" aria-label="Закрыть" onClick={onClose}>
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+              </button>
+            </div>
+          ) : null}
           {children}
         </div>
       </div>
     </Layered>
+  )
+}
+
+// Field: a text field of a window — its name over it, a word of help under it
+export function Field({ label, hint, children }: { label?: string; hint?: ComponentChildren; children: ComponentChildren }) {
+  return (
+    <div class="field">
+      {label ? <div class="field__label">{label}</div> : null}
+      {children}
+      {hint ? <div class="field__hint">{hint}</div> : null}
+    </div>
+  )
+}
+
+// Choice: one of a list to choose from, a row; the chosen one has a tick
+export function Choice({ on, onClick, children, extra }: { on: boolean; onClick: () => void; children: ComponentChildren; extra?: ComponentChildren }) {
+  return (
+    <button class={'choice' + (on ? ' choice--on' : '')} data-f tabIndex={-1} data-autofocus={on ? '' : undefined} aria-pressed={on} onClick={onClick}>
+      <span class="choice__name">{children}</span>
+      {extra}
+      <span class="choice__tick" aria-hidden="true">{on ? '✓' : ''}</span>
+    </button>
+  )
+}
+
+// ActionRow: a step further from a window (another window, a part of this one to unfold), as a row like Toggle's
+// open: it unfolds a part of this window (true: it is unfolded)
+export function ActionRow({ icon, name, descr, open, onClick }: { icon?: ComponentChildren; name: string; descr?: ComponentChildren; open?: boolean; onClick: () => void }) {
+  return (
+    <button class="toggle" data-f tabIndex={-1} aria-expanded={open} onClick={onClick}>
+      {icon ? <span class="toggle__icon" aria-hidden="true">{icon}</span> : null}
+      <span class="toggle__text">
+        <span class="toggle__name">{name}</span>
+        {descr ? <span class="toggle__descr">{descr}</span> : null}
+      </span>
+      <span class={'toggle__mark' + (open === undefined ? '' : open ? ' toggle__mark--up' : ' toggle__mark--down')} aria-hidden="true">›</span>
+    </button>
   )
 }
 
@@ -361,9 +406,10 @@ export function PinAsk({ hint, onPin, onClose }: { hint: string; onPin: (pin: st
   }
   return (
     <Modal title="Родительский PIN" onClose={onClose}>
+      <Field hint={hint}>
       <SecretInput class="search__input settings__input" inputMode="numeric" autocomplete="off" data-f data-autofocus
         placeholder="PIN" value={pin} onInput={(e) => setPin((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter') run() }} />
-      <div class="muted">{hint}</div>
+      </Field>
       {error ? <div class="error">{error}</div> : null}
       <div class="settings__buttons">
         <Button primary onClick={run}>{busy ? 'Проверяю…' : 'Продолжить'}</Button>

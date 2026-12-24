@@ -4,7 +4,7 @@ import { go, onRoute, top } from '../router'
 import { episodes as epMarks, probeOn, settings, started } from '../store'
 import { torr, torrentLink } from '../torr'
 import { showTitle } from '../titles'
-import { Badges, Button, Modal, Spinner } from '../ui/parts'
+import { Badges, Button, Choice, Modal, Spinner } from '../ui/parts'
 import { ErrorView } from '../ui/errors'
 import { longPress } from '../ui/watched'
 
@@ -511,12 +511,9 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
       ) : null}
       {sorting ? (
         <Modal title="Сортировка" onClose={() => setSorting(false)}>
-          {sorts.map((x) => (
-            <Button key={x.id} autofocus={x.id === sort} icon={x.id === sort ? '✓' : ' '} onClick={() => {
-              setSort(x.id)
-              setSorting(false)
-            }}>{x.title}</Button>
-          ))}
+          <div class="choices">
+            {sorts.map((x) => <Choice key={x.id} on={x.id === sort} onClick={() => { setSort(x.id); setSorting(false) }}>{x.title}</Choice>)}
+          </div>
         </Modal>
       ) : null}
       {menu ? (

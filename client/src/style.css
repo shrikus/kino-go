@@ -23,6 +23,8 @@
   --on-focus: #000; /* text on a focused (text-coloured) item */
   --on-focus-soft: #333;
   --accent-text: var(--accent); /* the accent as text */
+  --modal-bg: #14171c; /* a window: between the page and the rows on it */
+  --modal-line: rgba(255, 255, 255, 0.09);
   --side: 0rem; /* the screen's left offset: the side menu is hidden on a TV, docked on a desktop */
 }
 
@@ -238,9 +240,19 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 /* its window takes the whole screen: the site's page as close to its own size as the screen allows */
 .modal__box:has(.blogin__screen) { width: 99vw; max-width: 99vw; max-height: 99vh; padding: 0.8rem 1.2rem; gap: 0.5rem; }
 .modal__box:has(.blogin__screen) .modal__title { font-size: 1.2rem; margin: 0; }
-.blogin__screen { width: 100%; max-height: calc(99vh - 9.5rem); background: #000; border-radius: 0.4rem; overflow: hidden; outline: none; display: flex; justify-content: center; }
+.blogin__screen { width: 100%; max-height: calc(99vh - 14rem); background: #000; overflow: hidden; outline: none; display: flex; justify-content: center; }
 .blogin__screen:focus, .blogin__screen.focus { box-shadow: 0 0 0 3px var(--accent, #4a8cff); }
 .blogin__screen img { height: 100%; max-width: 100%; object-fit: contain; cursor: pointer; user-select: none; display: block; }
+.blogin { border-radius: 0.8rem; overflow: hidden; background: var(--surface); box-shadow: 0 0 0 1px var(--modal-line); }
+.blogin__bar { display: flex; align-items: center; gap: 0.9rem; padding: 0.4rem 0.9rem; }
+.blogin__dots { display: flex; }
+.blogin__dots i { width: 0.6rem; height: 0.6rem; margin-right: 0.35rem; border-radius: 50%; background: var(--muted); opacity: 0.45; }
+.blogin__url { flex: 1; min-width: 0; padding: 0.2rem 0.9rem; border-radius: 1rem; background: var(--surface2); color: var(--soft); font-size: 0.88rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.blogin__wait { display: flex; align-items: center; justify-content: center; height: 45vh; }
+.blogin__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1.2rem; }
+.blogin__foot > .blogin__type { flex: 1 1 30rem; }
+.blogin__keys { display: inline-flex; gap: 0.3rem; }
+.blogin__type .btn { padding: 0.65rem 1rem; font-size: 1rem; border-radius: 0.8rem; }
 .blogin__type { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 .blogin__type .settings__input { flex: 1 1 14rem; margin: 0; }
 .modal--bare .modal__box { background: none; padding: 0; min-width: 0; max-width: none; max-height: none; border-radius: 0; align-items: center; }
@@ -509,9 +521,49 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .badge--3d { background: #d84315; }
 
 /* ---- modal ---- */
-.modal { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.7); display: flex; align-items: center; justify-content: center; }
-.modal__box { background: var(--surface); border-radius: 1rem; padding: 2rem; min-width: 30rem; max-width: 60rem; max-height: 85vh; overflow-y: auto; display: flex; flex-direction: column; gap: 0.8rem; align-items: flex-start; }
-.modal__title, .settings .modal__title { font-size: 1.6rem; margin: 0 0 0.4rem; }
+.modal { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.72); display: flex; align-items: center; justify-content: center; }
+.modal__box { --surface: #1e222a; background: var(--modal-bg); border: 1px solid var(--modal-line); border-radius: 1.2rem; box-shadow: 0 1.5rem 4rem rgba(0, 0, 0, 0.55); padding: 1.7rem 1.8rem 1.8rem;
+  min-width: 34rem; max-width: 60rem; max-height: 88vh; overflow-y: auto; display: flex; flex-direction: column; gap: 0.9rem; align-items: stretch; }
+.theme-light .modal__box { --surface: #ffffff; }
+.modal--settings:not(.modal--wide) .modal__box { width: 42rem; max-width: 94vw; }
+/* a long window: its buttons stay in sight (a remote's focus could go under them: not on a TV) */
+.mode-desktop .modal--settings .modal__box > .settings__buttons:last-child { position: sticky; bottom: -1.8rem; margin-bottom: -1.8rem; padding: 0.9rem 0 1.8rem; background: var(--modal-bg); }
+.modal__box > * { flex: none; max-width: 100%; }
+.mode-desktop:not(.no-beauty) .modal { animation: fade 0.14s ease-out; }
+.mode-desktop:not(.no-beauty) .modal__box { animation: modal-in 0.18s ease-out; }
+@keyframes modal-in { from { opacity: 0; transform: translateY(0.8rem); } to { opacity: 1; transform: none; } }
+.modal__head { display: flex; align-items: flex-start; gap: 1rem; margin-bottom: 0.2rem; }
+.modal__title, .settings .modal__title { flex: 1; min-width: 0; font-size: 1.5rem; line-height: 1.25; margin: 0; overflow-wrap: break-word; }
+.modal__x { flex: none; display: flex; padding: 0.45rem; margin: -0.2rem -0.5rem 0 0; border-radius: 50%; background: var(--surface2); color: var(--muted); cursor: pointer; transition: background 0.12s, color 0.12s; }
+.modal__x:hover { background: var(--text); color: var(--on-focus); }
+.mode-tv .modal__x { display: none; }
+/* what stands in a window by itself: a menu's buttons are rows, an error is a note of its own */
+.modal__box > .btn { justify-content: flex-start; text-align: left; border-radius: 0.8rem; padding: 0.85rem 1.2rem; }
+.modal__box > .btn.focused { transform: none; }
+.modal__box .error { margin: 0; padding: 0.7rem 1rem; border-radius: 0.8rem; background: rgba(255, 90, 78, 0.12); line-height: 1.4; }
+.modal__box > .settings__buttons, .modal__box > .player__actions, .modal__box > .filter__end { margin-top: 0.5rem; }
+.modal__box > .spinner { justify-content: center; }
+.field { display: flex; flex-direction: column; gap: 0.4rem; }
+.field__label { font-size: 0.92rem; font-weight: 600; color: var(--soft); }
+.field__hint { font-size: 0.86rem; line-height: 1.4; color: var(--muted); }
+.modal .settings__input { min-width: 0; max-width: none; margin: 0; padding: 0.8rem 1.1rem; border-radius: 0.8rem; font-size: 1.15rem; box-shadow: inset 0 0 0 1px var(--modal-line); }
+.modal .settings__input::placeholder { color: var(--muted); opacity: 0.75; }
+.modal .settings__input.focused, .modal .settings__input:focus { box-shadow: 0 0 0 0.16rem var(--accent); }
+.modal .secret { max-width: none; margin: 0; }
+.modal .secret > .settings__input { padding-right: 3.6rem; }
+/* Choice: a list to choose one of, its rows as wide as the window */
+.choices { display: flex; flex-direction: column; gap: 0.4rem; }
+.choice { display: flex; align-items: center; gap: 1rem; width: 100%; padding: 0.8rem 1.2rem; border-radius: 0.8rem; background: var(--surface); color: var(--text);
+  font-size: 1.1rem; text-align: left; transition: background 0.12s, color 0.12s; }
+.choice__name { flex: 1; min-width: 0; }
+.choice__tick { flex: none; width: 1.2rem; font-weight: 800; text-align: center; color: var(--accent-text); }
+.choice--on, .mode-desktop:not(.kbd) .choice--on.focused { background: rgba(242, 194, 48, 0.14); color: var(--accent-text); font-weight: 600; }
+.choice.focused, .choice--on.focused { background: var(--text); color: var(--on-focus); }
+.choice.focused .choice__tick { color: inherit; }
+.mode-desktop:not(.kbd) .choice.focused:not(.choice--on) { background: var(--surface); color: var(--text); }
+.mode-desktop:not(.kbd) .choice--on.focused { background: rgba(242, 194, 48, 0.14); color: var(--accent-text); }
+.mode-desktop:not(.kbd) .choice:hover, .mode-desktop:not(.kbd) .choice.focused:not(.choice--on):hover { background: var(--surface2); }
+.mode-desktop:not(.kbd) .choice--on:hover, .mode-desktop:not(.kbd) .choice--on.focused:hover { background: rgba(242, 194, 48, 0.22); }
 .relmenu__sub { margin: -0.6rem 0 0.4rem; } /* a release's menu: its size and tracker under its name */
 /* its copies on other trackers: OK on one plays it from there */
 .mirrors { align-self: stretch; display: grid; gap: 0.35rem; margin-top: 0.4rem; }
@@ -915,7 +967,7 @@ html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-s
   .mode-desktop .player__controls { flex-wrap: wrap; }
   .mode-desktop .player__volume, .mode-desktop .player__track { display: none; }
   /* a dialog fits between the side menu and the screen's edge */
-  .mode-desktop .modal__box { min-width: 0; width: calc(100vw - var(--side) - 1.5rem); max-width: 34rem; padding: 1.2rem; margin-left: var(--side); }
+  .mode-desktop .modal__box { min-width: 0; width: calc(100vw - var(--side) - 1.5rem); max-width: 38rem; padding: 1.2rem; margin-left: var(--side); }
 }
 
 /* a small window (601–760 px): the docked menu is icons only — the ☰ button opens it with its labels over the screen */
@@ -1000,9 +1052,17 @@ html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-s
 .toggle__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.2rem; }
 .toggle__name { font-size: 1.1rem; }
 .toggle__descr { color: var(--muted); font-size: 0.85rem; line-height: 1.35; }
+.toggle__icon { flex: none; width: 1.8rem; font-size: 1.35rem; text-align: center; }
+.toggle__mark { flex: none; width: 1.4rem; font-size: 1.5rem; line-height: 1; text-align: center; color: var(--muted); }
 .toggle.focused { background: var(--text); color: var(--on-focus); }
+.toggle__mark--down { transform: rotate(90deg); }
+.toggle__mark--up { transform: rotate(-90deg); }
+.toggle.focused .toggle__mark { color: inherit; }
+/* the focus a mouse left on a row, or the window's first one: not lit until the arrows are in use */
+.mode-desktop:not(.kbd) .toggle.focused { background: var(--surface); color: var(--text); }
+.mode-desktop:not(.kbd) .toggle.focused .toggle__descr, .mode-desktop:not(.kbd) .toggle.focused .toggle__mark { color: var(--muted); }
 .toggle.focused .toggle__descr { color: var(--on-focus-soft); }
-.mode-desktop .toggle:hover { background: var(--surface2); }
+.mode-desktop .toggle:hover, .mode-desktop:not(.kbd) .toggle.focused:hover { background: var(--surface2); }
 .mode-desktop.kbd .toggle.focused:hover { background: var(--text); }
 .switch-mark { flex: none; position: relative; display: inline-block; width: 3.2rem; height: 1.8rem; border-radius: 1rem;
   background: var(--surface2); box-shadow: inset 0 0 0 2px var(--muted); transition: background 0.15s, box-shadow 0.15s; vertical-align: middle; }
@@ -1308,8 +1368,9 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 .fchip.focused .fchip__k, .fchip.focused .fchip__v { color: var(--on-focus); }
 .fbar > .btn--primary { padding: 1.05rem 1.8rem; }
 /* its lists: a long one (the genres, the countries) in columns */
-.cpick { display: flex; flex-direction: column; gap: 0.6rem; align-items: flex-start; }
-.cpick--grid { display: grid; grid-template-columns: repeat(3, auto); gap: 0.6rem 0.8rem; }
+.cpick { display: flex; flex-direction: column; gap: 0.4rem; }
+.cpick .choice { padding: 0.7rem 1.1rem; }
+.cpick--grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 0.4rem; }
 /* the years: a decade a line, the decade first */
 .years { display: flex; flex-direction: column; gap: 0.5rem; }
 .years__row { display: flex; gap: 0.4rem; flex-wrap: wrap; }
@@ -1411,6 +1472,8 @@ html.theme-light {
   --on-focus-soft: #d6d9de;
   --accent: #f0b400;
   --accent-text: #a86e00;
+  --modal-bg: #f3f4f6;
+  --modal-line: rgba(0, 0, 0, 0.1);
   color-scheme: light;
 }
 .theme-light .poster__img, .theme-light .episode__img, .theme-light .genre { box-shadow: 0 0.3rem 1rem rgba(0, 0, 0, 0.12); }
@@ -1419,7 +1482,7 @@ html.theme-light {
 .theme-light.mode-tv.side-open .side { box-shadow: none; } /* a TV's menu ends in a fade of its own background: a shadow past it drew a hard edge */
 .theme-light .modal { background: rgba(0, 0, 0, 0.45); }
 .theme-light .param.focused .param__value { color: #ffd66b; }
-.theme-light .launch, .theme-light .player { --bg: #0e1014; --bg-rgb: 14, 16, 20; --text: #eef0f3; --muted: #8d95a3; --surface: #191c22; --surface2: #232731; --on-focus: #000; --accent-text: #f2c230; }
+.theme-light .launch, .theme-light .player { --bg: #0e1014; --bg-rgb: 14, 16, 20; --text: #eef0f3; --muted: #8d95a3; --surface: #191c22; --surface2: #232731; --on-focus: #000; --accent-text: #f2c230; --modal-bg: #14171c; --modal-line: rgba(255, 255, 255, 0.09); }
 
 /* Settings -> Other: about */
 .about { display: flex; flex-direction: column; gap: 0.5rem; max-width: 60rem; margin-bottom: 1.5rem; padding: 1.2rem; border-radius: var(--radius); background: var(--surface); }
@@ -1449,7 +1512,7 @@ html.theme-light {
 .param__extra { flex: 0 0 100%; margin-top: 0.35rem; }
 .speed-badges .badge { font-size: 0.9rem; padding: 0.05rem 0.6rem; }
 .speed-badge--no { opacity: 0.35; }
-.rent-server { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.9rem; max-width: 100%; }
+.choice .speed-badges { flex: none; margin: 0; }
 
 /* the first visit: the guest login's checkbox */
 .login__check { display: flex; align-items: center; gap: 0.7rem; width: 100%; padding: 0.6rem 0.2rem; text-align: left; color: var(--text); background: none; border-radius: var(--radius); }
@@ -1697,6 +1760,7 @@ html.theme-light {
 .menued__arrow { width: 2.6rem; display: flex; align-items: center; justify-content: center; text-align: center; border-radius: 0.6rem; background: var(--surface2); }
 .menued__arrow:disabled, .menued__item:disabled { opacity: 0.4; }
 .menued__item.focused, .menued__arrow.focused, .mode-desktop .menued__item:hover, .mode-desktop .menued__arrow:hover:not(:disabled) { background: var(--text); color: var(--on-focus); }
+.mode-desktop:not(.kbd) .menued__item.focused:not(:hover), .mode-desktop:not(.kbd) .menued__arrow.focused:not(:hover) { background: var(--surface2); color: inherit; }
 
 /* Settings: what the gear's red dot means */
 .param__alert { display: inline-block; width: 0.55rem; height: 0.55rem; margin: 0 0.5rem 0.12rem; border-radius: 50%; background: #ff5a4e; vertical-align: middle; }

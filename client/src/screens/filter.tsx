@@ -5,7 +5,7 @@ import { useEffect, useState } from 'preact/hooks'
 import { api, img, rowPoster, type Genre, type Item, type Kind } from '../api'
 import { go } from '../router'
 import { useAmbient } from '../ui/ambient'
-import { Button, Modal } from '../ui/parts'
+import { Button, Choice, Modal } from '../ui/parts'
 import { gather, PosterPages, usePages } from './lists'
 
 export interface Filter {
@@ -129,12 +129,7 @@ export function FilterBar({ genres }: { genres: Record<Kind, Genre[]> | null }) 
         : ask ? (
           <Modal settings title={ask.title} onClose={() => setAsk(null)}>
             <div class={'cpick' + (ask.options.length > 8 ? ' cpick--grid' : '')}>
-              {ask.options.map((o, i) => (
-                <Button key={i} primary={o.value === ask.current} autofocus={o.value === ask.current}
-                  onClick={() => { setAsk(null); ask.onPick(o.value) }}>
-                  {o.label}
-                </Button>
-              ))}
+              {ask.options.map((o, i) => <Choice key={i} on={o.value === ask.current} onClick={() => { setAsk(null); ask.onPick(o.value) }}>{o.label}</Choice>)}
             </div>
           </Modal>
         ) : null}

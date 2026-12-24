@@ -22,7 +22,7 @@ const sideBgs: { label: string; value: 'dark' | 'glass' | 'blur' }[] = [{ label:
 const infoSides: { label: string; value: 'both' | 'left' }[] = [{ label: 'С обеих сторон', value: 'both' }, { label: 'Слева', value: 'left' }]
 import { trackersDot, useHealth, wayOut } from '../health'
 import { go, type SettingsSection } from '../router'
-import { Button, Measured, Modal, PinAsk, Placeholder, SecretInput, Spinner, SwitchMark, Toggle } from '../ui/parts'
+import { ActionRow, Button, Choice, Field, Measured, Modal, PinAsk, Placeholder, SecretInput, Spinner, SwitchMark, Toggle } from '../ui/parts'
 import { BrowserLogin } from '../ui/browserlogin'
 import { TgWait } from '../ui/telegram'
 import { MyRent, RentAdminPage } from './rent'
@@ -1218,12 +1218,17 @@ export function Settings({ section, active = true }: { section?: SettingsSection
         <Modal settings title={ask.title} onClose={() => setAsk(null)}>
           {ask.note ? <div class="muted">{ask.note}</div> : null}
           {/* by index: object values (a found TorrServer) all stringify alike */}
-          {ask.options.map((o, i) => (
-            <Button key={i} primary={o.value === ask.current} autofocus={o.value === ask.current}
-              onClick={() => { setAsk(null); ask.onPick(o.value) }}>
-              {o.label}
-            </Button>
-          ))}
+          {ask.options.some((o) => o.label === 'Отмена') ? ( // a question: yes or no, not a list
+            <div class="settings__buttons">
+              {ask.options.map((o, i) => (
+                <Button key={i} primary={o.label !== 'Отмена'} autofocus={o.value === ask.current} onClick={() => { setAsk(null); ask.onPick(o.value) }}>{o.label}</Button>
+              ))}
+            </div>
+          ) : (
+            <div class="choices">
+              {ask.options.map((o, i) => <Choice key={i} on={o.value === ask.current} onClick={() => { setAsk(null); ask.onPick(o.value) }}>{o.label}</Choice>)}
+            </div>
+          )}
         </Modal>
       ) : null}
       {ask && ask.kind === 'input' ? <InputAsk ask={ask} onClose={() => setAsk(null)} /> : null}
@@ -1264,13 +1269,14 @@ function InputAsk({ ask, onClose }: { ask: Extract<Ask, { kind: 'input' }>; onCl
   }
   return (
     <Modal settings title={ask.title} onClose={onClose}>
-      {ask.secret
+      <Field hint={ask.hint}>
+        {ask.secret
         ? <SecretInput class="search__input settings__input" data-f data-autofocus value={value}
             onInput={(e) => setValue((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter') save(value) }} />
         : <input class="search__input settings__input" data-f data-autofocus value={value} spellcheck={false}
             onInput={(e) => setValue((e.target as HTMLInputElement).value)}
             onKeyDown={(e) => { if (e.key === 'Enter') save(value) }} />}
-      <div class="muted">{ask.hint}</div>
+      </Field>
       {ask.link && isTV ? <div class="settings__link">{ask.link.label}: {ask.link.href.replace(/^https?:[/][/]/, '')}</div> : null}
       {error ? <div class="error">{error}</div> : null}
       <div class="settings__buttons">
@@ -1314,13 +1320,15 @@ function MasterAsk({ ask, onClose }: { ask: Extract<Ask, { kind: 'master' }>; on
   return (
     <Modal settings title="Мастер-база" onClose={onClose}>
       <div class="muted">Адрес kinoapi и ключ API этого сервера: ключ создаётся в kinoapi, «Управление ключами».</div>
-      <div class="muted">Адрес мастер-базы</div>
+      <Field label="Адрес мастер-базы">
       <input class="search__input settings__input" type="text" data-f data-autofocus spellcheck={false} autocomplete="off"
         placeholder="https://kinoapi.example.com" value={url} onInput={(e) => { setUrl((e.target as HTMLInputElement).value); setError('') }} onKeyDown={enter} />
-      <div class="muted">Ключ API</div>
+      </Field>
+      <Field label="Ключ API">
       <SecretInput class="search__input settings__input" data-f value={key}
         placeholder={m.key && sameURL ? 'задан — пусто, чтобы оставить' : 'kino_live_…'}
         onInput={(e) => { setKey((e.target as HTMLInputElement).value); setError('') }} onKeyDown={enter} />
+      </Field>
       {error ? <div class="error">{error}</div> : null}
       <div class="settings__buttons">
         <Button primary onClick={() => !busy && save()}>{busy ? 'Проверяю…' : 'Сохранить'}</Button>
@@ -1354,13 +1362,16 @@ function PasswordAsk({ mode, onClose }: { mode: 'password' | 'login'; onClose: (
   const enter = (e: KeyboardEvent) => { if (e.key === 'Enter') save() }
   return (
     <Modal settings title={change ? 'Сменить пароль' : 'Войти другим пользователем'} onClose={() => onClose(false)}>
-      {change
-        ? <SecretInput class="search__input settings__input" data-f data-autofocus placeholder="Текущий пароль" value={a}
+      <Field label={change ? 'Текущий пароль' : 'Имя'}>
+        {change
+        ? <SecretInput class="search__input settings__input" data-f data-autofocus value={a}
             onInput={(e) => setA((e.target as HTMLInputElement).value)} onKeyDown={enter} />
         : <input class="search__input settings__input" type="text" data-f data-autofocus spellcheck={false}
-            placeholder="Имя" value={a} onInput={(e) => setA((e.target as HTMLInputElement).value)} onKeyDown={enter} />}
-      <SecretInput class="search__input settings__input" data-f placeholder={change ? 'Новый пароль (от 6 символов)' : 'Пароль'}
-        value={b} onInput={(e) => setB((e.target as HTMLInputElement).value)} onKeyDown={enter} />
+            value={a} onInput={(e) => setA((e.target as HTMLInputElement).value)} onKeyDown={enter} />}
+      </Field>
+      <Field label={change ? 'Новый пароль' : 'Пароль'} hint={change ? 'От 6 символов' : undefined}>
+        <SecretInput class="search__input settings__input" data-f value={b} onInput={(e) => setB((e.target as HTMLInputElement).value)} onKeyDown={enter} />
+      </Field>
       {error ? <div class="error">{error}</div> : null}
       <div class="settings__buttons">
         <Button primary onClick={save}>{change ? 'Сменить' : 'Войти'}</Button>
@@ -1390,6 +1401,8 @@ function TrackerAsk({ account, onClose }: { account: TrackerAccount; onClose: (c
   const [on, setOn] = useState(account.enabled)
   const [changed, setChanged] = useState<TrackerAccount | null>(null)
   const [browsing, setBrowsing] = useState(false)
+  // the cookie and its browser: open at once where nothing else logs in
+  const [byCookie, setByCookie] = useState(account.private && !account.login && !account.browser)
   const save = async () => {
     if (!account.private) return onClose(changed)
     setBusy(true)
@@ -1434,41 +1447,47 @@ function TrackerAsk({ account, onClose }: { account: TrackerAccount; onClose: (c
       {account.lent ? <div class="muted">Работает через аккаунт сервера, его дал администратор. Впишите свой — дальше будет через ваш.</div> : null}
       {account.private && account.login ? (
         <>
-          <input class="search__input settings__input" data-f placeholder="Логин" value={username} spellcheck={false}
-            onInput={(e) => setUsername((e.target as HTMLInputElement).value)} />
-          <SecretInput class="search__input settings__input" data-f
-            placeholder={account.password_set ? 'Пароль (задан; пусто — оставить)' : 'Пароль'} value={password}
-            onInput={(e) => setPassword((e.target as HTMLInputElement).value)} />
-        </>
-      ) : null}
-      {account.private ? <input class="search__input settings__input" data-f spellcheck={false}
-        placeholder={account.cookie_set ? 'Cookie из браузера (задан; пусто — оставить)' : 'Cookie из браузера: ' + (cookieExample[account.id] || 'name=value; name2=value2')}
-        value={cookie} onInput={(e) => setCookie((e.target as HTMLInputElement).value)} /> : null}
-      {account.private ? <div class="muted">{account.login ? 'KinoGo войдёт сам. Cookie — если сайт просит капчу.' : account.browser ? 'Логин и пароль здесь не помогут: сайт просит «Я не робот». Войдите кнопкой «Войти в браузере» ниже или вставьте cookie из браузера.' : 'Этот сайт пускает только по cookie из браузера.'}
-        {cookieExample[account.id] ? <> Строка вида <code>{cookieExample[account.id]}</code> — в браузере, где вы вошли на сайт: DevTools (F12) → Application → Cookies, или расширение вроде «Get cookies.txt».</> : null}</div> : null}
-      {account.private ? (
-        <>
-          <input class="search__input settings__input" data-f spellcheck={false}
-            placeholder="User-Agent того браузера (пусто — свой у сервера)" value={ua} onInput={(e) => setUa((e.target as HTMLInputElement).value)} />
-          <div class="muted">Некоторые сайты (TeamHD) привязывают вход к браузеру: cookie работает только с его User-Agent.
-            {!isTV ? <> Если cookie из этого же браузера — <button class="linkish" data-f tabIndex={-1} onClick={() => setUa(navigator.userAgent)}>подставить его User-Agent</button>.</> : null}</div>
-        </>
-      ) : null}
-      {error ? <div class="error">{error}</div> : null}
-      {account.captcha ? (
-        <>
-          <Button icon="🔢" onClick={() => setBrowsing(true)}>Ввести код с картинки</Button>
-          <div class="muted">{account.captcha_now
-            ? 'Сайт просит код с картинки и пока не пускает KinoGo, раздачи берутся из базы. Откроется браузер сервера: введите код, и сайт снова пустит.'
-            : 'Сейчас KinoGo сайт пускает. Кнопка нужна, когда сайт просит код с картинки: откроется браузер сервера, где его можно ввести.'}</div>
+          <Field label="Логин">
+            <input class="search__input settings__input" data-f value={username} spellcheck={false} autocomplete="off"
+              onInput={(e) => setUsername((e.target as HTMLInputElement).value)} />
+          </Field>
+          <Field label="Пароль" hint="KinoGo войдёт на сайт сам">
+            <SecretInput class="search__input settings__input" data-f
+              placeholder={account.password_set ? 'Задан; пусто — оставить' : ''} value={password}
+              onInput={(e) => setPassword((e.target as HTMLInputElement).value)} />
+          </Field>
         </>
       ) : null}
       {account.private && account.browser ? (
+        <ActionRow icon="🌐" name="Войти в браузере" onClick={() => setBrowsing(true)}
+          descr={(account.login ? '' : 'Логин и пароль здесь не помогут: сайт просит «Я не робот». ') + 'Откроется браузер сервера: войдите на сайте сами, KinoGo сохранит вход'} />
+      ) : null}
+      {account.captcha ? (
+        <ActionRow icon="🔢" name="Ввести код с картинки" onClick={() => setBrowsing(true)}
+          descr={account.captcha_now
+            ? 'Сайт просит код и пока не пускает KinoGo, раздачи берутся из базы. Введите код в браузере сервера, и сайт снова пустит'
+            : 'Сейчас сайт KinoGo пускает. Понадобится, если он попросит код'} />
+      ) : null}
+      {account.private && (account.login || account.browser) ? (
+        <ActionRow icon="🍪" name="Войти по cookie" open={byCookie} onClick={() => setByCookie(!byCookie)}
+          descr={account.cookie_set ? 'Cookie задан' : 'Если сайт просит капчу, а вы уже вошли в него в своём браузере'} />
+      ) : null}
+      {byCookie ? (
         <>
-          <Button icon="🌐" onClick={() => setBrowsing(true)}>Войти в браузере</Button>
-          <div class="muted">Откроется браузер сервера на странице входа: войдите сами (логин, пароль, капча) — KinoGo заберёт вход себе.</div>
+          <Field label="Cookie из браузера" hint={<>{account.login || account.browser ? '' : 'Этот сайт пускает только так. '}
+            В браузере, где вы вошли на сайт: DevTools (F12) → Application → Cookies, или расширение вроде «Get cookies.txt».</>}>
+            <input class="search__input settings__input" data-f spellcheck={false}
+              placeholder={account.cookie_set ? 'Задан; пусто — оставить' : cookieExample[account.id] || 'name=value; name2=value2'}
+              value={cookie} onInput={(e) => setCookie((e.target as HTMLInputElement).value)} />
+          </Field>
+          <Field label="User-Agent того браузера" hint={<>Некоторые сайты (TeamHD) пускают по cookie только с ним.
+            {!isTV ? <> Если cookie из этого же браузера — <button class="linkish" data-f tabIndex={-1} onClick={() => setUa(navigator.userAgent)}>подставить его User-Agent</button>.</> : null}</>}>
+            <input class="search__input settings__input" data-f spellcheck={false}
+              placeholder="Пусто — свой у сервера" value={ua} onInput={(e) => setUa((e.target as HTMLInputElement).value)} />
+          </Field>
         </>
       ) : null}
+      {error ? <div class="error">{error}</div> : null}
       <div class="settings__buttons">
         {account.private ? <Button primary onClick={save}>{busy ? 'Вхожу…' : 'Сохранить'}</Button> : null}
         <Button onClick={() => onClose(changed)}>{account.private ? 'Отмена' : 'Готово'}</Button>
@@ -1716,9 +1735,9 @@ function PlaylistAsk({ playlist, onClose, shared, onShare }: {
       setBusy('')
     }
   }
-  const field = (placeholder: string, value: string, set: (v: string) => void, autofocus = false) => (
-    <input class="search__input settings__input" data-f data-autofocus={autofocus ? '' : undefined} spellcheck={false} autocomplete="off"
-      placeholder={placeholder} value={value} onInput={(e) => set((e.target as HTMLInputElement).value)} />
+  const field = (label: string, placeholder: string, value: string, set: (v: string) => void, autofocus = false) => (
+    <Field label={label}><input class="search__input settings__input" data-f data-autofocus={autofocus ? '' : undefined} spellcheck={false} autocomplete="off"
+      placeholder={placeholder} value={value} onInput={(e) => set((e.target as HTMLInputElement).value)} /></Field>
   )
   if (playlist && sure) {
     return (
@@ -1733,9 +1752,9 @@ function PlaylistAsk({ playlist, onClose, shared, onShare }: {
   }
   return (
     <Modal settings title={playlist ? playlist.name : 'Новый плейлист'} onClose={() => onClose()}>
-      {field('Название (например, имя провайдера)', name, setName, !playlist)}
-      {field('Ссылка на плейлист: http(s)://….m3u', url, setUrl)}
-      {field('Программа передач XMLTV (пусто — из плейлиста)', epg, setEpg)}
+      {field('Название', 'Например, имя провайдера', name, setName, !playlist)}
+      {field('Ссылка на плейлист', 'https://….m3u', url, setUrl)}
+      {field('Программа передач (XMLTV)', 'Пусто — из плейлиста', epg, setEpg)}
       {!playlist ? <div class="muted">Каналы по запросу (фильмы, сериалы) из плейлиста пока не показываются — только эфир.</div> : null}
       {error ? <div class="error">{error}</div> : null}
       <div class="settings__buttons">
