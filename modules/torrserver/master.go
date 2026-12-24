@@ -39,19 +39,23 @@ type ProbeCounts struct {
 }
 
 // masterCounts: the master's counts as last asked (Status shows them; asked again after countsFresh, in the
-// background: a status request never waits for the master)
+// background)
 var masterCounts struct {
 	sync.Mutex
 	n    *ProbeCounts
 	at   time.Time
 	busy bool
+	done chan struct{} // closed as the asking under way ends
 }
 
-// countsFresh: an hour — the master counts millions of tracks for it (up to 2 s), and only an admin's page shows it
-const countsFresh = time.Hour
+// countsFresh: a minute — the master keeps the numbers ready
+const countsFresh = time.Minute
 
-// theMasterCounts: the master's counts (nil — no master, or not known yet)
-func theMasterCounts() *ProbeCounts {
+// countsWait: how long the first asker waits for them (after a start there is nothing to show yet)
+const countsWait = 2 * time.Second
+
+// theMasterCounts: the master's counts (nil — no master, or not known yet). The first ones are waited for, countsWait at most
+func theMasterCounts(ctx context.Context) *ProbeCounts {
 	mm := theMaster()
 	if mm == nil {
 		return nil
@@ -60,8 +64,10 @@ func theMasterCounts() *ProbeCounts {
 	c.Lock()
 	defer c.Unlock()
 	if time.Since(c.at) > countsFresh && !c.busy {
-		c.busy = true
+		c.busy, c.done = true, make(chan struct{})
+		done := c.done
 		go func() {
+			defer close(done)
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			n, err := mm.ProbeCounts(ctx)
@@ -75,6 +81,16 @@ func theMasterCounts() *ProbeCounts {
 			}
 			c.n = &n
 		}()
+	}
+	if c.n == nil && c.busy {
+		done := c.done
+		c.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+		case <-time.After(countsWait):
+		}
+		c.Lock()
 	}
 	return c.n
 }

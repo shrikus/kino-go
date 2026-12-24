@@ -5,6 +5,8 @@
 //	GET /m/watch/search?title=&original_title=&year=&serial=1&season=&episode=&3d=1&max_res=&all=1
 //	                    &from=live         every tracker searched live (waits for the slowest); else from the index
 //	                                       where it has the title's releases, the live search refreshing it behind
+//	                    &from=live&stream=1  the same as an event stream: each tracker's releases as it answers, an event
+//	                                       {"found" (of all so far), "sources": [its state], "items"}; the last — {"done": true}
 //	                    &tmdb=&kp=&imdb=   the card's ids: KinoDB's names of it (an English one the client lacks)
 //	                                       count as the card's too, its year when the client has none
 //	                    &adult=1           «Клубничка» (modules/adult): the adult trackers switched on for the viewer
@@ -15,6 +17,7 @@ package watch
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"html"
 	"net/http"
 	"net/url"
@@ -186,7 +189,8 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 		items  []source.Item
 		states map[string]*sourceState
 	)
-	search := func(indexFirst bool) {
+	// search: every source asked; each (when given) is told of a source once all its searches are done, one at a time
+	search := func(indexFirst bool, each func(st sourceState, found []source.Item)) {
 		ctx, cancel := context.WithTimeout(r.Context(), m.cfg.Deadline.Or(15*time.Second))
 		defer cancel()
 		var wg sync.WaitGroup
@@ -195,6 +199,8 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 			states[s.ID()] = &sourceState{ID: s.ID()}
 		}
 		for _, s := range sources {
+			left := len(texts)
+			var own []source.Item
 			for _, text := range texts {
 				wg.Add(1)
 				go func() {
@@ -206,10 +212,14 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 					st := states[s.ID()]
 					if err != nil {
 						st.Error = err.Error()
-						return
+					} else {
+						st.Results += len(found)
+						items = append(items, found...)
+						own = append(own, found...)
 					}
-					st.Results += len(found)
-					items = append(items, found...)
+					if left--; left == 0 && each != nil {
+						each(*st, own)
+					}
 				}()
 			}
 		}
@@ -218,33 +228,50 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 
 	base := core.BaseURL(m.h.PublicURL(), r)
 	key := linkKey(r.Context())
-	search(indexFirst)
+	all := r.URL.Query().Get("all") == "1" && !kids
+	limit := m.cfg.Limit
+	if limit <= 0 {
+		limit = 300
+	}
+	// fit: the releases of the answer
+	fit := func(out []Item) []Item {
+		res := []Item{}
+		for _, it := range out {
+			if (all || it.Match.OK) && len(res) < limit {
+				res = append(res, it)
+			}
+		}
+		return res
+	}
+	if !indexFirst && q.Get("stream") == "1" {
+		h := w.Header()
+		h.Set("Content-Type", "text/event-stream; charset=utf-8")
+		h.Set("Cache-Control", "no-store, no-transform")
+		h.Set("X-Accel-Buffering", "no") // nginx in front passes each on at once
+		rc := http.NewResponseController(w)
+		tell := func(v map[string]any) {
+			b, _ := json.Marshal(v)
+			w.Write([]byte("data: " + string(b) + "\n\n"))
+			rc.Flush()
+		}
+		found := 0
+		search(false, func(st sourceState, items []source.Item) {
+			out := m.rankItems(items, card, prefs, base, key, fits)
+			found += len(out)
+			tell(map[string]any{"found": found, "sources": []sourceState{st}, "items": fit(out)})
+		})
+		tell(map[string]any{"done": true, "took_ms": time.Since(start).Milliseconds()})
+		return
+	}
+	search(indexFirst, nil)
 	out := m.rankItems(items, card, prefs, base, key, fits)
 	live := false
 	if indexFirst && !anyMatch(out) && q.Get("from") != "index" { // the index knows none of it (a new title): the trackers live
 		m.h.Log().Info("no match in the index, searching live", "titles", texts, "year", card.Year, "serial", card.Serial,
 			"found", len(out), "ms", time.Since(start).Milliseconds())
 		live = true
-		search(false)
+		search(false, nil)
 		out = m.rankItems(items, card, prefs, base, key, fits)
-	}
-	all := r.URL.Query().Get("all") == "1" && !kids
-	var res []Item
-	for _, it := range out {
-		if !all && !it.Match.OK {
-			continue
-		}
-		res = append(res, it)
-	}
-	limit := m.cfg.Limit
-	if limit <= 0 {
-		limit = 300
-	}
-	if len(res) > limit {
-		res = res[:limit]
-	}
-	if res == nil {
-		res = []Item{}
 	}
 	var ss []sourceState
 	for _, s := range sources {
@@ -253,7 +280,7 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	core.WriteJSON(w, 200, map[string]any{
 		"card": card, "prefs": prefs, "took_ms": time.Since(start).Milliseconds(), "live": live,
-		"found": len(out), "sources": ss, "items": res,
+		"found": len(out), "sources": ss, "items": fit(out),
 	})
 }
 

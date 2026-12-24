@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { api, ApiError, img, mergeLive, sizeText, type Card, type Item, type Probe, type Release, type Track, type WatchResult } from '../api'
+import { api, ApiError, img, sizeText, type Card, type Item, type Probe, type Release, type Track, type WatchResult } from '../api'
+import { joinParts, mergeLive, type LivePart } from '../live'
 import { go, onRoute, top } from '../router'
 import { episodes as epMarks, probeOn, settings, started } from '../store'
 import { torr, torrentLink } from '../torr'
@@ -256,30 +257,65 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
   const [live, setLive] = useState<'' | 'asking' | 'done'>('')
   useEffect(() => {
     const prefs = settings.get()
-    api.watch(item, season, episode, prefs).then((r) => {
-      setRes(r)
-      if (prefs.watchFrom === 'live') return // it was live already
+    const stop = typeof AbortController !== 'undefined' ? new AbortController() : null
+    const start = Date.now()
+    // each tracker's as it answers; the ones of one moment go in together (a TV draws the list once, not ten times)
+    let parts: LivePart[] = []
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const flush = () => {
+      clearTimeout(timer)
+      timer = undefined
+      if (!alive.current || !parts.length) return
+      const p = joinParts(parts)
+      parts = []
+      setRes((cur) => {
+        const next = mergeLive(cur || { items: [], found: 0, took_ms: 0, sources: [] }, p)
+        // nothing was shown yet: the time is the first releases' own
+        return cur && cur.items.length ? next : { ...next, took_ms: Date.now() - start }
+      })
+    }
+    const goLive = (shown: boolean) => {
       setLive('asking')
-      api.watch(item, season, episode, prefs, false, true).then((l) => {
+      api.watchLive(item, season, episode, prefs, (p) => {
+        parts.push(p)
+        if (!timer) timer = setTimeout(flush, 300)
+      }, stop ? stop.signal : undefined).then(() => { flush(); if (alive.current) setLive('done') }, (e) => {
+        flush()
         if (!alive.current) return
-        setRes((cur) => (cur ? mergeLive(cur, l) : l))
-        setLive('done')
-      }, () => { if (alive.current) setLive('') })
+        setLive('')
+        if (!shown) setError(e) // the releases it gave stay
+      })
+    }
+    if (prefs.watchFrom === 'live') goLive(false)
+    else api.watch(item, season, episode, prefs, false, 'index').then((r) => {
+      if (!alive.current) return
+      setRes(r)
+      goLive(true)
     }, setError)
+    return () => { clearTimeout(timer); if (stop) stop.abort() }
   }, [])
   // twins: the releases that are the same torrent as r — the same info hash, or the same size to the byte (the same
   // release posted on several trackers): one reading serves them all
   const twins = (r: Release, all: Release[]) => all.filter((x) => x === r || sameTorrent(r, x))
   // what is known of these releases' files (read before by anybody)
+  const askedOf = useRef(new Set<string>()) // by ref: the list grows tracker by tracker, only the new ones are asked of
   const known = (list: Release[]) => {
-    if (!list.length) return
-    api.probes({ hashes: list.map((r) => r.hash || '').filter(Boolean), refs: list.map((r) => r.ref) }).then((x) => {
+    const fresh = list.filter((r) => !askedOf.current.has(r.ref))
+    if (!fresh.length) return
+    fresh.forEach((r) => askedOf.current.add(r.ref))
+    api.probes({ hashes: fresh.map((r) => r.hash || '').filter(Boolean), refs: fresh.map((r) => r.ref) }).then((x) => {
       const got: Record<string, Probe> = {}
-      for (const r of list) {
+      for (const r of fresh) {
         const p = (r.hash && x.hash[r.hash]) || x.ref[r.ref]
         if (p) for (const t of twins(r, list)) got[t.ref] = p // its twins on other trackers too
       }
-      setProbes((m) => ({ ...m, ...got }))
+      setProbes((m) => {
+        for (const r of fresh) { // …and a new one's twin read already
+          const t = got[r.ref] || m[r.ref] ? undefined : twins(r, list).find((x) => m[x.ref])
+          if (t) got[r.ref] = m[t.ref]
+        }
+        return { ...m, ...got }
+      })
     }, () => {})
   }
   useEffect(() => {
@@ -383,7 +419,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
   const facs = facets(base, probes, picks)
   const chosen = groups.filter((g) => picks[g.id])
   // a new filter or order: from the top again, 20 drawn
-  const listKey = JSON.stringify(picks) + sort + base.length
+  const listKey = JSON.stringify(picks) + sort + !!others // not its length: the trackers' answers lengthen it under the viewer
   useEffect(() => setShown(PAGE), [listKey])
   // the end of the drawn part comes near: 20 more
   useEffect(() => {
@@ -427,7 +463,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
         <div>
           <h1 class="watch__title">{item.title}</h1>
           <div class="watch__sub">{[item.year, where].filter(Boolean).join(' · ')}</div>
-          {res ? <div class="watch__stat">Найдено {rows.length} подходящих из {res.found} за {(res.took_ms / 1000).toFixed(1)} с
+          {res && (res.items.length || live !== 'asking') ? <div class="watch__stat">Найдено {rows.length} подходящих из {res.found} за {(res.took_ms / 1000).toFixed(1)} с
             {live === 'asking' ? <span class="muted"> · обновляю сиды на трекерах…</span> : live === 'done' ? <span class="muted"> · сиды свежие</span> : null}</div> : null}
           {res && failed.length && res.items.length ? <div class="watch__stat muted">{failedText.join(' · ')}</div> : null}
         </div>
@@ -457,9 +493,9 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
       ) : null}
       {/* what the reading is for, while it goes on: a TV shows no tooltip */}
       {batch && !stopping ? <div class="muted watch__probing">TorrServer открывает раздачи и читает их файлы. Под каждой появятся её озвучки и субтитры, выбирать и смотреть можно уже сейчас.</div> : null}
-      {!res && !error ? <Spinner text="Ищу на трекерах" /> : null}
+      {(!res || (!res.items.length && live === 'asking')) && !error ? <Spinner text="Ищу на трекерах" /> : null}
       {error ? <ErrorView e={error} /> : null}
-      {res && !res.items.length ? (
+      {res && !res.items.length && live !== 'asking' && !error ? (
         <div class="empty">
           <div class="empty__title">{item.adult ? 'Такой раздачи' : 'Раздач этого ' + (item.type === 'tv' ? 'сериала' : 'фильма')} на трекерах пока нет</div>
           {res.found ? (

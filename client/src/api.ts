@@ -2,6 +2,7 @@
 import { framed } from './shell'
 import type { Settings } from './store'
 import type { Brand } from './brand'
+import { liveParts, type LivePart } from './live'
 
 // a route's or an outgoing call's times (ms): /api/timings
 export type Timing = { name: string; n: number; avg: number; p50: number; p95: number; max: number; slow: number }
@@ -220,18 +221,6 @@ export interface Release {
   score: number
   badges: string[]
   features: Features
-}
-
-// mergeLive: the live search's answer over the index's one already shown — the same releases' seeders and leechers
-// now (in place: the order and the remote's focus stay), the ones the index lacked after them
-export function mergeLive(shown: WatchResult, live: WatchResult): WatchResult {
-  const now = new Map(live.items.map((r) => [r.ref, r]))
-  const items = shown.items.map((r) => {
-    const l = now.get(r.ref)
-    return l ? { ...r, seeders: l.seeders, leechers: l.leechers } : r
-  })
-  const have = new Set(shown.items.map((r) => r.ref))
-  return { ...shown, items: [...items, ...live.items.filter((r) => !have.has(r.ref))], found: Math.max(shown.found, live.found), sources: live.sources }
 }
 
 // AdultItem: a scene, a film or a JAV title of ThePornDB («Клубничка»); its pictures are the server's addresses
@@ -537,6 +526,29 @@ async function getAhead<T>(url: string): Promise<T> {
   const r = await request<T>(url, { headers: { 'X-KinoGo-Ahead': '1' } })
   if (user === memoOf && !memo.has(url)) memo.set(url, { p: Promise.resolve(r), at: Date.now() })
   return r
+}
+
+function watchURL(item: Item, season?: number, episode?: number, prefs?: Settings, all = false, from?: 'live' | 'index'): string {
+  const p = item.adult
+    ? [`title=${q(item.adult[0] || item.title)}`, `original_title=${q(item.adult[1] || '')}`, 'adult=1', 'serial=0',
+      `who=${q((item.adultWho || []).slice(0, 30).join('|'))}`]
+    : [`title=${q(item.title)}`, `original_title=${q(item.original || '')}`, `year=${item.year || ''}`,
+      `serial=${item.type === 'tv' ? 1 : 0}`]
+  if (season) p.push(`season=${season}`)
+  if (episode) p.push(`episode=${episode}`)
+  // the card's ids: KinoDB's names of it count as the card's (a release named in English, say)
+  if (typeof item.id === 'number') p.push(`tmdb=${item.id}`)
+  else if (item.id.startsWith('kp-')) p.push(`kp=${item.id.slice(3)}`)
+  const imdb = (item as Card).imdb
+  if (imdb) p.push(`imdb=${q(imdb)}`)
+  if (from || (prefs && prefs.watchFrom === 'live')) p.push('from=' + (from || 'live'))
+  if (prefs) {
+    p.push(`max_res=${prefs.maxRes}`, `min_seeders=${prefs.minSeeders}`)
+    if (prefs.original) p.push('original=1')
+    if (prefs.threeD) p.push('3d=1')
+  }
+  if (all) p.push('all=1')
+  return '/m/watch/search?' + p.join('&')
 }
 
 function cardURL(type: Kind, id: ItemId) {
@@ -856,27 +868,18 @@ export const api = {
 
   // live: every tracker searched now (fresh seeders, what the index lacks) — the index's answer comes first and this
   // one behind it (mergeLive), unless the viewer chose live searches only (Settings → Где искать раздачи)
-  watch(item: Item, season?: number, episode?: number, prefs?: Settings, all = false, live = false) {
-    const p = item.adult
-      ? [`title=${q(item.adult[0] || item.title)}`, `original_title=${q(item.adult[1] || '')}`, 'adult=1', 'serial=0',
-        `who=${q((item.adultWho || []).slice(0, 30).join('|'))}`]
-      : [`title=${q(item.title)}`, `original_title=${q(item.original || '')}`, `year=${item.year || ''}`,
-        `serial=${item.type === 'tv' ? 1 : 0}`]
-    if (season) p.push(`season=${season}`)
-    if (episode) p.push(`episode=${episode}`)
-    // the card's ids: KinoDB's names of it count as the card's (a release named in English, say)
-    if (typeof item.id === 'number') p.push(`tmdb=${item.id}`)
-    else if (item.id.startsWith('kp-')) p.push(`kp=${item.id.slice(3)}`)
-    const imdb = (item as Card).imdb
-    if (imdb) p.push(`imdb=${q(imdb)}`)
-    if (live || (prefs && prefs.watchFrom === 'live')) p.push('from=live')
-    if (prefs) {
-      p.push(`max_res=${prefs.maxRes}`, `min_seeders=${prefs.minSeeders}`)
-      if (prefs.original) p.push('original=1')
-      if (prefs.threeD) p.push('3d=1')
+  watch: (item: Item, season?: number, episode?: number, prefs?: Settings, all = false, from?: 'live' | 'index') =>
+    get<WatchResult>(watchURL(item, season, episode, prefs, all, from), false),
+  // watchLive: the live search as it goes — onPart gets each tracker's releases as it answers (live.ts); over when the
+  // last one has
+  async watchLive(item: Item, season: number | undefined, episode: number | undefined, prefs: Settings, onPart: (part: LivePart) => void, signal?: AbortSignal) {
+    const r = await fetch(watchURL(item, season, episode, prefs, false, 'live') + '&stream=1', { signal, headers: framed ? { 'X-KinoGo-Frame': '1' } : {} })
+    if (r.status === 401) window.dispatchEvent(new Event('kg-auth'))
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({}))
+      throw new ApiError((body && body.error) || r.statusText, r.status, body)
     }
-    if (all) p.push('all=1')
-    return get<WatchResult>('/m/watch/search?' + p.join('&'), false)
+    await liveParts(r, onPart)
   },
 
   // «Клубничка» (modules/adult): ThePornDB's catalog through the master, for a viewer with an adult tracker on

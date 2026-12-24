@@ -311,7 +311,7 @@ func (m *Module) handleProbesCount(w http.ResponseWriter, r *http.Request) {
 	m.store.DB.QueryRowContext(r.Context(), `SELECT (SELECT COUNT(*) FROM torrserver_probes),
 	(SELECT COUNT(*) FROM torrserver_tracks WHERE kind = 'audio'), (SELECT COUNT(*) FROM torrserver_tracks WHERE kind = 'sub')`).Scan(&n, &audio, &subs)
 	out := map[string]any{"probes": n, "audio": audio, "subs": subs}
-	if mc := theMasterCounts(); mc != nil {
+	if mc := theMasterCounts(r.Context()); mc != nil {
 		out["master"] = mc
 	}
 	core.WriteJSON(w, 200, out)

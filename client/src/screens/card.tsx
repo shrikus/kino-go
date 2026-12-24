@@ -404,7 +404,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
         // last look joins as it comes
         api.watch(c).then((r) => {
           add(r)
-          api.watch(c, undefined, undefined, undefined, false, true).then(add, () => {})
+          api.watch(c, undefined, undefined, undefined, false, 'live').then(add, () => {})
         }, () => {})
       }
       // the screen was entered before the buttons existed
