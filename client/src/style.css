@@ -238,8 +238,8 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .modal--wide .modal__box { max-width: 72rem; width: 96vw; max-width: min(96vw, 72rem); width: min(96vw, 72rem); }
 /* BrowserLogin: the server's browser as a picture */
 /* its window takes the whole screen: the site's page as close to its own size as the screen allows */
-.modal__box:has(.blogin__screen) { width: 99vw; max-width: 99vw; max-height: 99vh; padding: 0.8rem 1.2rem; gap: 0.5rem; }
-.modal__box:has(.blogin__screen) .modal__title { font-size: 1.2rem; margin: 0; }
+.modal--browser .modal__box { width: 99vw; max-width: 99vw; max-height: 99vh; padding: 0.8rem 1.2rem; gap: 0.5rem; }
+.modal--browser .modal__title { font-size: 1.2rem; margin: 0; }
 .blogin__screen { width: 100%; max-height: calc(99vh - 14rem); background: #000; overflow: hidden; outline: none; display: flex; justify-content: center; }
 .blogin__screen:focus, .blogin__screen.focus { box-shadow: 0 0 0 3px var(--accent, #4a8cff); }
 .blogin__screen img { height: 100%; max-width: 100%; object-fit: contain; cursor: pointer; user-select: none; display: block; }
@@ -1829,6 +1829,9 @@ html.theme-light {
   .poster__img::before { content: ''; float: left; padding-top: 150%; }
   .poster--wide .poster__img::before, .episode__img::before, .genre::before, .tvt__logo::before { content: ''; float: left; padding-top: 56.25%; }
   .fpick__img { height: 5.625rem; }
+  /* no height of its own: the picture gives it, whole (a click is counted from the picture's box) */
+  .blogin__screen { display: block; text-align: center; }
+  .blogin__screen img { display: inline-block; vertical-align: top; width: auto; height: auto; max-height: calc(99vh - 14rem); }
   .card__poster { width: 41.33vh; }
   .posterview .progressive { width: 66.67vh; }
   .person-page__photo { width: 14rem; }

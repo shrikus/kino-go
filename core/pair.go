@@ -151,7 +151,7 @@ func (a *Auth) pairRoutes(mux *http.ServeMux) {
 			return
 		}
 		if x.from != "" {
-			if src := a.device(x.from); src != nil && src.Settings != nil {
+			if src := a.device(x.from); src != nil && src.Settings != nil && a.settingsDevices(x.user) < maxDevicesWithSettings {
 				a.changeDevice(r.Context(), x.device, func(d *Device) { d.Settings = src.Settings })
 			}
 		}

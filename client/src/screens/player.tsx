@@ -313,6 +313,7 @@ export function Player({ launch }: { launch: Launch }) {
   const [waiting, setWaiting] = useState(true)
   const [time, setTime] = useState(0) // video.currentTime
   const [vDuration, setVDuration] = useState(0)
+  const [lengthOf, setLengthOf] = useState('') // whose length vDuration is (hash:file): the last file's stays till the next one opens
   const [ahead, setAhead] = useState(0)
   const [size, setSize] = useState('')
   const [stat, setStat] = useState<TorrentStat | null>(null)
@@ -377,7 +378,7 @@ export function Player({ launch }: { launch: Launch }) {
 
   // the intro, recap and end credits (KinoDB): a button to skip the one playing now — OK presses it
   const [marks, setMarks] = useState<Markers>({})
-  const durKnown = duration > 0
+  const durKnown = duration > 0 && (remux || (!!file && lengthOf === hash + ':' + file.id))
   useEffect(() => {
     setMarks({})
     if (!durKnown || (item.type === 'tv' && !episode)) return
@@ -934,6 +935,7 @@ export function Player({ launch }: { launch: Launch }) {
     const v = video.current
     if (!v) return // gone: another file starts (its last event came after)
     setVDuration(v.duration)
+    setLengthOf(file ? hash + ':' + file.id : '')
     setSize(v.videoWidth ? `${v.videoWidth}×${v.videoHeight}` : '')
     if (resumeAt.current) {
       v.currentTime = resumeAt.current

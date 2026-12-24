@@ -203,7 +203,7 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
           <Param name="Сменить пароль" descr="В KinoGo сменится сам, в других программах нужно ввести новый"
             onClick={() => ask({
               kind: 'pick', title: 'Сменить пароль арендованного TorrServer?', note: 'Идущий сейчас просмотр прервётся',
-              options: [{ label: 'Сменить', value: true }, { label: 'Отмена', value: false }], current: false,
+              options: [{ label: 'Сменить', value: true }, { label: 'Отмена', value: false }], current: false, confirm: true,
               onPick: (yes: boolean) => { if (yes) save({ new_password: true }, 'Пароль новый: заработает в течение минуты') },
             })} />
         </>
@@ -289,7 +289,7 @@ export function RentAdminPage({ ask, flash }: Props) {
   const pick = (title: string, options: { label: string; value: any }[], onPick: (v: any) => void, note?: string) =>
     ask({ kind: 'pick', title, note, options, current: undefined, onPick })
   const sure = (title: string, yes: string, note: string, then: () => void) =>
-    pick(title, [{ label: yes, value: true }, { label: 'Отмена', value: false }], (v) => { if (v) then() }, note)
+    ask({ kind: 'pick', title, note, options: [{ label: yes, value: true }, { label: 'Отмена', value: false }], current: false, confirm: true, onPick: (v: boolean) => { if (v) then() } })
 
   const server = (s: RentServer) => pick(s.name, [
     { label: s.on ? 'Выключить' : 'Включить', value: 'on' }, { label: 'Название', value: 'name' }, { label: 'Адрес', value: 'url' },

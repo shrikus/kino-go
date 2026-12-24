@@ -45,7 +45,8 @@ import org.json.JSONObject
  *                           shows a toast (a TV box often has no browser: the client may show the link instead)
  * Only the configured server's own pages get answers: any other page (the WebView never shows one on purpose, see
  * MainActivity's routing) finds the calls doing nothing. A limit: the check sees the main frame's URL only — an
- * iframe from another site inside the server's page would pass it (the client embeds none).
+ * iframe from another site inside the server's page passes it (the client embeds YouTube's player for trailers), so
+ * no call here may do more than such a frame could be let do: streams and links http(s) only, installs asked by Android.
  * Calls come on a WebView thread; anything touching the UI goes to the activity's thread.
  */
 class Bridge(private val activity: Activity, private val js: (String) -> Unit, private val update: () -> Unit = {},
@@ -68,6 +69,7 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
     @JavascriptInterface
     fun openPlayer(url: String, json: String?) {
         if (!ours()) return
+        if (site(url) == null) return ui { notStarted() } // http(s) streams only: no file:, content: or an app's link
         val o = try {
             JSONObject(json ?: "{}")
         } catch (e: Exception) {

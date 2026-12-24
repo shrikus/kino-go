@@ -12,12 +12,6 @@ case "$(uname -m)" in
 	aarch64 | arm64) ARCH=arm64 ;;
 	*) echo "unsupported CPU: $(uname -m)"; exit 1 ;;
 esac
-if [ "$VERSION" = latest ]; then
-	URL="https://github.com/$REPO/releases/latest/download/kino-linux-$ARCH"
-else
-	URL="https://github.com/$REPO/releases/download/$VERSION/kino-linux-$ARCH"
-fi
-
 echo "== packages (ffmpeg: playback of AC3/DTS in browsers; Firefox on a virtual screen: the trackers' checks)"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
@@ -25,13 +19,35 @@ apt-get install -y -qq ca-certificates curl ffmpeg >/dev/null
 apt-get install -y -qq --no-install-recommends firefox-esr libnss3-tools fonts-liberation xvfb xauth >/dev/null ||
 	echo "== no firefox-esr from apt: the checks in front of trackers stay unsolved (or give Firefox's path in KINO_FIREFOX)"
 
-echo "== KinoGo from $URL"
+# the latest release by its tag: the binary, its checksum and the service file all come from the same one
+if [ "$VERSION" = latest ]; then
+	VERSION=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest")
+	case "$VERSION" in
+		*/releases/tag/*) VERSION=${VERSION##*/} ;;
+		*) echo "no release found in $REPO"; exit 1 ;;
+	esac
+fi
+BASE="https://github.com/$REPO/releases/download/$VERSION"
+BIN="kino-linux-$ARCH"
+
+echo "== KinoGo $VERSION from $BASE/$BIN"
 id kino >/dev/null 2>&1 || useradd --system --home-dir /var/lib/kino --shell /usr/sbin/nologin kino
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-curl -fsSL -o "$tmp/kino" "$URL"
+curl -fsSL -o "$tmp/$BIN" "$BASE/$BIN"
+# the release's checksums: none (404) in the releases before they were published, any other failure stops here
+code=$(curl -sSL -o "$tmp/SHA256SUMS" -w '%{http_code}' "$BASE/SHA256SUMS")
+case "$code" in
+	200)
+		grep -E "^[0-9a-f]{64} [ *]$BIN\$" "$tmp/SHA256SUMS" > "$tmp/sum" || { echo "SHA256SUMS has no $BIN: not installed"; exit 1; }
+		(cd "$tmp" && sha256sum -c --quiet sum) || { echo "the checksum of $BIN does not match: not installed"; exit 1; }
+		echo "== checksum OK"
+		;;
+	404) echo "== release $VERSION has no SHA256SUMS (an older one): installed without checking" ;;
+	*) echo "SHA256SUMS: HTTP $code, not installed"; exit 1 ;;
+esac
 mkdir -p /opt/kino /etc/kino /var/lib/kino
-install -m 755 "$tmp/kino" /opt/kino/kino.new && mv /opt/kino/kino.new /opt/kino/kino
+install -m 755 "$tmp/$BIN" /opt/kino/kino.new && mv /opt/kino/kino.new /opt/kino/kino
 rm -rf /opt/kino/web /opt/kino/web.new # the web client is built into kino now
 chown kino:kino /var/lib/kino
 
@@ -66,7 +82,7 @@ JSON
 fi
 
 echo "== service"
-curl -fsSL "https://raw.githubusercontent.com/$REPO/main/install/kino.service" -o /etc/systemd/system/kino.service
+curl -fsSL "https://raw.githubusercontent.com/$REPO/$VERSION/install/kino.service" -o /etc/systemd/system/kino.service
 systemctl daemon-reload
 systemctl enable -q kino
 systemctl restart kino

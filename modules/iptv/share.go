@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"kino-go/core"
+	"kino-go/modules/limit"
 )
 
 // A playlist once shared stays restricted after it is unshared (KV restricted/<key>): its key went to users, and a
@@ -52,6 +53,9 @@ const (
 	maxStreams = 64             // streams through the server at once (a ticket holder opening many: refused)
 	maxList    = 2 << 20        // an m3u8 read no further
 )
+
+// streamsOf: a user's streams through the server at once (a player asks for a few pieces together, a home has a few TVs)
+var streamsOf = limit.Slots{Max: 16}
 
 // loadShares: the shared playlists and the users they go to, from the store (Init)
 func (m *Module) loadShares(ctx context.Context) {
@@ -401,6 +405,12 @@ func (m *Module) handleStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "link expired", http.StatusForbidden)
 		return
 	}
+	leave, ok := streamsOf.Take(t.N)
+	if !ok {
+		http.Error(w, "too many streams", http.StatusTooManyRequests)
+		return
+	}
+	defer leave()
 	select {
 	case m.streams <- struct{}{}:
 		defer func() { <-m.streams }()

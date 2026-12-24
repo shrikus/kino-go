@@ -132,6 +132,8 @@ type Module struct {
 	cashier   func(key string) cashier // the payment service (a fake in tests)
 	askedOld  time.Time                // askOpen's: the older orders
 	refunding map[string]bool          // payments whose Stars are going back now (handleRefund)
+	buying    map[string]chan struct{} // a user's orders are made one after another (turn)
+	backs     sweep                    // askPaid's place
 }
 
 func (m *Module) Manifest() core.Manifest {
@@ -183,6 +185,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	r.HandleRootFunc("GET /rent/privacy", m.handlePage)
 	h.Jobs().Every("rent-payments", 5*time.Minute, time.Minute, m.reconcile)
 	h.Jobs().Every("rent-cards", 2*time.Minute, time.Minute, m.askOpen)
+	h.Jobs().Every("rent-paid", 5*time.Minute, 3*time.Minute, m.askPaid)
 	h.Jobs().Every("rent-reminders", 10*time.Minute, 2*time.Minute, m.remind)
 	h.Jobs().Every("rent-certs", time.Minute, 10*time.Second, m.watchCerts)
 	h.Jobs().Every("rent-servers", time.Minute, 2*time.Minute, m.watchServers)
@@ -196,6 +199,7 @@ func (m *Module) open(ctx context.Context, store *core.Store, log *slog.Logger) 
 		m.cashier = func(key string) cashier { return rolly{key, rollyBase} }
 	}
 	m.certs, m.downSince, m.refunding = map[int64]cert{}, map[int64]down{}, map[string]bool{}
+	m.buying = map[string]chan struct{}{}
 	m.servers, m.terms, m.seen = map[int64]server{}, map[string]term{}, map[int64]seen{}
 	m.known = map[int64]map[string]string{}
 	err := core.Migrate(ctx, db, "kino.db", "rent", []core.Migration{{Version: 1, Name: "servers and terms",

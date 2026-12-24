@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"kino-go/core"
@@ -104,5 +105,64 @@ func TestProbesOutOfKV(t *testing.T) {
 	m.store.DB.QueryRow(`SELECT hash FROM torrserver_refs WHERE ref = ?`, fmt.Sprintf("%040x", 104)).Scan(&h)
 	if h != fmt.Sprintf("%040x", 5) {
 		t.Fatalf("ref: %q", h)
+	}
+}
+
+// a viewer's reading: long texts cut, a file's name past its cap not kept, a kept release not replaced by a poorer
+// reading, over the rate not kept
+func TestProbeLimits(t *testing.T) {
+	db, err := core.OpenDB(filepath.Join(t.TempDir(), "kino.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	m := &Module{store: core.NewStore(db, t.TempDir(), "torrserver"), users: map[string]local{}}
+	bg := context.Background()
+	anna, bob := core.WithViewer(bg, core.Viewer{Name: "anna-l"}), core.WithViewer(bg, core.Viewer{Name: "bob-l"})
+	boss := core.WithViewer(bg, core.Viewer{Name: "boss-l", Admin: true})
+	post := func(ctx context.Context, hash, file, ref string, tracks ...string) {
+		t.Helper()
+		var ss []map[string]any
+		for _, title := range tracks {
+			ss = append(ss, map[string]any{"codec_type": "audio", "codec_name": "ac3", "tags": map[string]string{"language": "rus", "title": title}})
+		}
+		b, _ := json.Marshal(map[string]any{"hash": hash, "file": file, "ref": ref, "probe": map[string]any{"streams": ss}})
+		w := httptest.NewRecorder()
+		m.handleProbe(w, httptest.NewRequest("POST", "/probe", bytes.NewReader(b)).WithContext(ctx))
+		if w.Code != 200 {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+	h := func(i int) string { return fmt.Sprintf("%040x", i) }
+	post(anna, h(1), strings.Repeat("a", 1<<20), "", "x")
+	if _, ok := m.keptProbe(bg, h(1)); ok {
+		t.Fatal("a file's name of a megabyte kept")
+	}
+	post(anna, h(2), "a.mkv", "", strings.Repeat("я", 5000), "Дубляж")
+	if p, ok := m.keptProbe(bg, h(2)); !ok || len(p.Audio) != 2 || len(p.Audio[0].Title) > maxText || p.Audio[1].Title != "Дубляж" {
+		t.Fatalf("a long title: %+v", p)
+	}
+	post(bob, h(2), "b.mkv", "s|new", "FAKE")
+	if p, _ := m.keptProbe(bg, h(2)); p.File != "a.mkv" || len(p.Audio) != 2 || m.refHash(bg, "s|new") != h(2) {
+		t.Fatalf("a poorer reading over it: %+v", p)
+	}
+	post(bob, h(2), "b.mkv", "", "one", "two", "three")
+	if p, _ := m.keptProbe(bg, h(2)); len(p.Audio) != 3 {
+		t.Fatal("a fuller reading not kept")
+	}
+	post(boss, h(2), "c.mkv", "", "one")
+	if p, _ := m.keptProbe(bg, h(2)); len(p.Audio) != 1 {
+		t.Fatal("an admin's reading not kept")
+	}
+	for probeRate.Allow("user/anna-l") {
+	}
+	post(anna, h(3), "a.mkv", "", "x")
+	if _, ok := m.keptProbe(bg, h(3)); ok {
+		t.Fatal("kept over the rate")
+	}
+	// a row from before the cap: its name read short, the answer capped
+	db.Exec(`UPDATE torrserver_probes SET file = ? WHERE hash = ?`, strings.Repeat("a", 1<<20), h(2))
+	if p, ok := m.keptProbe(bg, h(2)); !ok || len(p.File) != maxFile {
+		t.Fatal("an old row", ok, len(p.File))
 	}
 }

@@ -172,6 +172,8 @@ func (x *Accounts) Discard(ctx context.Context, name string) error {
 	delete(x.a.keys, u.Key)
 	delete(x.a.users, name)
 	x.a.mu.Unlock()
+	ctx, stop := kept(ctx)
+	defer stop()
 	if err := x.a.store.DeleteKV(ctx, "user/"+name); err != nil {
 		return err
 	}

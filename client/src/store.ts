@@ -17,7 +17,7 @@ import { reached } from './reached'
 // With syncing off, the history and the resume points stay on the device, per user (kg_history@anna): one who
 // switches to a child's profile here must not leave their history to it. The plain key is the copy of the account's
 // document (syncing on) — always the current user's: it goes away when another user comes (sync).
-const perUser = ['history', 'timecodes', 'searches', 'episodes', 'seen']
+const perUser = ['history', 'timecodes', 'searches', 'episodes', 'seen', 'started', 'trackpicks']
 let me = localStorage.getItem('kg_user') || ''
 const scoped = (key: string) => (perUser.includes(key) && me && !deviceSync.on() ? 'kg_' + key + '@' + me : '')
 
@@ -543,15 +543,26 @@ export interface DeviceTS {
 
 const emptyTS: DeviceTS = { url: '', user: '', password: '', player: '' }
 
+const originOf = (url: string) => {
+  try { return new URL(url).origin } catch { return url }
+}
+
+// movedTS: the device's TorrServer record with a new address. Another server (origin) gets neither the old one's
+// login nor its address for players, unless the change names them too
+export function movedTS(old: Partial<DeviceTS>, patch: Partial<DeviceTS>): DeviceTS {
+  const t = { ...emptyTS, ...old, ...patch }
+  for (const k of ['url', 'player'] as const) t[k] = t[k].trim().replace(/\/+$/, '')
+  if (t.url && !/^https?:\/\//.test(t.url)) t.url = 'http://' + t.url
+  if (t.player && !/^https?:\/\//.test(t.player)) t.player = 'http://' + t.player
+  if (!t.url) return { ...emptyTS }
+  if (old.url && originOf(t.url) !== originOf(old.url)) for (const k of ['user', 'password', 'player'] as const) if (patch[k] === undefined) t[k] = ''
+  return t
+}
+
 export const deviceTS = {
   get: (): DeviceTS => ({ ...emptyTS, ...read<Partial<DeviceTS>>('device_ts', {}) }),
   set(patch: Partial<DeviceTS>) {
-    const t = { ...deviceTS.get(), ...patch }
-    for (const k of ['url', 'player'] as const) t[k] = t[k].trim().replace(/\/+$/, '')
-    if (t.url && !/^https?:\/\//.test(t.url)) t.url = 'http://' + t.url
-    if (t.player && !/^https?:\/\//.test(t.player)) t.player = 'http://' + t.player
-    if (!t.url) Object.assign(t, emptyTS)
-    write('device_ts', t)
+    write('device_ts', movedTS(deviceTS.get(), patch))
   },
 }
 
@@ -613,8 +624,8 @@ const putHeaders = (): Record<string, string> => ({ 'Content-Type': 'application
 // Settings shows it (kg-device-error)
 export let deviceSaveError = ''
 
-async function putDevice() {
-  const r = await fetch('/api/device', { method: 'PUT', headers: putHeaders(), body: JSON.stringify({ settings: deviceDoc() }) })
+async function putDevice(keepalive = false) {
+  const r = await fetch('/api/device', { method: 'PUT', headers: putHeaders(), body: JSON.stringify({ settings: deviceDoc() }), ...(keepalive ? { keepalive } : {}) })
   const was = deviceSaveError
   deviceSaveError = r.ok ? '' : r.status >= 400 && r.status < 500 ? ((await r.json().catch(() => null))?.error || 'HTTP ' + r.status) : was
   if (deviceSaveError !== was) window.dispatchEvent(new Event('kg-device-error'))
@@ -629,6 +640,16 @@ function deviceDirty() {
     putDevice().catch(() => deviceDirty())
   }, 1000)
 }
+
+// flushDevice: a change still waiting to be sent goes now — the page may be closing (keepalive), or the server's copy
+// is about to be read
+export async function flushDevice(keepalive = false) {
+  if (!deviceSyncing || !deviceTimer) return
+  clearTimeout(deviceTimer)
+  deviceTimer = undefined
+  await putDevice(keepalive).catch(() => deviceDirty())
+}
+window.addEventListener('pagehide', () => { flushDevice(true) })
 
 // the device's settings changed elsewhere (an admin set this box up from a laptop) come in while it runs: every two
 // minutes and when the app comes back on screen, unless a change of its own is still on the way
@@ -645,7 +666,7 @@ async function pullDevice() {
   window.dispatchEvent(new Event('kg-device'))
 }
 setInterval(pullDevice, 120_000)
-document.addEventListener('visibilitychange', () => { if (!document.hidden) pullDevice() })
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushDevice(true); else pullDevice() })
 
 // syncDevice: the server's copy of the device's settings comes in (it may have been changed from another device);
 // a device the server has none for yet sends what it has
@@ -680,6 +701,19 @@ for (const [k, keys] of Object.entries(parts) as [Kind, string[]][]) for (const 
 
 // local: a document this device keeps to itself (syncing off: what is watched here stays here)
 const local = (kind: string) => (kind === 'history' || kind === 'timecodes') && !deviceSync.on()
+
+// started and trackpicks were not per user before (perUser): with syncing off one who came back here has an older copy
+// under their own key and the newer one under the plain key — made one, once
+if (me && !localStorage.getItem('kg_peruser')) {
+  for (const key of ['started', 'trackpicks']) {
+    const sk = 'kg_' + key + '@' + me
+    try {
+      const own = localStorage.getItem(sk), plain = localStorage.getItem('kg_' + key)
+      if (own && plain) localStorage.setItem(sk, JSON.stringify(mergeDoc([key], {}, { [key]: JSON.parse(plain) }, { [key]: JSON.parse(own) })[key]))
+    } catch { /* a broken one, or no room */ }
+  }
+  try { localStorage.setItem('kg_peruser', '1') } catch { /* no room */ }
+}
 
 const docs = docSync({
   storage: localStorage,

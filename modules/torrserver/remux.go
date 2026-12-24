@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"kino-go/core"
+	"kino-go/modules/limit"
 )
 
 func pathArgs(r *http.Request) (string, int, bool) {
@@ -55,10 +56,21 @@ func (m *Module) handleRemux(w http.ResponseWriter, r *http.Request) {
 	}
 	audio, _ := strconv.Atoi(r.URL.Query().Get("audio"))
 	start, _ := strconv.ParseFloat(r.URL.Query().Get("t"), 64)
+	v, _ := core.ViewerOf(r.Context())
+	wait, done := context.WithTimeout(r.Context(), 5*time.Second)
+	defer done()
+	if !v.Admin { // one of the server's at a time (a seek's new one waits for the old to end)
+		leave, err := remuxOf.Wait(wait, limit.Who(r))
+		if err != nil {
+			http.Error(w, "too many remux streams", http.StatusServiceUnavailable)
+			return
+		}
+		defer leave()
+	}
 	select {
 	case m.remuxSlots <- struct{}{}:
 		defer func() { <-m.remuxSlots }()
-	case <-time.After(5 * time.Second):
+	case <-wait.Done():
 		http.Error(w, "too many remux streams", http.StatusServiceUnavailable)
 		return
 	}
@@ -79,12 +91,11 @@ func (m *Module) handleRemux(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := fmt.Sprintf("%s/stream/file?link=%s&index=%d&play", c.URL, hash, id)
-	v, _ := core.ViewerOf(r.Context())
 	header := http.Header{}
 	if c.User != "" {
 		header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(c.User+":"+c.Password)))
 	}
-	src, stop, err := core.Relay(target, header, core.Outbound(v.Admin, core.HomeClient(r), m.ownerTorrServers(r.Context()), 0))
+	src, stop, err := core.Relay(target, header, core.Outbound(v.Admin, core.HomeClient(r), m.ownersFor(r), 0))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -139,8 +150,22 @@ func (m *Module) handleRemux(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// remuxOf: a user's streams at once
+var remuxOf = limit.Slots{Max: 1}
+
+// ownersFor: the owner's TorrServers when the request may reach them — the owner's, an admin's, or made at home; none for
+// anybody else, who would only have to name the address
+func (m *Module) ownersFor(r *http.Request) []netip.AddrPort {
+	v, _ := core.ViewerOf(r.Context())
+	owner := v.Name != "" && !v.Guest && v.Name == core.Owner() // on a children's device too: the account's own
+	if !owner && !v.Admin && !core.HomeClient(r).IsValid() {
+		return nil
+	}
+	return m.ownerTorrServers(r.Context())
+}
+
 // ownerTorrServers: the addresses of the owner's TorrServers (the config's, the owner's own and backup ones) — a
-// family's users share the home one, which a user's address may reach though it is on the home network
+// family's users at home share the home one, which their address may reach though it is on the home network
 func (m *Module) ownerTorrServers(ctx context.Context) []netip.AddrPort {
 	owner := core.Owner()
 	l := m.localOf(ctx, owner, true)

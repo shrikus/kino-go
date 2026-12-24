@@ -34,7 +34,13 @@ var (
 	errLarge  = errors.New("раздача слишком большая для арендованного TorrServer")
 	errHeavy  = errors.New("слишком много больших раздач подряд, попробуйте через пару минут")
 	errPiece  = errors.New("у раздачи слишком большие части: арендованный TorrServer такие не принимает")
+	errFresh  = errors.New("слишком много новых раздач подряд, попробуйте через пару минут")
 )
+
+// refused: the torrent is not let through; any other error is TorrServer's silence
+func refused(err error) bool {
+	return errors.Is(err, errBroken) || errors.Is(err, errPiece) || errors.Is(err, errLarge) || errors.Is(err, errHeavy)
+}
 
 // fields: a dictionary's values; nil: not one, or a key is there twice (TorrServer would take the other one)
 func (d bdict) fields() map[string][]byte {
@@ -172,26 +178,76 @@ func checkSizes(piece int64, pieces int, lengths []int64) (total int64, err erro
 // known: the torrents whose sizes were looked at (a hash says what is in it: once is enough)
 type known struct {
 	mu sync.Mutex
-	m  map[string]error
+	m  map[string]size
 }
 
-func (k *known) get(hash string) (err error, ok bool) {
+type size struct {
+	pieces int
+	err    error // it does not fit
+}
+
+func (k *known) get(hash string) (x size, ok bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	err, ok = k.m[hash]
-	return err, ok
+	x, ok = k.m[hash]
+	return x, ok
 }
 
-func (k *known) set(hash string, err error) {
+func (k *known) set(hash string, x size) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.m == nil || len(k.m) >= 20000 {
-		k.m = map[string]error{}
+		k.m = map[string]size{}
 	}
-	k.m[hash] = err
+	k.m[hash] = x
 }
 
-// weights: large torrents each account added lately
+// maxFresh: magnets of one account whose sizes nobody has seen yet: TorrServer takes their pieces into memory as soon
+// as a peer tells them. One opened by a client is looked at when its files are known.
+const maxFresh = 10
+
+// fresh: such magnets, by account; TorrServer lets go of one nobody reads in a minute, here it counts for heavyFor
+type fresh struct {
+	mu sync.Mutex
+	m  map[string]map[string]time.Time // login -> hash
+}
+
+func (x *fresh) add(login, hash string) bool {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.m == nil {
+		x.m = map[string]map[string]time.Time{}
+	}
+	for l, hs := range x.m {
+		for h, at := range hs {
+			if time.Since(at) > heavyFor {
+				delete(hs, h)
+			}
+		}
+		if len(hs) == 0 {
+			delete(x.m, l)
+		}
+	}
+	if _, again := x.m[login][hash]; !again && len(x.m[login]) >= maxFresh {
+		return false
+	}
+	if x.m[login] == nil {
+		x.m[login] = map[string]time.Time{}
+	}
+	x.m[login][hash] = time.Now()
+	return true
+}
+
+// done: the torrent is looked at, or off TorrServer
+func (x *fresh) done(hash string) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	for _, hs := range x.m {
+		delete(hs, hash)
+	}
+}
+
+// weights: large torrents each account added or read lately
 type weights struct {
 	mu sync.Mutex
 	m  map[string]map[string]weight // login -> hash
@@ -202,7 +258,8 @@ type weight struct {
 	at     time.Time
 }
 
-// add: whether the account may add one more of so many pieces; the same one again is not counted twice
+// add: whether the account may have one more of so many pieces; one counted already goes on, a film being watched too
+// (touch)
 func (x *weights) add(login, hash string, pieces int) bool {
 	if pieces < heavy {
 		return true
@@ -217,7 +274,7 @@ func (x *weights) add(login, hash string, pieces int) bool {
 		for h, w := range hs {
 			if time.Since(w.at) > heavyFor {
 				delete(hs, h)
-			} else if l == login && h != hash {
+			} else if l == login {
 				sum += w.pieces
 			}
 		}
@@ -225,7 +282,7 @@ func (x *weights) add(login, hash string, pieces int) bool {
 			delete(x.m, l)
 		}
 	}
-	if sum > manyHeavy {
+	if _, again := x.m[login][hash]; !again && sum > manyHeavy {
 		return false
 	}
 	if x.m[login] == nil {
@@ -235,27 +292,71 @@ func (x *weights) add(login, hash string, pieces int) bool {
 	return true
 }
 
+// touch: a torrent is still being watched
+func (x *weights) touch(login, hash string) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if w, ok := x.m[login][hash]; ok {
+		w.at = time.Now()
+		x.m[login][hash] = w
+	}
+}
+
+// mayAdd: a magnet may go to TorrServer for the account
+func (g *Gate) mayAdd(login, hash string) error {
+	x, ok := g.sizes.get(hash)
+	switch {
+	case x.err != nil:
+		return x.err
+	case ok && !g.large.add(login, hash, x.pieces):
+		return errHeavy
+	case !ok && !g.fresh.add(login, hash):
+		return errFresh
+	}
+	return nil
+}
+
+// sized: a magnet's sizes were looked at for the account (err: they do not fit, or TorrServer is silent); why it is not
+// let through
+func (g *Gate) sized(login, hash string, pieces int, err error) error {
+	if err != nil && !refused(err) {
+		return err
+	}
+	g.sizes.set(hash, size{pieces, err})
+	g.fresh.done(hash)
+	if err != nil {
+		g.rem(hash) // it holds TorrServer's memory for nothing, whoever has it in a list
+		return err
+	}
+	if !g.large.add(login, hash, pieces) {
+		// out of the memory, not out of the list: it may be read in a while
+		defer g.locks.lock(hash)()
+		if !g.own.shared(login, hash) && !g.live.watched(hash, login) {
+			g.act("drop", hash)
+		}
+		return errHeavy
+	}
+	return nil
+}
+
 // ready: a magnet's sizes come from other peers, past checkTorrent: they are looked at before anything reads the
 // torrent (nothing in TorrServer counts with them until then). The wait for them is the one the stream itself would
 // have; a torrent once looked at, or added as a file, costs nothing. false: answered already.
-func (g *Gate) ready(ctx context.Context, w http.ResponseWriter, r *http.Request, hash string) bool {
-	err, ok := g.sizes.get(hash)
+func (g *Gate) ready(ctx context.Context, w http.ResponseWriter, r *http.Request, login, hash string) bool {
+	x, ok := g.sizes.get(hash)
+	err := x.err
 	if !ok {
-		var code int
-		var b []byte
-		if err, code, b = g.look(ctx, hash); code != 0 {
+		pieces, bad, code, b := g.look(ctx, hash)
+		if code != 0 {
 			reply(w, code, b)
 			return false
 		}
-		if errors.Is(err, errBroken) || errors.Is(err, errPiece) || errors.Is(err, errLarge) {
-			g.sizes.set(hash, err)
-			g.rem(hash) // it holds TorrServer's memory for nothing, whoever has it in a list
-		} else if err != nil {
+		if err = g.sized(login, hash, pieces, bad); err != nil && !refused(err) {
 			g.down(w, r, err)
 			return false
-		} else {
-			g.sizes.set(hash, nil)
 		}
+	} else if err == nil && !g.large.add(login, hash, x.pieces) {
+		err = errHeavy
 	}
 	if err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
@@ -265,48 +366,76 @@ func (g *Gate) ready(ctx context.Context, w http.ResponseWriter, r *http.Request
 }
 
 // look: the sizes as TorrServer has them; code: its refusal, handed over as it is
-func (g *Gate) look(ctx context.Context, hash string) (err error, code int, b []byte) {
+func (g *Gate) look(ctx context.Context, hash string) (pieces int, err error, code int, b []byte) {
 	r := (&http.Request{Header: http.Header{}}).WithContext(ctx)
 	res, err := g.send(r, http.MethodGet, "/stream", url.Values{"link": {hash}, "stat": {""}}, "", nil)
 	if err != nil {
-		return err, 0, nil
+		return 0, err, 0, nil
 	}
 	b, err = io.ReadAll(io.LimitReader(res.Body, 32<<20))
 	res.Body.Close()
 	if err != nil {
-		return err, 0, nil
+		return 0, err, 0, nil
 	}
 	if res.StatusCode != 200 {
-		return nil, res.StatusCode, b
+		return 0, nil, res.StatusCode, b
 	}
-	var st struct {
-		Files []struct {
-			Length int64 `json:"length"`
-		} `json:"file_stats"`
-	}
+	var st status
 	if err := json.Unmarshal(b, &st); err != nil {
-		return err, 0, nil
+		return 0, err, 0, nil
 	}
+	pieces, err = g.pieces(ctx, hash, st, 5)
+	return pieces, err, 0, nil
+}
+
+// status: a torrent's files as TorrServer tells them (none: it does not know them yet)
+type status struct {
+	Files []struct {
+		Length int64 `json:"length"`
+	} `json:"file_stats"`
+}
+
+// seen: TorrServer's answer about a torrent names its files: one not looked at yet is looked at now, not at its first
+// read; why it is not let through
+func (g *Gate) seen(ctx context.Context, login, hash string, b []byte) error {
+	var st status
+	if _, ok := g.sizes.get(hash); ok || json.Unmarshal(b, &st) != nil || len(st.Files) == 0 {
+		return nil
+	}
+	pieces, err := g.pieces(ctx, hash, st, 2)
+	if errors.Is(err, errBroken) { // perhaps not all told yet: its first read decides
+		return nil
+	}
+	if err = g.sized(login, hash, pieces, err); refused(err) {
+		return err
+	}
+	return nil
+}
+
+// pieces: how many the torrent has, asked so many times; an error: they or its files do not fit, or are not told
+func (g *Gate) pieces(ctx context.Context, hash string, st status, tries int) (int, error) {
+	r := (&http.Request{Header: http.Header{}}).WithContext(ctx)
 	lengths := make([]int64, 0, len(st.Files))
 	for _, f := range st.Files {
 		lengths = append(lengths, f.Length)
 	}
-	for try := 0; ; try++ {
+	for try := 1; ; try++ {
 		var c struct{ PiecesLength, PiecesCount *int64 }
 		code, b, err := g.ask(r, "/cache", map[string]any{"action": "get", "hash": hash})
 		if err != nil {
-			return err, 0, nil
+			return 0, err
 		}
 		if code == 200 && json.Unmarshal(b, &c) == nil && c.PiecesLength != nil && c.PiecesCount != nil {
-			_, err := checkSizes(*c.PiecesLength, int(min(max(*c.PiecesCount, 0), maxPieces+1)), lengths)
-			return err, 0, nil
+			n := int(min(max(*c.PiecesCount, 0), maxPieces+1))
+			_, err := checkSizes(*c.PiecesLength, n, lengths)
+			return n, err
 		}
-		if try == 4 { // dropped meanwhile: not let through unseen
-			return errors.New("TorrServer does not tell the torrent's pieces"), 0, nil
+		if try >= tries { // dropped meanwhile: not let through unseen
+			return 0, errors.New("TorrServer does not tell the torrent's pieces")
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err(), 0, nil
+			return 0, ctx.Err()
 		case <-time.After(200 * time.Millisecond):
 		}
 	}

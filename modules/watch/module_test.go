@@ -2,13 +2,18 @@ package watch
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"kino-go/core"
+	"kino-go/core/cache"
 	"kino-go/core/source"
+	"kino-go/modules/kinoapi/api"
 	"kino-go/modules/rank"
 )
 
@@ -75,5 +80,40 @@ func TestKidsSearchNeedsCard(t *testing.T) {
 	m.handleSearch(w, r)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("a title by hand: %d", w.Code)
+	}
+}
+
+// a children's card's id beside another film's title: the card's own names are searched for; one without names: refused
+func TestKidsCardNames(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/tmdb/1"):
+			w.Write([]byte(`{"data":{"type":"movie","id":{"tmdb":1},"title":{"ru":"Мультик","original":"Toon"},"genres":["мультфильм"],"release":{"year":2020,"ageRating":"6+"}}}`))
+		case strings.HasSuffix(r.URL.Path, "/tmdb/2"):
+			w.Write([]byte(`{"data":{"type":"movie","id":{"tmdb":2},"genres":["мультфильм"],"release":{"year":2020,"ageRating":"6+"}}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	db, err := core.OpenDB(filepath.Join(t.TempDir(), "kino.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	c, err := cache.New(db, t.TempDir(), cache.Config{}, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.Set(srv.URL, "TOKEN", c.Namespace("kinoapi"))
+	defer api.Set("", "", nil)
+	card := rank.Card{Titles: []string{"Пила", "Saw"}, Year: 2004}
+	if !kidsCard(context.Background(), &card, 1, 0, 12) || !slices.Equal(card.Titles, []string{"Мультик", "Toon"}) || card.Year != 2020 {
+		t.Fatalf("searched for: %+v", card)
+	}
+	for _, id := range []int{0, 2, 3} {
+		if card := (rank.Card{Titles: []string{"Пила"}}); kidsCard(context.Background(), &card, id, 0, 12) {
+			t.Fatalf("card %d: %+v", id, card)
+		}
 	}
 }

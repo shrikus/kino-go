@@ -474,8 +474,12 @@ export interface RentAdmin {
 }
 
 export class ApiError extends Error {
-  constructor(message: string, public status: number, public body: any) {
+  status: number
+  body: any
+  constructor(message: string, status: number, body: any) {
     super(message)
+    this.status = status
+    this.body = body
   }
 }
 
@@ -653,6 +657,16 @@ export const api = {
   devices: (all = false) => get<DeviceInfo[]>('/api/devices' + (all ? '?all=1' : ''), false),
   setDevice: (id: string, body: { name?: string; settings?: Record<string, any>; copy_from?: string; kids?: boolean; age?: number; pin?: string }) =>
     post<DeviceInfo>('/api/devices/' + id, body),
+  // editDevice: a device's settings changed by fn over what the server has now (the list on screen may be older than
+  // a change made on the device itself); all: among everybody's devices. Returns what was saved
+  async editDevice(id: string, all: boolean, fn: (s: Record<string, any>) => void): Promise<Record<string, any>> {
+    const d = (await api.devices(all)).find((x) => x.id === id)
+    if (!d) throw new Error('Этого устройства больше нет в списке')
+    const s = { ...(d.settings || {}) }
+    fn(s)
+    await api.setDevice(id, { settings: s })
+    return s
+  },
   thisDevice: () => get<{ id: string; kids?: boolean; age?: number }>('/api/device', false),
   unlinkDevice: (id: string, user?: string, pin?: string) => post<{}>(`/api/devices/${id}/unlink`, { user, pin }),
   pairStart: (pin?: string) => post<{ code: string; token: string; expires: number }>('/api/auth/pair', pin ? { pin } : {}),

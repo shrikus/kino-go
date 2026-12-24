@@ -98,8 +98,8 @@ func publicErr(err error) string {
 	switch {
 	case errors.As(err, &se):
 		return "провайдер ответил: " + se.Error()
-	case errors.Is(err, errNoChannels):
-		return errNoChannels.Error()
+	case errors.Is(err, errNoChannels), errors.Is(err, errTooBig):
+		return err.Error()
 	}
 	return "не удалось загрузить плейлист"
 }

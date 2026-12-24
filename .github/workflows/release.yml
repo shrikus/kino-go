@@ -5,18 +5,18 @@ on:
 # Each job gets only what it needs. The APK is built without the signing key (Gradle and its plugins never see it)
 # and signed in a job of its own that runs no npm, no Gradle and no third-party actions; the keystore lives there
 # for one step and is deleted after it. A tag with '-' (v0.5.0-rc1) is a prerelease: no "latest" anywhere.
-# TODO: pin the third-party actions (softprops/*, docker/*) by commit SHA — not looked up here (no network).
+# The actions are pinned by commit (the tag in the comment): a moved tag changes nothing here.
 permissions: {}
 jobs:
   server:
     runs-on: ubuntu-latest
     permissions: {contents: read}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: {persist-credentials: false}
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with: {go-version-file: go.mod}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: {node-version: 26, cache: npm, cache-dependency-path: client/package-lock.json}
       # FFmpeg's sound decoders for the in-browser transcoding (client/wasm/build.sh: LGPL parts only), built in
       # Emscripten's own image (the same tag as the Dockerfile's); the client below takes them in from public/wasm
@@ -33,7 +33,7 @@ jobs:
         run: |
           KINOGO_VERSION=${GITHUB_REF_NAME#v} bash tizen/build.sh
           cp build/tizen/KinoGo.wgt kinogo-tizen.wgt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-server
           path: |
@@ -47,9 +47,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {contents: read}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: {persist-credentials: false}
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with: {distribution: temurin, java-version: 17}
       - name: build
         run: |
@@ -57,7 +57,7 @@ jobs:
           ./gradlew --no-daemon assembleRelease assembleDebug -PappVersion="$GITHUB_REF_NAME"
           mkdir -p ../apk
           cp app/build/outputs/apk/release/app-release-unsigned.apk app/build/outputs/apk/debug/app-debug.apk ../apk/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: {name: android-unsigned, path: apk/*.apk, if-no-files-found: error, retention-days: 1}
 
   sign:
@@ -65,7 +65,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: {name: android-unsigned, path: in}
       - name: sign
         env:
@@ -117,7 +117,7 @@ jobs:
             echo "::error::kinogo.apk is signed with another certificate: $got"
             exit 1
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: {name: release-android, path: out/*.apk, if-no-files-found: error}
 
   publish:
@@ -125,12 +125,15 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {contents: write}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: {pattern: release-*, path: dist, merge-multiple: true}
+      # what install.sh checks the binary against
+      - name: checksums
+        run: cd dist && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" .
       # the release's title: «KinoGo 0.5.36», as the release commit's subject (a tag's bare name was left on some)
       - id: title
         run: echo "name=KinoGo ${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           name: ${{ steps.title.outputs.name }}
           files: dist/*
@@ -150,18 +153,18 @@ jobs:
     concurrency: {group: 'docker-${{ matrix.platform }}', cancel-in-progress: true}
     permissions: {contents: read, packages: write}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: {persist-credentials: false}
       - id: img
         env: {OWNER: '${{ github.repository_owner }}'}
         run: |
           echo "name=ghcr.io/${OWNER,,}/kino-go" >> "$GITHUB_OUTPUT"
           echo "version=${GITHUB_REF_NAME}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with: {registry: ghcr.io, username: '${{ github.actor }}', password: '${{ secrets.GITHUB_TOKEN }}'}
       - id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           platforms: ${{ matrix.platform }}
@@ -170,7 +173,7 @@ jobs:
       - name: digest
         env: {DIGEST: '${{ steps.build.outputs.digest }}'}
         run: mkdir -p digests && touch "digests/${DIGEST#sha256:}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: {name: 'digest-${{ strategy.job-index }}', path: digests/*, if-no-files-found: error, retention-days: 1}
 
   docker-merge:
@@ -179,10 +182,10 @@ jobs:
     concurrency: {group: docker-merge, cancel-in-progress: true}
     permissions: {packages: write}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: {pattern: digest-*, path: digests, merge-multiple: true}
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with: {registry: ghcr.io, username: '${{ github.actor }}', password: '${{ secrets.GITHUB_TOKEN }}'}
       - name: tags
         env: {OWNER: '${{ github.repository_owner }}', TAG: '${{ github.ref_name }}'}

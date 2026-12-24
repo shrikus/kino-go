@@ -64,7 +64,8 @@ func (m *Module) gc() {
 }
 
 // newCode makes a code for a device (a device has one live code of a kind: a new one replaces it); "" — too many
-// from that address (an IPv6 one counted by its /64) or too many made lately in all. With codesMax live, a code
+// from that address (an IPv6 one counted by its /64; those replaced count for a minute) or too many made lately in all:
+// one refused to an address takes nothing from the others. With codesMax live, a code
 // nobody has Started for codeIdle goes to make room; a younger one, or one somebody is answering, never does — a
 // flood from many addresses is refused rather than throwing out other people's logins.
 func (m *Module) newCode(kind, device, devName, ip, user string, kidsOK bool) (string, *code) {
@@ -72,21 +73,36 @@ func (m *Module) newCode(kind, device, devName, ip, user string, kidsOK bool) (s
 	defer m.mu.Unlock()
 	m.gc()
 	now := time.Now()
-	if !m.made.allow(now, codesPerMinute) {
-		return "", nil
-	}
 	group := core.AddrGroup(ip)
-	perIP := 0
+	perIP, old := 0, []string{}
 	for c, y := range m.codes {
 		switch {
 		case y.device == device && y.kind == kind && y.live():
-			delete(m.codes, c)
+			old = append(old, c)
 		case core.AddrGroup(y.ip) == group:
 			perIP++
 		}
 	}
-	if perIP >= codesPerIP {
+	if w := m.madeBy[group]; perIP >= codesPerIP || w != nil && now.Sub(w.start) < time.Minute && w.n >= codesPerIPMinute {
 		return "", nil
+	}
+	if !m.made.allow(now, codesPerMinute) {
+		return "", nil
+	}
+	for k, w := range m.madeBy { // as many as codesPerMinute lets in
+		if now.Sub(w.start) >= time.Minute {
+			delete(m.madeBy, k)
+		}
+	}
+	if m.madeBy == nil {
+		m.madeBy = map[string]*window{}
+	}
+	if m.madeBy[group] == nil {
+		m.madeBy[group] = &window{}
+	}
+	m.madeBy[group].allow(now, codesPerIPMinute)
+	for _, c := range old {
+		delete(m.codes, c)
 	}
 	for len(m.codes) >= codesMax {
 		oldest := ""

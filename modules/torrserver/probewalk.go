@@ -364,7 +364,7 @@ func (m *Module) probeOn(ctx context.Context, c conf, r trackers.ProbeCandidate,
 			return false, 0, err
 		}
 	}
-	_, found := m.saveProbe(ctx, hash, "", pick.Path, json.RawMessage(probe), t.Files, nil, true)
+	_, found := m.saveProbe(ctx, hash, "", pick.Path, json.RawMessage(probe), t.Files, nil, true, true)
 	return found, 0, nil
 }
 

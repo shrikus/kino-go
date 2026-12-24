@@ -41,6 +41,7 @@ import (
 	"time"
 
 	"kino-go/core"
+	"kino-go/modules/limit"
 )
 
 func init() { core.Register("iptv", func() core.Module { return &Module{} }) }
@@ -101,7 +102,9 @@ type source struct {
 	used    time.Time
 	busy    chan struct{}   // closed when the playlist of a load in progress is in (its guide may still be coming)
 	loading bool            // a load runs, until its guide is in too
-	lan     bool            // opened by an admin: its addresses may be on the home network
+	admin   bool            // opened by an admin: no caps of a user's
+	lan     bool            // its addresses may be on the home network (homeList)
+	size    int             // about what it holds in memory, bytes
 	by      string          // the user who opened it first (the cap per user)
 	users   map[string]bool // the users who opened it from its address themselves (they know it: share.go)
 	fails   int             // loads failed in a row (the retries back off)
@@ -117,7 +120,11 @@ const (
 	justLoaded = 30 * time.Second // a refresh asked for sooner than this after a load is not done
 )
 
-var errTooMany = errors.New("слишком много плейлистов")
+var (
+	errTooMany = errors.New("слишком много плейлистов")
+	errTooBig  = errors.New("плейлисты слишком большие")
+	errKey     = errors.New("этот плейлист не открыть")
+)
 
 type Module struct {
 	cfg     Config
@@ -253,6 +260,13 @@ func (m *Module) remember(ctx context.Context, key string, p record) {
 	m.store.SetKV(ctx, "src/"+key, b)
 }
 
+// recorded: what is kept under key is of this playlist, as its record says
+func (m *Module) recorded(ctx context.Context, key, u, epg string) bool {
+	b, ok, _ := m.store.KV(ctx, "src/"+key)
+	var p record
+	return ok && json.Unmarshal(b, &p) == nil && samePlaylist(p.URL, p.EPG, u, epg)
+}
+
 // opener: who opens a playlist — lan: an admin (the home network allowed); warm: the server itself after a restart
 type opener struct {
 	name      string
@@ -271,28 +285,59 @@ func (m *Module) startLoad(ctx context.Context, s *source) chan struct{} {
 	return busy
 }
 
+// homeList: an admin's playlist whose streams may be on the home network — one that is there itself, or one an admin
+// shares. An admin opening a list of the internet's does not let whoever writes it name addresses at home.
+func (m *Module) homeList(ctx context.Context, u, epg string) bool {
+	m.mu.RLock()
+	p, ok := m.shared[keyOf(u, epg)]
+	m.mu.RUnlock()
+	if ok && samePlaylist(p.URL, p.EPG, u, epg) {
+		return true
+	}
+	at := core.Resolve(ctx, u)
+	for _, a := range at {
+		if !blocked(a.Addr()) {
+			return false
+		}
+	}
+	return len(at) > 0
+}
+
+// samePlaylist: the addresses themselves, not their key (it is short: two may have one)
+func samePlaylist(u, epg, u2, epg2 string) bool {
+	return strings.TrimSpace(u) == strings.TrimSpace(u2) && strings.TrimSpace(epg) == strings.TrimSpace(epg2)
+}
+
 // open: the playlist at u, loaded now if it is not in the cache yet (its guide follows in the background)
 func (m *Module) open(ctx context.Context, u, epg string, who opener) (*source, error) {
 	key := keyOf(u, epg)
+	lan := who.lan && m.homeList(ctx, u, epg)
 	m.mu.Lock()
 	s := m.sources[key]
+	if p, ok := m.shared[key]; ok && !samePlaylist(p.URL, p.EPG, u, epg) || s != nil && !samePlaylist(s.pl.URL, s.pl.EPG, u, epg) {
+		m.mu.Unlock() // another's key: never its channels, nor a mark that this user knows its address
+		return nil, errKey
+	}
 	if s == nil {
 		if !who.lan && !who.warm && who.name != "" && m.openedBy(who.name) >= maxPerUser {
 			m.mu.Unlock()
 			return nil, errTooMany
 		}
-		s = &source{pl: Playlist{ID: key, URL: u, EPG: epg, On: true}, lan: who.lan, by: who.name}
+		s = &source{pl: Playlist{ID: key, URL: u, EPG: epg, On: true}, admin: who.lan, lan: lan, by: who.name}
 		m.sources[key] = s
 		// written down before (snapshot.go): there at once; loaded afresh in the background when older than an hour
-		if st, ok := m.loadSnap(key); ok && (epg == "" || st.epg == epg) {
-			s.st = st
+		if st, ok := m.loadSnap(key); ok && (epg == "" || st.epg == epg) && m.recorded(ctx, key, u, epg) {
+			s.st, s.size = st, st.size()
 			if time.Since(st.at) > time.Hour {
 				m.startLoad(ctx, s)
 			}
 		}
 	}
 	now := false // an admin opens what could not be loaded for a user: tried at once
-	if who.lan && !s.lan {
+	if who.lan && !s.admin {
+		s.admin, now = true, true
+	}
+	if lan && !s.lan {
 		s.lan, now = true, true
 	}
 	if !who.warm && who.name != "" { // came with its address: this user knows it (share.go)
@@ -303,7 +348,7 @@ func (m *Module) open(ctx context.Context, u, epg string, who opener) (*source, 
 	}
 	var rec *record
 	if time.Since(s.used) > time.Hour {
-		rec = &record{URL: s.pl.URL, EPG: s.pl.EPG, LAN: s.lan, By: s.by}
+		rec = &record{URL: s.pl.URL, EPG: s.pl.EPG, LAN: s.admin, By: s.by}
 	}
 	s.used = time.Now()
 	// a playlist that never loaded is not left so for hours: tried again (now and then, not on every open)
@@ -348,9 +393,7 @@ func (m *Module) load(ctx context.Context, s *source, busy chan struct{}) {
 	}
 	m.mu.RUnlock()
 	st := &loaded{at: time.Now()}
-	lctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	chs, groups, epg, err := m.fetchPlaylist(lctx, p, lan)
-	cancel()
+	chs, groups, epg, err := m.loadList(ctx, s, p, lan)
 	if err != nil {
 		st.err, st.msg = redact(err.Error()), publicErr(err)
 		m.logger().Warn("playlist", "key", p.ID, "err", st.err)
@@ -368,6 +411,7 @@ func (m *Module) load(ctx context.Context, s *source, busy chan struct{}) {
 	}
 	m.mu.Lock()
 	s.st, s.busy = st, nil
+	s.size = st.size()
 	if err != nil {
 		s.fails++
 	} else {
@@ -376,11 +420,12 @@ func (m *Module) load(ctx context.Context, s *source, busy chan struct{}) {
 	m.mu.Unlock()
 	close(busy)
 	if err == nil && st.epg != "" {
-		if g, err := m.fetchGuide(ctx, st.epg, st.channels, lan); err != nil {
+		if g, err := m.loadGuide(ctx, s, st, lan); err != nil {
 			m.logger().Warn("guide", "key", p.ID, "err", redact(err.Error()))
 		} else {
 			m.mu.Lock()
 			st.guide = g
+			s.size = st.size()
 			m.mu.Unlock()
 		}
 	}
@@ -392,6 +437,93 @@ func (m *Module) load(ctx context.Context, s *source, busy chan struct{}) {
 		m.saveSnap(p.ID, st) // for a restart
 	}
 }
+
+// What loads cost: at most so many at once on the server and of one user, and so much kept of one user's playlists and
+// guides (an admin's: not counted)
+const userBytes = 128 << 20
+
+var (
+	listLoads, guideLoads     = make(chan struct{}, 8), make(chan struct{}, 4)
+	listLoadsBy, guideLoadsBy = limit.Slots{Max: 3}, limit.Slots{Max: 1}
+)
+
+// turn waits for a place among the loads, by's own and the server's
+func turn(ctx context.Context, all chan struct{}, one *limit.Slots, by string) (leave func(), err error) {
+	mine, err := one.Wait(ctx, by)
+	if err != nil {
+		return nil, err
+	}
+	select {
+	case all <- struct{}{}:
+		return func() { <-all; mine() }, nil
+	case <-ctx.Done():
+		mine()
+		return nil, ctx.Err()
+	}
+}
+
+// room: what s may still hold of its user's bytes
+func (m *Module) room(s *source) int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	left := userBytes
+	if s.admin {
+		return left
+	}
+	for _, x := range m.sources {
+		if x != s && x.by == s.by && !x.admin {
+			left -= x.size
+		}
+	}
+	return max(left, 0)
+}
+
+func (m *Module) loadList(ctx context.Context, s *source, p Playlist, lan bool) ([]Channel, []string, string, error) {
+	wait, stop := context.WithTimeout(ctx, 2*time.Minute)
+	defer stop()
+	leave, err := turn(wait, listLoads, &listLoadsBy, s.by)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	defer leave()
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	chs, groups, epg, err := m.fetchPlaylist(ctx, p, lan)
+	if err == nil && (&loaded{channels: chs}).size() > m.room(s) {
+		return nil, nil, "", errTooBig
+	}
+	return chs, groups, epg, err
+}
+
+func (m *Module) loadGuide(ctx context.Context, s *source, st *loaded, lan bool) (map[string][]Prog, error) {
+	leave, err := turn(ctx, guideLoads, &guideLoadsBy, s.by)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
+	left := m.room(s) - (&loaded{channels: st.channels}).size()
+	return m.fetchGuide(ctx, st.epg, st.channels, lan, min(max(left, 0), guideKept))
+}
+
+// size: about what it holds in memory
+func (l *loaded) size() int {
+	n := 0
+	for _, c := range l.channels {
+		n += c.size()
+	}
+	for _, list := range l.guide {
+		for _, p := range list {
+			n += p.size()
+		}
+	}
+	return n
+}
+
+func (c Channel) size() int {
+	return 160 + len(c.ID) + len(c.Name) + len(c.Logo) + len(c.Group) + len(c.tvg) + len(c.url)
+}
+
+func (p Prog) size() int { return 64 + len(p.Title) + len(p.Desc) }
 
 // refresh: how often the playlists in use and their guides are loaded again
 func (m *Module) refresh() time.Duration { return m.cfg.Refresh.Or(refreshDef) }
@@ -493,7 +625,11 @@ func (m *Module) handleOpen(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	s, err := m.open(ctx, req.URL, req.EPG, opener{name: v.Name, lan: v.Admin})
 	if err != nil {
-		core.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
+		code := http.StatusTooManyRequests
+		if err == errKey {
+			code = http.StatusConflict
+		}
+		core.WriteJSON(w, code, map[string]string{"error": err.Error()})
 		return
 	}
 	core.WriteJSON(w, 200, m.view(r.Context(), s))

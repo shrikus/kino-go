@@ -97,6 +97,9 @@ func (t *Tracker) accountView(ctx context.Context) accountView {
 		Freeleech: t.info.Freeleech, FLOnly: t.flOnlyFor(ctx), Browser: t.private() && hasFirefox(), Enabled: t.onFor(ctx),
 		Adult: t.Adult(), Healthy: st.Healthy, Error: st.LastError, Own: a != t.own && !t.shared(ctx),
 		Site: t.s.Base().String(), Mirrors: mirrors[t.ID()]}
+	if view, _ := core.ViewerOf(ctx); !view.Admin {
+		v.Error = "" // the server's side's: an admin's to read
+	}
 	if a == t.own && t.mayAskCode() && t.mayBrowse(ctx) && hasFirefox() {
 		v.Captcha, v.CaptchaNow = true, t.health.resting() || t.masterCode.Load() != 0
 	}
@@ -213,6 +216,9 @@ func ownerOrNobody(ctx context.Context) bool {
 
 // handleSetFLOnly: the asking user's "only freeleech" for a tracker that marks it
 func (m *Module) handleSetFLOnly(w http.ResponseWriter, r *http.Request) {
+	if kidsRefused(w, r) {
+		return
+	}
 	var req struct {
 		ID string `json:"id"`
 		On bool   `json:"on"`

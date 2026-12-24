@@ -58,6 +58,8 @@ type remote struct {
 	cookieSig     string    // the browser's cookies as last asked about
 	in            bool      // the site's answer then: logged in
 	backAt        time.Time // when keepOnSite last sent the page back: the session file is a second late
+	on            bool      // what keepOnSite last read, and when
+	readAt        time.Time
 }
 
 // screen: the browser's screen (under x.mu)
@@ -87,6 +89,9 @@ var loginPaths = map[string]string{
 // remoteSide: the account the asking user logs in for (as for a password: theirs, or the shared one by its owner; a
 // code from a picture: any admin)
 func (m *Module) remoteSide(w http.ResponseWriter, r *http.Request) (*Tracker, *acct, bool) {
+	if kidsRefused(w, r) {
+		return nil, nil, false
+	}
 	t := m.byID[r.PathValue("tracker")]
 	if t == nil {
 		http.NotFound(w, r)
@@ -131,13 +136,17 @@ func closeRemote(token string) {
 	delete(remotes.m, token)
 	remotes.Unlock()
 	if x != nil {
-		x.mu.Lock()
-		if x.x != nil {
-			x.x.Close()
-		}
-		x.mu.Unlock()
-		x.fx.stop()
+		x.close()
 	}
+}
+
+func (x *remote) close() {
+	x.mu.Lock()
+	if x.x != nil {
+		x.x.Close()
+	}
+	x.mu.Unlock()
+	x.fx.stop()
 }
 
 var reaping sync.Once // the idle ones closed each minute, from the first browser on
@@ -167,7 +176,7 @@ func reserveRemote(user string) bool {
 	for k, x := range remotes.m {
 		if x.user == user {
 			delete(remotes.m, k)
-			go x.fx.stop()
+			go x.close()
 		}
 	}
 	if remotes.starting[user] || len(remotes.m)+len(remotes.starting) >= remoteMax {
@@ -248,11 +257,19 @@ func (m *Module) handleRemoteStart(w http.ResponseWriter, r *http.Request) {
 	core.WriteJSON(w, 200, map[string]any{"token": token, "width": remoteW, "height": remoteH})
 }
 
-// keepOnSite: the page left the tracker's site (a link elsewhere): back (a new tab closed, else the browser's Back)
-// — the address read from the session Firefox keeps of itself (under x.mu)
+// keepOnSite: a page left the tracker's site (a link elsewhere): back (a new tab closed, else the browser's Back) —
+// every tab's address read from the session Firefox keeps of itself (under x.mu). Not known where the browser is (the
+// session not written yet, or not read for a while): not on the site, nothing is typed there.
 func (x *remote) keepOnSite() (on bool) {
-	href, tabs := x.fx.pageURL()
-	if x.onSite(href) {
+	pages, ok := x.fx.pages()
+	if !ok { // the file is replaced as it is written: what was read last holds a few seconds
+		return x.on && time.Since(x.readAt) < 5*time.Second
+	}
+	x.on, x.readAt = true, time.Now()
+	for _, href := range pages {
+		x.on = x.on && x.onSite(href)
+	}
+	if x.on {
 		return true
 	}
 	if time.Since(x.backAt) < 3*time.Second {
@@ -260,7 +277,7 @@ func (x *remote) keepOnSite() (on bool) {
 	}
 	x.backAt = time.Now()
 	if s, err := x.screen(); err == nil {
-		if tabs > 1 {
+		if len(pages) > 1 {
 			s.chord(xKeyControl, 'w')
 		} else {
 			s.chord(xKeyAlt, xKeyLeft)
@@ -374,7 +391,10 @@ func (m *Module) handleRemoteState(w http.ResponseWriter, r *http.Request) {
 	if !t.mayAskCode() { // a code typed: the person says when (each question to the site may change its picture)
 		_, in = x.loggedIn(ctx)
 	}
-	href, _ := x.fx.pageURL()
+	href := ""
+	if pages, _ := x.fx.pages(); len(pages) > 0 {
+		href = pages[0]
+	}
 	x.mu.Unlock()
 	core.WriteJSON(w, 200, map[string]any{"logged_in": in, "url": href})
 }
@@ -405,7 +425,7 @@ func (m *Module) handleRemoteInput(w http.ResponseWriter, r *http.Request) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if !x.keepOnSite() { // no clicks and no typing on somebody else's page
-		core.WriteJSON(w, http.StatusConflict, map[string]string{"error": "это уже не сайт трекера — возвращаемся"})
+		core.WriteJSON(w, http.StatusConflict, map[string]string{"error": "страница ещё открывается или это уже не сайт трекера — попробуйте через пару секунд"})
 		return
 	}
 	scr, err := x.screen()

@@ -43,6 +43,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 )
 
 var (
@@ -96,7 +97,10 @@ func (a *Auth) rename(ctx context.Context, from, to string) error {
 	next.Name = to
 	a.users[to] = &next // the new name held while it is saved
 	a.mu.Unlock()
-	if err := a.saveUser(ctx, &next); err != nil {
+	ctx, stop := kept(ctx)
+	defer stop()
+	moved, err := a.moveStored(ctx, &next, from)
+	if err != nil {
 		a.mu.Lock()
 		if a.users[to] == &next {
 			delete(a.users, to)
@@ -104,7 +108,6 @@ func (a *Auth) rename(ctx context.Context, from, to string) error {
 		a.mu.Unlock()
 		return err
 	}
-	a.store.DeleteKV(ctx, "user/"+from)
 	a.mu.Lock()
 	delete(a.users, from)
 	a.users[to] = &next
@@ -117,37 +120,75 @@ func (a *Auth) rename(ctx context.Context, from, to string) error {
 	}
 	a.mu.Unlock()
 	saved.Do(a.saveMu.Unlock)
-	// sessions in the store: "exp|name|device"
-	if all, err := a.store.KVPrefix(ctx, "session/"); err == nil {
-		for k, v := range all {
-			exp, rest, _ := strings.Cut(string(v), "|")
-			name, dev, hasDev := strings.Cut(rest, "|")
-			if name == from {
-				nv := exp + "|" + to
-				if hasDev {
-					nv += "|" + dev
-				}
-				a.store.SetKV(ctx, k, []byte(nv))
-				a.forgetSession(strings.TrimPrefix(k, "session/")) // a request may have read the old name just before
-			}
-		}
+	for _, k := range moved {
+		a.forgetSession(strings.TrimPrefix(k, "session/")) // a request may have read the old name just before
 	}
 	a.deviceUserRenamed(ctx, from, to)
-	me := a.me()
-	if all, err := me.KVPrefix(ctx, from+"/"); err == nil {
-		for k, v := range all {
-			me.SetKV(ctx, to+"/"+strings.TrimPrefix(k, from+"/"), v)
-		}
-		me.DeletePrefix(ctx, from+"/")
-	}
 	removedMu.Lock()
 	hooks := append([]func(context.Context, string, string){}, renamed...)
 	removedMu.Unlock()
 	for _, fn := range hooks {
-		fn(ctx, from, to)
+		hctx, stop := kept(ctx)
+		fn(hctx, from, to)
+		stop()
 	}
 	a.log.Info("auth: user renamed", "from", from, "to", to)
 	return nil
+}
+
+// moveStored: next's record saved under its new name in place of from's, and with it from's sessions ("exp|name|device")
+// and own documents — all of it or nothing; the sessions' keys moved
+func (a *Auth) moveStored(ctx context.Context, next *User, from string) ([]string, error) {
+	tx, err := a.store.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	ns, now := a.store.ns, time.Now().Unix()
+	b, _ := json.Marshal(next)
+	// a write first: the database is locked from here on, nothing read below changes meanwhile
+	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO kv (ns, key, value, updated) VALUES (?,?,?,?)`, ns, "user/"+next.Name, b, now); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM kv WHERE ns = ? AND key = ?`, ns, "user/"+from); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT key, value FROM kv WHERE ns = ? AND key >= 'session/' AND key < 'session0'`, ns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	sessions := map[string]string{}
+	var moved []string
+	for rows.Next() {
+		var k string
+		var v []byte
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		exp, rest, _ := strings.Cut(string(v), "|")
+		if name, dev, hasDev := strings.Cut(rest, "|"); name == from {
+			nv := exp + "|" + next.Name
+			if hasDev {
+				nv += "|" + dev
+			}
+			sessions[k], moved = nv, append(moved, k)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for k, v := range sessions {
+		if _, err := tx.ExecContext(ctx, `UPDATE kv SET value = ?, updated = ? WHERE ns = ? AND key = ?`, []byte(v), now, ns, k); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE OR REPLACE kv SET key = ? || substr(key, length(?) + 1) WHERE ns = ? AND key >= ? AND key < ?`,
+		next.Name, from, a.me().ns, from+"/", from+"0"); err != nil { // "0" is the character after "/"
+		return nil, err
+	}
+	return moved, tx.Commit()
 }
 
 // OnUserRemoved: fn is called when a user is removed (a module drops what it keeps for them).
@@ -259,7 +300,10 @@ func (a *Auth) userRoutes(mux *http.ServeMux) {
 			WriteJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		a.store.SetKV(r.Context(), "kids_pin", []byte(h))
+		if err := a.store.SetKV(r.Context(), "kids_pin", []byte(h)); err != nil {
+			WriteJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
 		a.log.Info("auth: the parents' PIN set")
 		WriteJSON(w, 200, map[string]any{})
 	})
@@ -276,7 +320,10 @@ func (a *Auth) userRoutes(mux *http.ServeMux) {
 		if req.On {
 			val = "1"
 		}
-		a.store.SetKV(r.Context(), "guest", []byte(val))
+		if err := a.store.SetKV(r.Context(), "guest", []byte(val)); err != nil {
+			WriteJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
 		a.log.Info("auth: guest login", "on", req.On)
 		WriteJSON(w, 200, map[string]any{"guest": req.On})
 	})
@@ -321,6 +368,9 @@ func (a *Auth) userRoutes(mux *http.ServeMux) {
 			WriteJSON(w, 400, map[string]string{"error": "bad request"})
 			return
 		}
+		ctx, stop := kept(r.Context())
+		defer stop()
+		r = r.WithContext(ctx)
 		if req.Name != nil && strings.TrimSpace(*req.Name) != name {
 			to := strings.TrimSpace(*req.Name)
 			if err := a.rename(r.Context(), name, to); err != nil {
@@ -349,8 +399,13 @@ func (a *Auth) userRoutes(mux *http.ServeMux) {
 			if v, ok := ViewerOf(r.Context()); ok && v.Name == name {
 				keep = deviceOf(r)
 			}
-			a.dropSessions(r.Context(), func(user, dev string) bool { return user == name && (keep == "" || dev != keep) })
+			_, err := a.dropSessions(r.Context(), func(user, dev string) bool { return user == name && (keep == "" || dev != keep) })
 			a.pairs.drop(name)
+			if err != nil {
+				a.log.Error("auth: password changed, its sessions not all ended", "user", name, "err", err)
+				WriteJSON(w, 500, map[string]string{"error": errSessionsLeft})
+				return
+			}
 		}
 		if req.Kids != nil {
 			if *req.Kids && !a.pinSet(r.Context()) {
@@ -423,7 +478,19 @@ func (a *Auth) userRoutes(mux *http.ServeMux) {
 			WriteJSON(w, 400, map[string]string{"error": "должен остаться хотя бы один администратор"})
 			return
 		}
-		ctx := r.Context()
+		ctx, stop := kept(r.Context())
+		defer stop()
+		// their sessions and documents go with them: a user added later under the same name must not find them. Before
+		// the record: a failure leaves the user there, to be removed again
+		mine := func(user, _ string) bool { return user == name }
+		if _, err := a.dropSessions(ctx, mine); err != nil {
+			WriteJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		if err := a.me().DeletePrefix(ctx, name+"/"); err != nil {
+			WriteJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
 		if err := a.store.DeleteKV(ctx, "user/"+name); err != nil {
 			WriteJSON(w, 500, map[string]string{"error": err.Error()})
 			return
@@ -434,17 +501,23 @@ func (a *Auth) userRoutes(mux *http.ServeMux) {
 		a.mu.Unlock()
 		saved.Do(a.saveMu.Unlock)
 		a.pairs.drop(name)
-		// their sessions end with them: a user added later under the same name must not find them alive
-		a.dropSessions(ctx, func(user, _ string) bool { return user == name })
-		a.me().DeletePrefix(ctx, name+"/")
+		_, err := a.dropSessions(ctx, mine) // what came meanwhile
+		err = errors.Join(err, a.me().DeletePrefix(ctx, name+"/"))
 		a.deviceUserRemoved(ctx, name)
 		removedMu.Lock()
 		hooks := append([]func(context.Context, string){}, removed...)
 		removedMu.Unlock()
 		for _, fn := range hooks {
-			fn(ctx, name)
+			hctx, stop := kept(ctx)
+			fn(hctx, name)
+			stop()
 		}
 		a.log.Info("auth: user removed", "user", name)
+		if err != nil {
+			a.log.Error("auth: user removed, not all of their data", "user", name, "err", err)
+			WriteJSON(w, 500, map[string]string{"error": "пользователь удалён, но его данные удалены не все: " + err.Error()})
+			return
+		}
 		WriteJSON(w, 200, map[string]any{})
 	})
 

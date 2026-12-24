@@ -129,6 +129,8 @@ func firefoxPrefs(proxy, ua string) string {
 		{"browser.sessionstore.resume_session_once", "false"},
 		// no file dialogs: Firefox runs as KinoGo does and could be told to upload the database (Firefox 124+)
 		{"widget.disable_file_pickers", "true"},
+		// a page's new window opens as a tab, one asked for as a popup too: keepOnSite closes tabs
+		{"browser.link.open_newwindow", "3"}, {"browser.link.open_newwindow.restriction", "0"},
 		{"browser.tabs.closeWindowWithLastTab", "false"}, // a Ctrl+W on the last tab never ends the browser
 	}
 	var b strings.Builder
@@ -281,21 +283,20 @@ func startFirefox(ctx context.Context, path, ua string, w, h int, addr, ca strin
 	return fx, nil
 }
 
-// pageURL: the address the page shows now and the tabs open, from the session Firefox keeps of itself (written each
-// second: browser.sessionstore.interval); "" before the first write
-func (fx *firefox) pageURL() (string, int) {
+// pages: the addresses open now, every window's and tab's ("" — a tab with none yet), from the session Firefox keeps of
+// itself (written each second: browser.sessionstore.interval); false: not read (before the first write)
+func (fx *firefox) pages() ([]string, bool) {
 	b, err := os.ReadFile(filepath.Join(fx.dir, "sessionstore-backups", "recovery.jsonlz4"))
 	if err != nil {
-		return "", 0
+		return nil, false
 	}
 	data, err := mozLz4(b)
 	if err != nil {
-		return "", 0
+		return nil, false
 	}
 	var st struct {
 		Windows []struct {
-			Selected int `json:"selected"`
-			Tabs     []struct {
+			Tabs []struct {
 				Index   int `json:"index"`
 				Entries []struct {
 					URL string `json:"url"`
@@ -303,19 +304,23 @@ func (fx *firefox) pageURL() (string, int) {
 			} `json:"tabs"`
 		} `json:"windows"`
 	}
-	if json.Unmarshal(data, &st) != nil || len(st.Windows) == 0 {
-		return "", 0
+	if json.Unmarshal(data, &st) != nil {
+		return nil, false
 	}
-	w := st.Windows[0]
-	tab := max(w.Selected, 1) - 1
-	if tab >= len(w.Tabs) {
-		return "", len(w.Tabs)
+	var out []string
+	for _, w := range st.Windows {
+		for _, t := range w.Tabs {
+			href := ""
+			if n := len(t.Entries); n > 0 { // no index, or a wrong one: the last page
+				if t.Index < 1 || t.Index > n {
+					t.Index = n
+				}
+				href = t.Entries[t.Index-1].URL
+			}
+			out = append(out, href)
+		}
 	}
-	t := w.Tabs[tab]
-	if t.Index < 1 || t.Index > len(t.Entries) {
-		return "", len(w.Tabs)
-	}
-	return t.Entries[t.Index-1].URL, len(w.Tabs)
+	return out, len(out) > 0
 }
 
 // mozLz4: Firefox's compressed JSON — "mozLz40\0", the size unpacked (4 bytes), one LZ4 block

@@ -29,7 +29,9 @@ import (
 	"kino-go/core/source"
 	"kino-go/modules/adult"
 	"kino-go/modules/kinodb"
+	"kino-go/modules/limit"
 	"kino-go/modules/rank"
+	"kino-go/modules/trackers"
 )
 
 func init() { core.Register("watch", func() core.Module { return &Module{} }) }
@@ -87,6 +89,10 @@ type sourceState struct {
 	Error   string `json:"error,omitempty"`
 }
 
+// searches: the ones that may ask the trackers' sites, of one viewer (a card opened is two: the index, then live); past
+// them the index alone answers
+var searches = limit.Rate{Burst: 120, Every: 10 * time.Second}
+
 func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 	card := rank.CardFrom(r)
 	prefs := rank.PrefsFrom(r)
@@ -99,19 +105,19 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 		core.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "раздел недоступен"})
 		return
 	}
+	kids := false
 	if v, ok := core.ViewerOf(r.Context()); ok && v.Kids {
-		// a children's profile searches for a children's card only (one it was shown), never a title typed by hand
+		kids = true
 		q := r.URL.Query()
 		tmdb, _ := strconv.Atoi(q.Get("tmdb"))
 		kp, _ := strconv.Atoi(q.Get("kp"))
-		kind := "movie"
-		if card.Serial {
-			kind = "tv"
-		}
-		if (tmdb <= 0 && kp <= 0) || !kinodb.KidsOK(r.Context(), kind, tmdb, kp, v.Age) {
+		if !kidsCard(r.Context(), &card, tmdb, kp, v.Age) {
 			core.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "в детском профиле это недоступно"})
 			return
 		}
+	}
+	if !limit.Admin(r.Context()) && !searches.Allow(limit.Who(r)) {
+		r = r.WithContext(trackers.IndexOnly(r.Context())) // too many in a row: the sites are not asked
 	}
 	start := time.Now()
 	cats := []int{2000}
@@ -222,7 +228,7 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 		search(false)
 		out = m.rankItems(items, card, prefs, base, key, fits)
 	}
-	all := r.URL.Query().Get("all") == "1"
+	all := r.URL.Query().Get("all") == "1" && !kids
 	var res []Item
 	for _, it := range out {
 		if !all && !it.Match.OK {
@@ -249,6 +255,29 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 		"card": card, "prefs": prefs, "took_ms": time.Since(start).Milliseconds(), "live": live,
 		"found": len(out), "sources": ss, "items": res,
 	})
+}
+
+// kidsCard: a children's profile searches for a children's card only (one it was shown), never a title typed by hand —
+// the card gets KinoDB's names and year, whatever the request says; false: not a children's one, or it has no name there
+func kidsCard(ctx context.Context, card *rank.Card, tmdb, kp, age int) bool {
+	kind := "movie"
+	if card.Serial {
+		kind = "tv"
+	}
+	if (tmdb <= 0 && kp <= 0) || !kinodb.KidsOK(ctx, kind, tmdb, kp, age) {
+		return false
+	}
+	n, _ := kinodb.Lookup(ctx, kind, tmdb, kp, "")
+	card.Titles, card.Year = nil, n.Year
+	for _, t := range []string{n.Ru, n.Orig} {
+		if t != "" {
+			card.Titles = append(card.Titles, t)
+		}
+	}
+	if len(card.Titles) == 0 && n.En != "" {
+		card.Titles = []string{n.En}
+	}
+	return len(card.Titles) > 0
 }
 
 // anyMatch: some release is the card's

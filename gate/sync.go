@@ -68,6 +68,9 @@ func (g *Gate) tidy(now time.Time) {
 	accs := g.accs // replaced, never changed
 	g.mu.RUnlock()
 	g.live.check(accs, now)
+	for _, v := range g.live.videos() {
+		g.large.touch(v.login, v.hash)
+	}
 	var gone []string
 	if !g.off { // else everybody is away only because the server is
 		gone = g.own.keep(accs, now)
@@ -109,7 +112,7 @@ func (g *Gate) sweep() {
 	for _, h := range hashes {
 		unlock := g.locks.lock(h)
 		done := g.own.shared("", h) // somebody added it again
-		if !done && !g.live.watched(h) {
+		if !done && !g.live.watched(h, "") {
 			done = g.rem(h) == nil
 		}
 		unlock()
@@ -123,9 +126,18 @@ func (g *Gate) sweep() {
 
 // rem: a torrent off TorrServer, whoever asked for it still there or not
 func (g *Gate) rem(hash string) error {
+	err := g.act("rem", hash)
+	if err == nil {
+		g.fresh.done(hash)
+	}
+	return err
+}
+
+// act: rem, or drop — out of TorrServer's memory only
+func (g *Gate) act(action, hash string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	code, _, err := g.ask((&http.Request{Header: http.Header{}}).WithContext(ctx), "/torrents", map[string]any{"action": "rem", "hash": hash})
+	code, _, err := g.ask((&http.Request{Header: http.Header{}}).WithContext(ctx), "/torrents", map[string]any{"action": action, "hash": hash})
 	if err == nil && code != 200 {
 		err = fmt.Errorf("HTTP %d", code)
 	}

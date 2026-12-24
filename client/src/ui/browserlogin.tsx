@@ -70,6 +70,7 @@ export function BrowserLogin({ account, captcha, onClose }: { account: TrackerAc
   const send = (body: Record<string, unknown>) => {
     if (!token.current) return
     api.remoteInput(id, { token: token.current, ...body }).then(() => {
+      setError('') // the last one's: the page was still opening
       clearTimeout(next.current)
       next.current = window.setTimeout(() => setFrame((n) => n + 1), 150)
     }, (e) => setError(String(e.message || e)))
@@ -93,7 +94,7 @@ export function BrowserLogin({ account, captcha, onClose }: { account: TrackerAc
   }
 
   return (
-    <Modal settings title={(captcha ? 'Код с картинки: ' : 'Вход: ') + account.name} wide onClose={() => onClose(null)}>
+    <Modal settings title={(captcha ? 'Код с картинки: ' : 'Вход: ') + account.name} wide class={view ? 'modal--browser' : undefined} onClose={() => onClose(null)}>
       <div class="muted">{captcha
         ? 'Это браузер сервера. Если сайт просит код, введите его на странице, дождитесь обычной страницы сайта и нажмите «Готово».'
         : 'Это браузер сервера: войдите на сайте как обычно — логин, пароль, капча. Как только сайт пустит, KinoGo сохранит вход сам.'}</div>

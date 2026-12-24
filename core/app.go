@@ -91,6 +91,10 @@ func New(ctx context.Context, cfg *Config, log *slog.Logger) (*App, error) {
 		mux:       http.NewServeMux(),
 	}
 	a.auth = newAuth(&Store{DB: db, Dir: cfg.DataDir, ns: "core.auth"}, log.With("part", "auth"))
+	if err := a.auth.loadErr; err != nil {
+		a.Close()
+		return nil, fmt.Errorf("users: %w", err)
+	}
 	a.auth.public = cfg.PublicURL
 	setOwnSite(cfg.Listen, cfg.PublicURL, a.auth.siteNames)
 	a.coreRoutes()
@@ -283,6 +287,7 @@ func (a *App) Run(ctx context.Context) error {
 		Handler:           a.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    maxHeaders,
 	}
 	jobsCtx, stopJobs := context.WithCancel(ctx)
 	defer stopJobs()

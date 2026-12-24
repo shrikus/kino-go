@@ -274,7 +274,7 @@ export function Spinner({ text }: { text?: string }) {
 // Modal takes focus and Back while open
 // bare: no box — a picture over the dimmed screen (a poster full size)
 // settings: a window of the settings (opened over them, but rendered outside them: their smaller descriptions)
-export function Modal({ title, onClose, children, bare, wide, settings }: { title?: string; onClose: () => void; children: ComponentChildren; bare?: boolean; wide?: boolean; settings?: boolean }) {
+export function Modal({ title, onClose, children, bare, wide, settings, class: cls }: { title?: string; onClose: () => void; children: ComponentChildren; bare?: boolean; wide?: boolean; settings?: boolean; class?: string }) {
   const ref = useRef<HTMLDivElement>(null)
   const close = useRef(onClose) // Back calls the latest (a window with steps goes a step back first)
   close.current = onClose
@@ -300,7 +300,7 @@ export function Modal({ title, onClose, children, bare, wide, settings }: { titl
   }, [])
   return (
     <Layered>
-      <div class={'modal' + (bare ? ' modal--bare' : '') + (wide ? ' modal--wide' : '') + (settings ? ' modal--settings ym-hide-content' : '')} ref={ref} onClick={(e) => e.target === ref.current && onClose()}>
+      <div class={'modal' + (bare ? ' modal--bare' : '') + (wide ? ' modal--wide' : '') + (settings ? ' modal--settings ym-hide-content' : '') + (cls ? ' ' + cls : '')} ref={ref} onClick={(e) => e.target === ref.current && onClose()}>
         <div class="modal__box">
           {title ? (
             <div class="modal__head">

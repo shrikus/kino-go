@@ -21,6 +21,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -83,16 +84,24 @@ func setOwnSite(listen, public string, names func(ctx context.Context) []string)
 func OwnSite(ctx context.Context, hostport string) bool {
 	o := own.Load()
 	host, port, err := net.SplitHostPort(hostport)
-	if o == nil || err != nil || !o.ports[port] {
+	if o == nil || err != nil {
+		return false
+	}
+	if n, err := strconv.Atoi(port); err == nil {
+		port = strconv.Itoa(n) // "09118" is dialled as 9118
+	}
+	if !o.ports[port] {
 		return false
 	}
 	host = hostOnly(host)
-	ip := net.ParseIP(host)
-	if ip != nil && port == o.port {
+	ip, err := netip.ParseAddr(host)
+	byIP := err == nil
+	ip = ip.WithZone("").Unmap() // "2001:db8::1%eth0" is dialled as the address without its zone
+	if byIP && port == o.port {
 		return true // an address by itself on the server's own port: which addresses are its it cannot know (Docker)
 	}
 	names := o.names(ctx)
-	if ip == nil {
+	if !byIP {
 		return contains(names, host)
 	}
 	o.mu.Lock()

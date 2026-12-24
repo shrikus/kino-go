@@ -332,6 +332,7 @@ var (
 	tell         = telegram.Tell
 	transactions = telegram.Transactions
 	setCommands  = telegram.SetCommands
+	tellAdmins   = telegram.TellAdmins
 )
 
 func tryKeys(user string, id int64) []string {
@@ -457,18 +458,46 @@ func (m *Module) mayBuy(ctx context.Context, user string, days int) (Plan, error
 	return p, nil
 }
 
+// turn: a user's orders are made one after another, or many at once would each see none of the others
+func (m *Module) turn(ctx context.Context, user string) (done func(), err error) {
+	m.mu.Lock()
+	c := m.buying[user]
+	if c == nil {
+		c = make(chan struct{}, 1)
+		m.buying[user] = c
+	}
+	m.mu.Unlock()
+	select {
+	case c <- struct{}{}:
+		return func() { <-c }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // newOrder: a link to pay a plan for a user
 func (m *Module) newOrder(ctx context.Context, user string, days int) (order, string, error) {
-	p, err := m.mayBuy(ctx, user, days)
+	o, err := m.starOrder(ctx, user, days)
 	if err != nil {
-		return order{}, "", err
-	}
-	o := order{ID: random(20), User: user, Days: p.Days, Stars: p.Stars, At: time.Now().Unix()}
-	if _, err := m.db.ExecContext(ctx, `INSERT INTO rent_orders (id, user, days, stars, at) VALUES (?,?,?,?,?)`, o.ID, user, o.Days, o.Stars, o.At); err != nil {
 		return o, "", err
 	}
 	link, err := m.invoice(ctx, "TorrServer: "+period(o.Days), "Доступ к TorrServer на "+period(o.Days)+" для пользователя "+user, payload+o.ID, o.Stars)
 	return o, link, err
+}
+
+func (m *Module) starOrder(ctx context.Context, user string, days int) (order, error) {
+	done, err := m.turn(ctx, user)
+	if err != nil {
+		return order{}, err
+	}
+	defer done()
+	p, err := m.mayBuy(ctx, user, days)
+	if err != nil {
+		return order{}, err
+	}
+	o := order{ID: random(20), User: user, Days: p.Days, Stars: p.Stars, At: time.Now().Unix()}
+	_, err = m.db.ExecContext(ctx, `INSERT INTO rent_orders (id, user, days, stars, at) VALUES (?,?,?,?,?)`, o.ID, user, o.Days, o.Stars, o.At)
+	return o, err
 }
 
 func (m *Module) handleOrder(w http.ResponseWriter, r *http.Request) {
@@ -807,7 +836,7 @@ func (m *Module) lose(ctx context.Context, p telegram.Payment, why error) error 
 		return nil // known
 	}
 	m.log.Error("a payment for nobody", "charge", p.Charge, "err", why)
-	telegram.TellAdmins(ctx, fmt.Sprintf("Оплата без получателя: %d ⭐ от %s (id %d). Номер: %s. %v. Вернуть звёзды можно в списке оплат.", p.Stars, p.Payer.Name, p.Payer.ID, p.Charge, why))
+	tellAdmins(ctx, fmt.Sprintf("Оплата без получателя: %d ⭐ от %s (id %d). Номер: %s. %v. Вернуть звёзды можно в списке оплат.", p.Stars, p.Payer.Name, p.Payer.ID, p.Charge, why))
 	return nil
 }
 

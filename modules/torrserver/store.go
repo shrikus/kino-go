@@ -153,7 +153,7 @@ func putProbe(ctx context.Context, q core.Execer, p Probe, stored int64) error {
 // probe: a torrent's tracks as kept (false: none)
 func probe(ctx context.Context, q core.Execer, hash string) (Probe, bool, error) {
 	p := Probe{Hash: hash, Audio: []Track{}, Subs: []Track{}}
-	err := q.QueryRowContext(ctx, `SELECT file, clpi, duration, video, at, videos, season_from, season_to, episode_from,
+	err := q.QueryRowContext(ctx, `SELECT substr(file, 1, 1024), clpi, duration, video, at, videos, season_from, season_to, episode_from,
 	episode_to, episodes FROM torrserver_probes WHERE hash = ?`, hash).Scan(&p.File, &p.Clpi, &p.Duration, &p.Video, &p.At,
 		&p.Videos, &p.Seasons[0], &p.Seasons[1], &p.Episodes[0], &p.Episodes[1], &p.EpCount)
 	if err == sql.ErrNoRows {
@@ -212,6 +212,13 @@ func (m *Module) storeProbe(ctx context.Context, p Probe, ref string) error {
 		return err
 	}
 	return nil
+}
+
+// keepRef: a release's ref beside the tracks kept already
+func (m *Module) keepRef(ctx context.Context, ref, hash string) {
+	if ref != "" && len(ref) < 2048 && m.ready(ctx) == nil {
+		m.store.DB.ExecContext(ctx, `INSERT OR REPLACE INTO torrserver_refs (ref, hash) VALUES (?, ?)`, refID(ref), hash)
+	}
 }
 
 // keepProbe: a torrent's tracks as the master has them (no answer of TorrServer with them), kept

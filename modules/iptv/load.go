@@ -26,6 +26,9 @@ const userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 
 const (
 	maxPlaylist = 64 << 20 // a playlist read no further (VOD entries included, they are skipped)
 	maxChannels = 20000
+	maxKept     = 24 << 20 // its channels in memory, about (20 thousand with addresses of a kilobyte)
+	nameMax     = 256      // a channel's name, group and guide id, bytes
+	linkMax     = 4 << 10  // its address (longer: left out) and logo's (longer: no logo)
 )
 
 // get: one address through the way for the source (lan: private addresses allowed); errors carry no address
@@ -63,6 +66,7 @@ func parseM3U(r io.Reader) (chs []Channel, groups []string, epg string, err erro
 	seenID := map[string]int{}
 	var cur map[string]string
 	var name string
+	kept := 0
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		switch {
@@ -91,16 +95,21 @@ func parseM3U(r io.Reader) (chs []Channel, groups []string, epg string, err erro
 			attrs := cur
 			cur = nil
 			// on demand (a film, an episode, a show), or not a stream ffmpeg and players may open (file:, rtmp:, …)
-			if attrs["type"] != "" || !validURL(line) || len(chs) >= maxChannels {
+			if attrs["type"] != "" || !validURL(line) || len(chs) >= maxChannels || len(line) > linkMax || kept >= maxKept {
 				continue
 			}
-			c := Channel{Name: unescape(name), Logo: attrs["tvg-logo"], Group: attrs["group-title"], tvg: attrs["tvg-id"], url: line}
+			// copies: a piece of the line would keep all of it, up to a megabyte
+			c := Channel{Name: keep(unescape(name), nameMax), Group: keep(attrs["group-title"], nameMax),
+				tvg: keep(attrs["tvg-id"], nameMax), url: strings.Clone(line)}
+			if l := attrs["tvg-logo"]; len(l) <= linkMax {
+				c.Logo = strings.Clone(l)
+			}
 			if c.Group == "" {
 				c.Group = "Каналы"
 			}
 			c.Archive, _ = strconv.Atoi(attrs["catchup-days"])
 			// a stable id: the stream's own name (survives a new token in the address)
-			if m := streamID.FindStringSubmatch(line); m != nil {
+			if m := streamID.FindStringSubmatch(c.url); m != nil {
 				c.ID = m[1]
 			} else {
 				h := sha1.Sum([]byte(line))
@@ -115,6 +124,7 @@ func parseM3U(r io.Reader) (chs []Channel, groups []string, epg string, err erro
 				groups = append(groups, c.Group)
 			}
 			chs = append(chs, c)
+			kept += c.size()
 		}
 	}
 	return chs, groups, epg, sc.Err()
@@ -142,7 +152,7 @@ func (m *Module) fetchPlaylist(ctx context.Context, p Playlist, lan bool) ([]Cha
 
 // fetchGuide reads an XMLTV guide as a stream and keeps the programmes of the given channels from 6 hours ago to a
 // day and a half ahead (a whole guide is hundreds of MB: nothing else is held).
-func (m *Module) fetchGuide(ctx context.Context, src string, chs []Channel, lan bool) (map[string][]Prog, error) {
+func (m *Module) fetchGuide(ctx context.Context, src string, chs []Channel, lan bool, max int) (map[string][]Prog, error) {
 	want := map[string]bool{}
 	for _, c := range chs {
 		if c.tvg != "" {
@@ -169,15 +179,16 @@ func (m *Module) fetchGuide(ctx context.Context, src string, chs []Channel, lan 
 		body = gz
 	}
 	from, to := time.Now().Add(-6*time.Hour).Unix(), time.Now().Add(36*time.Hour).Unix()
-	return parseXMLTV(io.LimitReader(body, guideMax), want, from, to)
+	return parseXMLTV(io.LimitReader(body, guideMax), want, from, to, max)
 }
 
 // A guide comes from a user's playlist: what it may cost is capped — the bytes read (after gzip), the programmes
 // kept per channel and in all, a title's and a description's length, a text or a tag's length as the XML decoder
 // holds it (one text node of a gigabyte would be one token)
 const (
-	guideMax    = 1 << 30 // bytes of XML, unpacked
-	progPerChan = 600     // a programme every 4 minutes for the 42 hours kept
+	guideMax    = 1 << 30  // bytes of XML, unpacked
+	guideKept   = 64 << 20 // of the programmes in memory, about
+	progPerChan = 600      // a programme every 4 minutes for the 42 hours kept
 	progAll     = 60000
 	titleMax    = 300  // bytes
 	descMax     = 1200 // bytes
@@ -236,6 +247,9 @@ func (b *boundedXML) Read(p []byte) (int, error) {
 	return n, nil
 }
 
+// keep: a copy of s, cut to max bytes
+func keep(s string, max int) string { return strings.Clone(cut(s, max)) }
+
 // cut: s at most max bytes, on a character's boundary
 func cut(s string, max int) string {
 	if len(s) <= max {
@@ -248,12 +262,13 @@ func cut(s string, max int) string {
 	return s
 }
 
-func parseXMLTV(r io.Reader, want map[string]bool, from, to int64) (map[string][]Prog, error) {
+// parseXMLTV: the programmes of the wanted channels, max bytes of them at most
+func parseXMLTV(r io.Reader, want map[string]bool, from, to int64, max int) (map[string][]Prog, error) {
 	dec := xml.NewDecoder(&boundedXML{r: bufio.NewReaderSize(r, 1<<16)})
 	dec.Strict = false
 	out := map[string][]Prog{}
 	all := 0
-	for all < progAll {
+	for size := 0; all < progAll && size < max; {
 		tok, err := dec.Token()
 		if err == io.EOF {
 			break
@@ -289,7 +304,8 @@ func parseXMLTV(r io.Reader, want map[string]bool, from, to int64) (map[string][
 		if err != nil {
 			return out, err
 		}
-		p.Title, p.Desc = cut(unescape(title), titleMax), cut(unescape(desc), descMax)
+		p.Title, p.Desc = keep(unescape(title), titleMax), keep(unescape(desc), descMax)
+		size += p.size()
 		out[ch] = append(out[ch], p)
 		all++
 	}

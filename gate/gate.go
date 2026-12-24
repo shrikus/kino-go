@@ -65,7 +65,9 @@ type Gate struct {
 	fails  *throttle
 	busy   slots
 	sizes  known   // torrents fit for TorrServer's arithmetic (check.go)
-	large  weights // large ones added lately
+	large  weights // large ones added or read lately
+	fresh  fresh   // magnets not looked at yet
+	speed  pace    // speed tests
 	locks  hashLocks
 	left   orphans
 	off    bool // KinoGo has this server switched off: nobody comes in, the lists wait (syncLoop only)
@@ -215,15 +217,21 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			g.cache(w, r, a)
 		}
 	case p == "/settings" && post:
-		g.settings(w, r)
+		g.settings(w, r, a)
 	case p == "/viewed" && post: // one list for everybody on TorrServer: none here
 		core.WriteJSON(w, 200, []any{})
-	case strings.HasPrefix(p, "/download/") && get: // the client's speed test (megabytes): takes a place as a video does
+	case strings.HasPrefix(p, "/download/") && get: // the client's speed test (megabytes): takes a place as a video does, one at a time
 		n, err := strconv.Atoi(strings.TrimPrefix(p, "/download/"))
 		if err != nil || n < 1 || n > 1000 {
 			fail(w, http.StatusBadRequest, "size: 1–1000")
 			return
 		}
+		done, why := g.measure(r, a)
+		if why != "" {
+			fail(w, http.StatusTooManyRequests, why)
+			return
+		}
+		defer done()
 		g.play(w, r, a, ip, "", "speed", "/download/"+strconv.Itoa(n), nil)
 	case p == "/ffp/status" && get:
 		g.pass(w, r, p, nil)
@@ -238,7 +246,7 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// TorrServer's ffprobe goes on for its minute though nobody waits: the slot is held as long
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 70*time.Second)
 			defer cancel()
-			if g.ready(ctx, w, r, hash) {
+			if g.ready(ctx, w, r, a.Login, hash) {
 				g.pass(w, r.WithContext(ctx), "/ffp/"+hash+"/"+id, nil)
 			}
 			return
@@ -351,11 +359,43 @@ func reply(w http.ResponseWriter, code int, b []byte) {
 	w.Write(b)
 }
 
+// what a JSON request may be: Lampa sends its card of the film along; so many read at once for an account
+const (
+	maxBody = 256 << 10
+	manyBod = 16
+)
+
+// body: a JSON request's, read into v whatever it is; false: answered already
+func (g *Gate) body(w http.ResponseWriter, r *http.Request, a Account, v any) (err error, ok bool) {
+	done, ok := g.busy.take(a.Login+" body", manyBod)
+	if !ok {
+		fail(w, http.StatusTooManyRequests, "слишком много запросов сразу")
+		return nil, false
+	}
+	defer done()
+	rc := http.NewResponseController(w)
+	rc.SetReadDeadline(time.Now().Add(bodyFor)) // one sent by drops holds memory
+	b, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+	rc.SetReadDeadline(time.Time{}) // for the reading only
+	if err == nil && len(b) > maxBody {
+		fail(w, http.StatusRequestEntityTooLarge, "слишком большой запрос")
+		return nil, false
+	}
+	if err == nil {
+		err = json.NewDecoder(bytes.NewReader(b)).Decode(v)
+	}
+	return err, true
+}
+
+var bodyFor = 15 * time.Second
+
 func (g *Gate) cache(w http.ResponseWriter, r *http.Request, a Account) {
 	var req struct {
 		Hash string `json:"hash"`
 	}
-	json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req)
+	if _, ok := g.body(w, r, a, &req); !ok {
+		return
+	}
 	req.Hash = strings.ToLower(req.Hash)
 	if !g.own.has(a.Login, req.Hash) {
 		fail(w, http.StatusNotFound, "нет такой раздачи")
@@ -381,11 +421,13 @@ func (g *Gate) cache(w http.ResponseWriter, r *http.Request, a Account) {
 var readable = []string{"CacheSize", "ReaderReadAHead", "PreloadCache", "ConnectionsLimit", "TorrentDisconnectTimeout",
 	"ResponsiveMode", "UseDisk", "DownloadRateLimit", "UploadRateLimit"}
 
-func (g *Gate) settings(w http.ResponseWriter, r *http.Request) {
+func (g *Gate) settings(w http.ResponseWriter, r *http.Request, a Account) {
 	var req struct {
 		Action string `json:"action"`
 	}
-	json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req)
+	if _, ok := g.body(w, r, a, &req); !ok {
+		return
+	}
 	if req.Action != "get" {
 		fail(w, http.StatusForbidden, "настройки арендованного TorrServer меняет администратор")
 		return

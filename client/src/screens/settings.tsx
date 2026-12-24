@@ -22,6 +22,7 @@ const sideBgs: { label: string; value: 'dark' | 'glass' | 'blur' }[] = [{ label:
 const infoSides: { label: string; value: 'both' | 'left' }[] = [{ label: 'С обеих сторон', value: 'both' }, { label: 'Слева', value: 'left' }]
 import { trackersDot, useHealth, wayOut } from '../health'
 import { go, type SettingsSection } from '../router'
+import { enterModal } from '../nav'
 import { ActionRow, Button, Choice, Field, Measured, Modal, PinAsk, Placeholder, SecretInput, Spinner, SwitchMark, Toggle } from '../ui/parts'
 import { BrowserLogin } from '../ui/browserlogin'
 import { TgWait } from '../ui/telegram'
@@ -34,7 +35,7 @@ import { brandMark, productName, setBrand, useBrand } from '../brand'
 type Option<T> = { label: string; value: T }
 
 export type Ask =
-  | { kind: 'pick'; title: string; note?: string; options: Option<any>[]; current: any; onPick: (v: any) => void }
+  | { kind: 'pick'; title: string; note?: string; options: Option<any>[]; current: any; confirm?: boolean /* a question: yes or «Отмена», not a list */; onPick: (v: any) => void }
   | { kind: 'input'; title: string; value: string; hint: string; link?: { href: string; label: string }; secret?: boolean; onSave: (v: string) => Promise<string | void> }
   | { kind: 'pin'; hint: string; then: (pin: string) => Promise<string> }
   | { kind: 'password' }
@@ -83,6 +84,7 @@ export async function measureLink(base: string, auth?: string, stop = new AbortC
   try {
     const resp = await fetch(base + '/download/1000', { headers: auth ? { Authorization: auth } : {}, signal: stop.signal, cache: 'no-store', ...local(base) } as RequestInit)
     if (resp.status === 401) return 'просит логин'
+    if (resp.status === 429) return (await resp.json().catch(() => null))?.error || 'HTTP 429' // a rented server says why
     if (!resp.ok || !resp.body) return 'HTTP ' + resp.status
     const reader = resp.body.getReader()
     const start = performance.now()
@@ -136,7 +138,7 @@ async function probeEcho(base: string): Promise<FoundTS | null> {
 // page's own when it was opened by a home IP, else this device's address as the server sees it, else the usual ones.
 async function scanBrowser(): Promise<FoundTS[]> {
   const bases = ['http://127.0.0.1:8090', 'https://127.0.0.1:8091', 'http://127.0.0.1:8091']
-  const net24 = (ip?: string) => (ip && homeIP.test(ip) ? /^(\d+\.\d+\.\d+)\.\d+$/.exec(ip)?.[1] : undefined)
+  const net24 = (ip?: string) => (ip && homeIP.test(ip) && !ip.startsWith('127.') /* this computer: in the list already */ ? /^(\d+\.\d+\.\d+)\.\d+$/.exec(ip)?.[1] : undefined)
   let net = net24(location.hostname)
   if (!net) net = net24(await api.auth().then((a) => a.ip, () => undefined))
   const nets = net ? [net] : ['192.168.0', '192.168.1', '10.0.0']
@@ -188,7 +190,7 @@ async function loopbackVersion(): Promise<string> {
 function TorrServeOnBox({ current, use, pick, flash }: {
   current: string
   use: () => Promise<void>
-  pick: <T>(title: string, options: Option<T>[], current: T, onPick: (v: T) => void) => void
+  pick: <T>(title: string, options: Option<T>[], current: T | undefined, onPick: (v: T) => void) => void
   flash: (text: string) => void
 }) {
   const android = (window as any).AndroidJS
@@ -253,7 +255,7 @@ function TorrServeOnBox({ current, use, pick, flash }: {
     <Param name="TorrServer на приставке" value={value} descr={descr}
       onClick={() => {
         if (!installed) return install()
-        pick('TorrServer на приставке', options, '', async (v) => {
+        pick('TorrServer на приставке', options, undefined, async (v) => {
           if (v === 'use') {
             await use()
             flash('Теперь TorrServer этого устройства — на приставке')
@@ -499,7 +501,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
       deviceTS.set({ url: twin, user: login.user, password: login.password, player: '' })
       await deviceChanged()
       flash('Теперь здесь TorrServer по https')
-    })
+    }, true)
   }
   const useFound = async (f: FoundTS) => {
     const twin = httpsTwin(f.url)
@@ -521,7 +523,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
     const options: Option<FoundTS | null>[] = list.map((f) => ({ label: f.url + (f.login ? ' · с паролем' : f.version ? ' · ' + f.version : '') + (httpsTwin(f.url) ? ' · отсюда — по https' : ''), value: f }))
     options.push({ label: 'Отмена', value: null })
     pick(list.length === 1 ? 'Найден TorrServer — взять его?' : 'Найдено ' + list.length + ' — какой взять?', options,
-      list.find((f) => f.url === dts.url) || list[0], (f) => {
+      list.find((f) => f.url === dts.url), (f) => {
         if (f) useFound(f)
       })
   }
@@ -550,8 +552,8 @@ export function Settings({ section, active = true }: { section?: SettingsSection
     window.addEventListener('kg-settings', on)
     return () => window.removeEventListener('kg-settings', on)
   }, [])
-  const pick = <T,>(title: string, options: Option<T>[], current: T, onPick: (v: T) => void) =>
-    setAsk({ kind: 'pick', title, options, current, onPick })
+  const pick = <T,>(title: string, options: Option<T>[], current: T | undefined, onPick: (v: T) => void, confirm = false) =>
+    setAsk({ kind: 'pick', title, options, current, confirm, onPick })
   const flash = (text: string) => {
     setNote(text)
     setTimeout(() => setNote((n) => (n === text ? '' : n)), 3000)
@@ -951,7 +953,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
                   deviceTS.set({ url: '' })
                   await deviceChanged()
                   flash('Теперь мой TorrServer')
-                })} />
+                }, true)} />
           ) : null}
           <div class="params__title">{dts.url ? 'Настройки TorrServer этого устройства' : 'Настройки TorrServer'}</div>
           {ts.rented && !dts.url ? <div class="uadmin__hint muted">Настройки арендованного TorrServer задаёт администратор</div> : own && own.ts ? (
@@ -1180,7 +1182,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
         {/* settings.reset: the user's half (synced: every device of theirs) and this device's look and player */}
         <Param name="Сбросить настройки" descr="Ваши настройки — на всех ваших устройствах, и вид этого устройства — по умолчанию. Закладки и история остаются"
           onClick={() => setAsk({
-            kind: 'pick', title: 'Сбросить настройки?', current: false,
+            kind: 'pick', title: 'Сбросить настройки?', current: false, confirm: true,
             note: 'По умолчанию станут ваши настройки на всех ваших устройствах (тема, плеер: дорожки, субтитры, перемотка; раздачи: качество, сиды, 3D) '
               + 'и настройки этого устройства: размер интерфейса, анимация, фоновые картинки, откуда брать картинки, плеер. '
               + 'Закладки, история, места остановки, TorrServer, трекеры и плейлисты ТВ останутся.',
@@ -1218,7 +1220,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
         <Modal settings title={ask.title} onClose={() => setAsk(null)}>
           {ask.note ? <div class="muted">{ask.note}</div> : null}
           {/* by index: object values (a found TorrServer) all stringify alike */}
-          {ask.options.some((o) => o.label === 'Отмена') ? ( // a question: yes or no, not a list
+          {ask.confirm ? (
             <div class="settings__buttons">
               {ask.options.map((o, i) => (
                 <Button key={i} primary={o.label !== 'Отмена'} autofocus={o.value === ask.current} onClick={() => { setAsk(null); ask.onPick(o.value) }}>{o.label}</Button>
@@ -1542,7 +1544,7 @@ function RadioStations({ flash, ask }: { flash: (t: string) => void; ask: (a: As
   const load = async (f: File) => {
     setBusy(true)
     try {
-      const r = await api.radioLoad(radioCompact(await f.text()))
+      const r = await api.radioLoad(radioCompact(await new Response(f).text()))
       setCount(r.count)
       flash('Загружено станций: ' + r.count)
     } catch (e) {
@@ -1560,7 +1562,7 @@ function RadioStations({ flash, ask }: { flash: (t: string) => void; ask: (a: As
         onClick={() => input.current?.click()} />
       {count ? <Param name="Очистить" descr="Убрать все станции" onClick={() => ask({
         kind: 'pick', title: 'Убрать все станции?', note: 'Список пропадёт у всех пользователей; вернуть — загрузить файл заново',
-        options: [{ label: 'Убрать', value: true }, { label: 'Отмена', value: false }], current: false,
+        options: [{ label: 'Убрать', value: true }, { label: 'Отмена', value: false }], current: false, confirm: true,
         onPick: (yes: boolean) => { if (yes) api.radioClear().then(() => { setCount(0); flash('Станции убраны') }, () => {}) },
       })} /> : null}
       <input type="file" accept=".json,application/json" ref={input} hidden
@@ -1665,7 +1667,7 @@ function TvShared({ flash, ask }: { flash: (t: string) => void; ask: (a: Ask) =>
   // making it shared is at once; stopping asks first — the users lose its channels
   const toggle = (p: { url: string; epg?: string; name: string }, on: boolean) => on ? setShare(p, true) : ask({
     kind: 'pick', title: 'Перестать делиться «' + p.name + '»?', note: 'Пользователи, с которыми вы делитесь ТВ, потеряют его каналы',
-    options: [{ label: 'Перестать делиться', value: true }, { label: 'Отмена', value: false }], current: false,
+    options: [{ label: 'Перестать делиться', value: true }, { label: 'Отмена', value: false }], current: false, confirm: true,
     onPick: (yes: boolean) => { if (yes) setShare(p, false) },
   })
   if (!shared) return <div class="params"><Spinner /></div>
@@ -1708,6 +1710,12 @@ function PlaylistAsk({ playlist, onClose, shared, onShare }: {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
   const [sure, setSure] = useState(false)
+  // the question takes the window over: the focus goes to its «Отмена»
+  useEffect(() => {
+    if (!sure) return
+    const modals = document.querySelectorAll('.modal')
+    if (modals.length) enterModal(modals[modals.length - 1])
+  }, [sure])
   // save: the server loads it first — a wrong address says so now
   const save = async (on = playlist ? playlist.on : true) => {
     setBusy('save')
@@ -1745,7 +1753,7 @@ function PlaylistAsk({ playlist, onClose, shared, onShare }: {
         <div class="muted">Его каналы пропадут из раздела ТВ на этом устройстве.</div>
         <div class="settings__buttons">
           <Button primary onClick={() => onClose(null)}>Удалить</Button>
-          <Button onClick={() => setSure(false)}>Отмена</Button>
+          <Button autofocus onClick={() => setSure(false)}>Отмена</Button>
         </div>
       </Modal>
     )
@@ -2039,7 +2047,7 @@ function Tuning({ flash, ask }: { flash: (s: string) => void; ask: (a: Ask) => v
       <Param name={restarting ? 'Перезапускается…' : 'Перезапустить сервер'} alert={changed}
         descr={changed ? 'Есть изменения: применятся после перезапуска' : 'Перечитать конфиг и применить таймауты; идущие поиски прервутся на несколько секунд'}
         onClick={() => !restarting && ask({
-          kind: 'pick', title: 'Перезапустить сервер?', current: false,
+          kind: 'pick', title: 'Перезапустить сервер?', current: false, confirm: true,
           note: 'Сервер остановится и сразу запустится снова: идущие поиски прервутся, просмотр через TorrServer продолжится.',
           options: [{ label: 'Перезапустить', value: true }, { label: 'Отмена', value: false }],
           onPick: (yes) => { if (yes) restart() },
@@ -2174,7 +2182,7 @@ function TelegramSettings({ flash, ask, admin, part }: { flash: (s: string) => v
             <Param name="Отвязать" descr="Входить через Telegram станет нельзя; пароль остаётся"
               onClick={() => ask({
                 kind: 'pick', title: 'Отвязать Telegram?', note: 'Входить через Telegram станет нельзя, пока не привяжете снова' + (admin ? '; заявки новых людей перестанут приходить вам в бот' : ''),
-                options: [{ label: 'Отвязать', value: true }, { label: 'Отмена', value: false }], current: false,
+                options: [{ label: 'Отвязать', value: true }, { label: 'Отмена', value: false }], current: false, confirm: true,
                 onPick: (yes: boolean) => { if (yes) api.tgUnlink().then(() => { loadMe(); loadAdmin(); flash('Отвязан') }, (e) => flash(String(e.message || e))) },
               })} />
           </>

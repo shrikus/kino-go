@@ -29,6 +29,21 @@ if (!String.prototype.matchAll) {
   } as typeof String.prototype.matchAll
 }
 
+// flat, flatMap (Chrome 69): boxes with Chromium 66-68 — without them the user's documents never sync (docsync.ts)
+if (!Array.prototype.flat) {
+  Object.defineProperty(Array.prototype, 'flat', { configurable: true, writable: true, value: function (this: unknown[], depth = 1) {
+    const out: unknown[] = []
+    const put = (list: unknown[], d: number) => list.forEach((v) => { if (d > 0 && Array.isArray(v)) put(v, d - 1); else out.push(v) })
+    put(this, depth)
+    return out
+  } })
+}
+if (!Array.prototype.flatMap) {
+  Object.defineProperty(Array.prototype, 'flatMap', { configurable: true, writable: true, value: function (this: unknown[], f: (v: unknown, i: number, all: unknown[]) => unknown, self?: unknown) {
+    return this.map(f, self).flat()
+  } })
+}
+
 // Flex gap (Chrome 84): without it every row of buttons, icons and labels sits glued together. The class switches
 // on margins in its place: the build writes them for each flex rule with a gap (vite.config.ts, flexGapFallback).
 function flexGap(): boolean {

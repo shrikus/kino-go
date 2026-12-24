@@ -1184,3 +1184,102 @@ func TestDecidedMeanwhile(t *testing.T) {
 		t.Fatal("the admin's message keeps its buttons")
 	}
 }
+
+// One address asking without end leaves the others their logins, whether its device is the same or new each time.
+func TestCodesOfOneAddress(t *testing.T) {
+	for _, same := range []bool{true, false} {
+		w := newWorld(t)
+		got := 0
+		for i := range codesPerMinute * 2 {
+			dev := "d"
+			if !same {
+				dev += strconv.Itoa(i)
+			}
+			if c, _ := w.m.newCode("login", dev, "", "203.0.113.1", "", false); c != "" {
+				got++
+			}
+		}
+		if most := map[bool]int{true: codesPerIPMinute, false: codesPerIP}[same]; got != most {
+			t.Fatal(same, got)
+		}
+		if same && len(w.m.codes) != 1 {
+			t.Fatal("the refused lost the code it had")
+		}
+		if c, _ := w.m.newCode("login", "tv", "", "198.51.100.7", "", false); c == "" {
+			t.Fatal("another address is refused", same)
+		}
+	}
+}
+
+// People writing without end do not keep a payment's question waiting; one person is answered in order.
+func TestPreCheckoutInFlood(t *testing.T) {
+	w := newWorld(t)
+	SetSeller(&fakeSeller{})
+	t.Cleanup(func() { seller.Store(nil) })
+	w.bot.mu.Lock()
+	w.bot.onSend = func() { time.Sleep(500 * time.Millisecond) }
+	id := int64(0)
+	for range 20 {
+		for p := range int64(3) {
+			id++
+			from := tgUser{ID: 700 + p}
+			w.bot.queue = append(w.bot.queue, tgUpdate{ID: id, Message: &tgMessage{ID: id, From: &from, Chat: tgChat{ID: from.ID, Type: "private"}, Text: "/terms"}})
+		}
+	}
+	w.bot.mu.Unlock()
+	time.Sleep(700 * time.Millisecond) // the bot is at them
+	w.bot.mu.Lock()
+	w.bot.queue = append(w.bot.queue, tgUpdate{ID: id + 1, PreCheckout: &tgPreCheckout{ID: "q", From: annTG, Currency: "XTR", Total: 100, Payload: "rent:1"}})
+	w.bot.mu.Unlock()
+	for stop := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		w.bot.mu.Lock()
+		n := len(w.bot.calls)
+		w.bot.mu.Unlock()
+		if n > 0 {
+			break
+		}
+		if time.Now().After(stop) {
+			t.Fatal("the payment's question waits behind everybody's messages")
+		}
+	}
+	w.bot.mu.Lock()
+	w.bot.onSend = nil
+	w.bot.mu.Unlock()
+}
+
+func TestLanes(t *testing.T) {
+	var l lanes
+	var mu sync.Mutex
+	var at, most atomic.Int32
+	got := map[int64][]int{}
+	for i := range 20 {
+		for p := range int64(8) {
+			l.add(p, func() {
+				if n := at.Add(1); n > most.Load() {
+					most.Store(n)
+				}
+				time.Sleep(time.Millisecond)
+				mu.Lock()
+				got[p] = append(got[p], i)
+				mu.Unlock()
+				at.Add(-1)
+			})
+		}
+	}
+	l.wait(context.Background())
+	mu.Lock()
+	defer mu.Unlock()
+	for p := range int64(8) {
+		if len(got[p]) != 20 {
+			t.Fatal(p, got[p])
+		}
+		for i, x := range got[p] {
+			if x != i {
+				t.Fatal("out of order", got[p])
+			}
+		}
+	}
+	if m := most.Load(); m < 2 || m > laneCount {
+		t.Fatal("at once:", m)
+	}
+}

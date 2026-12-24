@@ -338,7 +338,7 @@ func (s *Session) do(req *http.Request) (*http.Response, []byte, error) {
 	if s.referer && req.Header.Get("Referer") == "" {
 		req.Header.Set("Referer", s.Base().String())
 	}
-	if c := s.account().Cookie; c != "" {
+	if c := s.account().Cookie; c != "" && sameSite(req.URL, s.Base()) {
 		req.Header.Set("Cookie", c)
 	}
 	resp, err := s.client.Do(req)
@@ -351,6 +351,13 @@ func (s *Session) do(req *http.Request) (*http.Response, []byte, error) {
 		return resp, nil, err
 	}
 	return resp, body, nil
+}
+
+// sameSite: u is on the site itself or a subdomain of it: the account's cookie, typed as it is, goes nowhere else
+// (LostFilm's release pages and files are another site's: they go by the hash in their links)
+func sameSite(u, site *url.URL) bool {
+	host, base := strings.ToLower(u.Hostname()), strings.TrimPrefix(strings.ToLower(site.Hostname()), "www.")
+	return host == base || strings.HasSuffix(host, "."+base)
 }
 
 // PostRaw posts form values and returns the raw body (JSON APIs).

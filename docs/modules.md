@@ -63,6 +63,10 @@ children's profile (and its age limit) — a module keeps per-user state with it
 work has no user and acts as the owner (`core.Owner()`). `core.OnUserRemoved` / `core.OnUserRenamed` let a module
 drop or move what it keeps for a user.
 
+What the server has for everybody (a tracker's patience, ffmpeg, streams, memory) one viewer must not take whole:
+`modules/limit` counts per user, per address for a guest (`limit.Who(r)`) — `limit.Rate` how often, `limit.Slots` how
+much at once. Admins are mostly let past the rates.
+
 ## Migrations
 
 A module's database changes go in numbered steps (`core.Migrate`, core/migrate.go): each applied once, in order, in

@@ -50,7 +50,7 @@ func (h *health) restore(s savedHealth) {
 	if h.searches > 0 {
 		return
 	}
-	h.lastOK, h.lastErrAt, h.lastErr, h.fails = s.LastOK, s.LastErrAt, s.LastErr, s.Fails
+	h.lastOK, h.lastErrAt, h.lastErr, h.fails = s.LastOK, s.LastErrAt, noURLs(s.LastErr), s.Fails
 	h.lastMs, h.lastCount, h.searches, h.errors = s.LastMs, s.LastCount, s.Searches, s.Errors
 }
 

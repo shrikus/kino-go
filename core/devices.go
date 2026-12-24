@@ -57,6 +57,8 @@ type Device struct {
 	NoHome   bool             `json:"no_home,omitempty"`  // unlinked: the home network's pass does not apply to it
 	Kids     bool             `json:"kids,omitempty"`     // a children's device: whoever uses it sees children's things only
 	KidsAge  int              `json:"kids_age,omitempty"` // its age limit, as User.KidsAge: -1 (0+), 6, 12, 16 (none set: 12)
+	Left     string           `json:"left,omitempty"`     // unlinked, nobody's now: whose it was last
+	LeftAt   int64            `json:"left_at,omitempty"`  // and since when
 	Settings json.RawMessage  `json:"settings,omitempty"`
 }
 
@@ -162,6 +164,29 @@ func autoName(ua string) string {
 // it comes back), so a client making up a new device each time fills nothing
 const maxDevices = 200
 
+// maxLeft: how many unlinked devices nobody uses are remembered per user they were of; past it the longest unlinked
+// is forgotten (a children's one last)
+const maxLeft = 50
+
+// spareLeft (dev.mu held): the unlinked device of user's to forget ("" — none)
+func (a *Auth) spareLeft(user string) string {
+	var old *Device
+	n := 0
+	for _, d := range a.dev.list {
+		if d.Left != user || len(d.Users) > 0 {
+			continue
+		}
+		n++
+		if old == nil || (old.Kids && !d.Kids) || (old.Kids == d.Kids && d.LeftAt < old.LeftAt) {
+			old = d
+		}
+	}
+	if n <= maxLeft {
+		return ""
+	}
+	return old.ID
+}
+
 // oneOff: a one-off client (a script, a health check): one visit, nothing of its own — forgotten after a day (an
 // unlinked one is not: the home network's pass would come back to it)
 func (d *Device) oneOff() bool {
@@ -193,8 +218,9 @@ func (a *Auth) sweepDevices(ctx context.Context) error {
 }
 
 // spare (dev.mu held): user has more than maxDevices — the one to forget: their longest unseen, nobody else's, with
-// no settings, not a children's nor an unlinked one; one with a name only when there is no other ("" — none)
-func (a *Auth) spare(user, but string) string {
+// no settings, not a children's nor an unlinked one; one with a name only when there is no other. full: over the
+// limit with none to forget
+func (a *Auth) spare(user, but string) (id string, full bool) {
 	var plain, named *Device
 	n := 0
 	for id, d := range a.dev.list {
@@ -215,18 +241,21 @@ func (a *Auth) spare(user, but string) string {
 	}
 	switch {
 	case n <= maxDevices:
-		return ""
+		return "", false
 	case plain != nil:
-		return plain.ID
+		return plain.ID, false
 	case named != nil:
-		return named.ID
+		return named.ID, false
 	}
-	return ""
+	return "", true
 }
 
-func (a *Auth) loadDevices(ctx context.Context) {
+func (a *Auth) loadDevices(ctx context.Context) error {
 	a.dev.list, a.dev.touched = map[string]*Device{}, map[string]time.Time{}
-	all, _ := a.store.KVPrefix(ctx, "device/")
+	all, err := a.store.KVPrefix(ctx, "device/")
+	if err != nil {
+		return err
+	}
 	for _, b := range all {
 		var d Device
 		if json.Unmarshal(b, &d) == nil && d.ID != "" {
@@ -241,6 +270,7 @@ func (a *Auth) loadDevices(ctx context.Context) {
 		}
 	}
 	a.imgHighOnce(ctx)
+	return nil
 }
 
 // imgHighOnce: «Качество картинок» became «высокое» by default on a TV as well — every device's choice is set
@@ -280,9 +310,13 @@ func (d *Device) copied() Device {
 	return c
 }
 
+// saveDevice: the record is changed in memory already, so it is written whether the client still waits or not (a
+// children's or an unlinked device is one after a restart too)
 func (a *Auth) saveDevice(ctx context.Context, d *Device) {
 	b, _ := json.Marshal(d)
-	a.store.SetKV(ctx, "device/"+d.ID, b)
+	if err := a.store.SetKV(context.WithoutCancel(ctx), "device/"+d.ID, b); err != nil {
+		a.log.Error("auth: device not saved", "device", d.ID, "err", err)
+	}
 }
 
 // device: a device's record (nil — none)
@@ -299,7 +333,8 @@ func (a *Auth) device(id string) *Device {
 // touchEvery: how often "seen" is written
 const touchEvery = 5 * time.Minute
 
-// touch: the device was seen with user now (written at most every 5 minutes per user; a new user at once)
+// touch: the device was seen with user now (written at most every 5 minutes per user; a new user at once). A user
+// whose devices are over the limit with none to forget gets no new one noted
 func (a *Auth) touch(r *http.Request, id, user string) {
 	if id == "" || user == "" {
 		return
@@ -312,22 +347,30 @@ func (a *Auth) touch(r *http.Request, id, user string) {
 		a.dev.mu.Unlock()
 		return
 	}
-	a.dev.touched[k] = now
-	if d == nil {
+	made := d == nil
+	if made {
 		d = &Device{ID: id, Created: now.Unix(), Users: map[string]int64{}}
 		a.dev.list[id] = d
 	}
+	old := ""
+	if d.Users[user] == 0 {
+		d.Users[user] = now.Unix()
+		var full bool
+		if old, full = a.spare(user, id); full {
+			delete(d.Users, user)
+			if made {
+				delete(a.dev.list, id)
+			}
+			a.dev.mu.Unlock()
+			return
+		}
+		delete(a.dev.list, old)
+	}
+	a.dev.touched[k] = now
 	d.Auto, d.Kind = autoName(r.UserAgent()), kindOf(r.UserAgent())
 	d.IP = ClientIP(r)
 	d.Seen = now.Unix()
-	added := d.Users[user] == 0
 	d.Users[user] = now.Unix()
-	old := ""
-	if added {
-		if old = a.spare(user, id); old != "" {
-			delete(a.dev.list, old)
-		}
-	}
 	c := d.copied()
 	a.dev.mu.Unlock()
 	if old != "" {
@@ -355,15 +398,29 @@ func (a *Auth) changeDevice(ctx context.Context, id string, fn func(d *Device)) 
 // whoever was unlinked, the device would otherwise fall back to the owner (until somebody logs in there). Their
 // sessions from before devices (no device kept: not used since) cannot be told apart and end too: their devices
 // log in again.
-func (a *Auth) unlink(ctx context.Context, id, user string) {
-	n := a.dropSessions(ctx, func(name, dev string) bool { return name == user && (dev == id || dev == "") })
+func (a *Auth) unlink(ctx context.Context, id, user string) error {
+	n, err := a.dropSessions(ctx, func(name, dev string) bool { return name == user && (dev == id || dev == "") })
 	a.changeDevice(ctx, id, func(d *Device) {
 		if d.Users[user] != 0 || n > 0 {
 			d.NoHome = true
 		}
 		delete(d.Users, user)
+		if d.NoHome && len(d.Users) == 0 {
+			d.Left, d.LeftAt = user, time.Now().Unix()
+		}
 	})
+	if err != nil {
+		return err
+	}
+	a.dev.mu.Lock()
+	old := a.spareLeft(user)
+	delete(a.dev.list, old)
+	a.dev.mu.Unlock()
+	if old != "" {
+		err = a.store.DeleteKV(ctx, "device/"+old)
+	}
 	a.log.Info("auth: device unlinked", "user", user, "device", id)
+	return err
 }
 
 // devicesOf: the devices user uses (all: every device somebody uses), the latest seen first
@@ -429,6 +486,8 @@ func viewDevice(d Device, current string, settings bool) deviceView {
 // maxDevicesWithSettings: the devices one user keeps settings on
 const maxDevicesWithSettings = 50
 
+const errManyDevices = "слишком много устройств: удалите старые (Профиль → Мои устройства)"
+
 // settingsDevices: how many of user's devices keep settings
 func (a *Auth) settingsDevices(user string) int {
 	a.dev.mu.Lock()
@@ -488,7 +547,7 @@ func (a *Auth) deviceRoutes(mux *http.ServeMux) {
 			return
 		}
 		if d := a.device(id); d.Settings == nil && a.settingsDevices(v.Name) >= maxDevicesWithSettings {
-			WriteJSON(w, 429, map[string]string{"error": "слишком много устройств: удалите старые (Профиль → Мои устройства)"})
+			WriteJSON(w, 429, map[string]string{"error": errManyDevices})
 			return
 		}
 		a.changeDevice(r.Context(), id, func(d *Device) { d.Settings = req.Settings })
@@ -580,6 +639,10 @@ func (a *Auth) deviceRoutes(mux *http.ServeMux) {
 			}
 			settings = req.Settings
 		}
+		if settings != nil && d.Settings == nil && d.Users[v.Name] != 0 && a.settingsDevices(v.Name) >= maxDevicesWithSettings {
+			WriteJSON(w, 429, map[string]string{"error": errManyDevices})
+			return
+		}
 		nd := a.changeDevice(r.Context(), d.ID, func(d *Device) {
 			if req.Name != nil {
 				d.Name = strings.TrimSpace(*req.Name)
@@ -620,7 +683,12 @@ func (a *Auth) deviceRoutes(mux *http.ServeMux) {
 			}
 			user = req.User
 		}
-		a.unlink(r.Context(), d.ID, user)
+		ctx, stop := kept(r.Context())
+		defer stop()
+		if err := a.unlink(ctx, d.ID, user); err != nil {
+			WriteJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
 		if d.ID == deviceOf(r) && user == v.Name {
 			// this very device: as a logout — another user logged in on it (if any) becomes current
 			tokens, users := a.deviceSessions(r)

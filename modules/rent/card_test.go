@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -299,3 +300,141 @@ func TestRolly(t *testing.T) {
 }
 
 func tellNobody(context.Context, int64, string, ...telegram.Offer) error { return nil }
+
+// A refund whose callback never came is found by asking; what is still paid gives nothing twice.
+func TestPaidAsked(t *testing.T) {
+	m, f := cardShop(t)
+	was := paidPause
+	paidPause = 0
+	t.Cleanup(func() { paidPause = was })
+	bg := context.Background()
+	name := func(i int) string { return "u" + strconv.Itoa(i) }
+	for i := range paidPage + 2 {
+		id := call(t, m.handleOrder, core.Viewer{Name: name(i)}, nil, `{"days":30,"by":"sbp"}`, "", 200)["id"].(string)
+		pid := "pay_" + strconv.Itoa(i+1)
+		f.set(pid, "paid")
+		ring(m, "s", id, pid)
+	}
+	f.set("pay_1", "chargeback")
+	f.set("pay_9", "refunded") // the last by its name: on the second page
+	for range 5 {
+		if err := m.askPaid(bg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range paidPage + 2 {
+		want := int64(30)
+		if i == 0 || i == 8 {
+			want = 0
+		}
+		if left(m, name(i)) != want {
+			t.Fatal(name(i), left(m, name(i)))
+		}
+	}
+	f.set("pay_2", "refunded")
+	if m.askPaid(bg); left(m, "u1") != 30 {
+		t.Fatal("asked again at once")
+	}
+	m.backs.at = time.Now().Add(-paidEvery)
+	f.err = errors.New("down")
+	m.askPaid(bg)
+	m.askPaid(bg)
+	if f.err = nil; left(m, "u1") != 30 {
+		t.Fatal("days taken for no answer")
+	}
+	m.backs.at = time.Now().Add(-paidEvery)
+	for range 2 {
+		if err := m.askPaid(bg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if left(m, "u1") != 0 || left(m, "u2") != 30 {
+		t.Fatal(left(m, "u1"), left(m, "u2"))
+	}
+}
+
+// Part of the money went back: the days were given, the admins are not told otherwise.
+func TestPartBack(t *testing.T) {
+	m, f := cardShop(t)
+	was, told := tellAdmins, 0
+	t.Cleanup(func() { tellAdmins = was })
+	tellAdmins = func(context.Context, string) error { told++; return nil }
+	id := call(t, m.handleOrder, core.Viewer{Name: "ann"}, nil, `{"days":30,"by":"sbp"}`, "", 200)["id"].(string)
+	f.set("pay_1", "paid")
+	ring(m, "s", id, "pay_1")
+	st := f.st["pay_1"]
+	st.Kopecks = 100
+	f.st["pay_1"] = st
+	if ring(m, "s", id, "pay_1") != 200 || told != 0 || left(m, "ann") != 30 {
+		t.Fatal(told, left(m, "ann"))
+	}
+}
+
+// Pressed many times at once: one payment; and no more invoices than are allowed.
+func TestOrdersAtOnce(t *testing.T) {
+	m, f := cardShop(t)
+	many := func(n int, fn func()) {
+		var wg sync.WaitGroup
+		for range n {
+			wg.Add(1)
+			go func() { defer wg.Done(); fn() }()
+		}
+		wg.Wait()
+	}
+	many(30, func() { m.newCardOrder(context.Background(), "ann", 30, "sbp", "https://k.example.com") })
+	if len(f.made) != 1 {
+		t.Fatal("payments made:", len(f.made))
+	}
+	m.invoice = func(context.Context, string, string, string, int) (string, error) { return "https://t.me/x", nil }
+	many(100, func() { m.newOrder(context.Background(), "bob", 30) })
+	n := 0
+	if m.db.QueryRow(`SELECT count(*) FROM rent_orders WHERE user = 'bob'`).Scan(&n); n != 30 {
+		t.Fatal("invoices:", n)
+	}
+}
+
+// Every open payment is asked about, however many newer ones there are.
+func TestAskOpenAll(t *testing.T) {
+	m, f := cardShop(t)
+	id := call(t, m.handleOrder, core.Viewer{Name: "ann"}, nil, `{"days":30,"by":"sbp"}`, "", 200)["id"].(string)
+	f.set("pay_1", "paid")
+	now := time.Now().Unix()
+	m.db.Exec(`UPDATE rent_orders SET at = ? WHERE id = ?`, now-3600, id)
+	for i := range 150 {
+		pid := "new_" + strconv.Itoa(i)
+		f.st[pid] = paidState{pid, "created", 30000, "RUB", false}
+		if _, err := m.db.Exec(`INSERT INTO rent_orders (id, user, days, stars, at, roubles, way, pid) VALUES (?,'bob',30,0,?,300,'sbp',?)`, pid, now-600, pid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.askOpen(context.Background()); err != nil || left(m, "ann") != 30 {
+		t.Fatal(err, left(m, "ann"))
+	}
+}
+
+// The admins are told of a payment for nobody with nothing locked: Telegram may answer slowly.
+func TestNobodyUnlocked(t *testing.T) {
+	m, f := cardShop(t)
+	was, told := tellAdmins, 0
+	t.Cleanup(func() { tellAdmins = was })
+	tellAdmins = func(context.Context, string) error {
+		told++
+		if !m.mu.TryLock() {
+			t.Error("locked while Telegram is asked")
+			return nil
+		}
+		m.mu.Unlock()
+		return nil
+	}
+	id := call(t, m.handleOrder, core.Viewer{Name: "bob"}, nil, `{"days":30,"by":"sbp"}`, "", 200)["id"].(string)
+	m.exists = func(u string) bool { return false }
+	f.set("pay_1", "paid")
+	for range 2 {
+		if ring(m, "s", id, "pay_1") != 200 {
+			t.Fatal("not taken")
+		}
+	}
+	if told != 1 {
+		t.Fatal("told", told)
+	}
+}

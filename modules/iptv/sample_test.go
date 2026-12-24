@@ -105,7 +105,7 @@ func TestGuideCaps(t *testing.T) {
 		b.WriteString(`</desc></programme>`)
 	}
 	b.WriteString(`<programme channel="two" start="` + now.Format("20060102150405 -0700") + `" stop="` + now.Add(time.Hour).Format("20060102150405 -0700") + `"><title>Two</title></programme></tv>`)
-	out, err := parseXMLTV(&b, map[string]bool{"one": true, "two": true}, now.Add(-time.Hour).Unix(), now.Add(48*time.Hour).Unix())
+	out, err := parseXMLTV(&b, map[string]bool{"one": true, "two": true}, now.Add(-time.Hour).Unix(), now.Add(48*time.Hour).Unix(), guideKept)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestGuideCaps(t *testing.T) {
 		t.Fatalf("first: %q, %d bytes", first.Title, len(first.Desc))
 	}
 	// a tag without end
-	if _, err := parseXMLTV(strings.NewReader(`<tv><programme channel="`+strings.Repeat("x", tagMax+10)), map[string]bool{"x": true}, 0, 1<<62); err == nil {
+	if _, err := parseXMLTV(strings.NewReader(`<tv><programme channel="`+strings.Repeat("x", tagMax+10)), map[string]bool{"x": true}, 0, 1<<62, guideKept); err == nil {
 		t.Fatal("an endless tag read")
 	}
 }

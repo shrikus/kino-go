@@ -62,6 +62,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -212,6 +213,7 @@ type Auth struct {
 	renaming map[string]string   // names being renamed now -> the new one: a second rename of the same user waits its turn
 	sessGen  int                 // grows as stored sessions end or change hands: one read before that is not cached
 	dev      devices             // the devices users come from (devices.go)
+	loadErr  error               // the users or the devices not read: no users is a server to be set up by whoever comes
 }
 
 type failure struct {
@@ -221,11 +223,16 @@ type failure struct {
 	of    map[string]int // of n: the wrong passwords of each name
 }
 
+// kept: ctx for a change that is carried through once begun — the client gone half way (its tab closed, the proxy's
+// timeout) does not cut it off
+func kept(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+}
+
 func newAuth(store *Store, log *slog.Logger) *Auth {
 	a := &Auth{store: store, log: log, sessions: map[string]session{}, fails: map[string]*failure{},
 		made: map[string]string{}, renaming: map[string]string{}}
-	a.loadUsers(context.Background())
-	a.loadDevices(context.Background())
+	a.loadErr = errors.Join(a.loadUsers(context.Background()), a.loadDevices(context.Background()))
 	ownerFn = func() string {
 		if u := a.firstAdmin(); u != nil {
 			return u.Name
@@ -236,8 +243,8 @@ func newAuth(store *Store, log *slog.Logger) *Auth {
 }
 
 // loadUsers reads the users; an install from before users had one password: it becomes the user "admin".
-func (a *Auth) loadUsers(ctx context.Context) {
-	all, _ := a.store.KVPrefix(ctx, "user/")
+func (a *Auth) loadUsers(ctx context.Context) error {
+	all, err := a.store.KVPrefix(ctx, "user/")
 	users := map[string]*User{}
 	keys := map[string]string{}
 	for _, b := range all {
@@ -261,6 +268,7 @@ func (a *Auth) loadUsers(ctx context.Context) {
 	a.mu.Lock()
 	a.users, a.keys = users, keys
 	a.mu.Unlock()
+	return err
 }
 
 func (a *Auth) saveUser(ctx context.Context, u *User) error {
@@ -536,7 +544,11 @@ func (a *Auth) wrap(next http.Handler) http.Handler {
 
 // who: the request's user — its session's, its key's (keyPath only), or (home network, "lan" on) the first admin's
 func (a *Auth) who(r *http.Request) (Viewer, bool) {
-	if u := a.sessionUser(r); u != nil {
+	u, err := a.sessionOf(r)
+	if err != nil {
+		return Viewer{}, false // whose session it is cannot be told: not the owner's by the home pass either
+	}
+	if u != nil {
 		return viewer(u), true
 	}
 	if key := r.URL.Query().Get("apikey"); key != "" && keyPath(r.URL.Path) {
@@ -700,21 +712,52 @@ func cleanHosts(list []string) ([]string, error) {
 	return out, nil
 }
 
-func (a *Auth) kv(ctx context.Context, key string) string {
-	v, _, _ := a.store.KV(ctx, key)
-	return string(v)
+// kvErr reads a setting whether the client still waits or not: a request may run on after its connection is gone, and
+// a read cut off by that must not pass for a setting never made
+func (a *Auth) kvErr(ctx context.Context, key string) (string, error) {
+	v, _, err := a.store.KV(context.WithoutCancel(ctx), key)
+	if err != nil {
+		a.log.Error("auth: setting not read", "key", strings.SplitN(key, "/", 2)[0], "err", err)
+	}
+	return string(v), err
 }
 
-func (a *Auth) lanTrusted(ctx context.Context) bool { return a.kv(ctx, "lan") != "0" }
+// kv: kvErr with "" for a failed read — only where "" is the strict answer
+func (a *Auth) kv(ctx context.Context, key string) string {
+	v, err := a.kvErr(ctx, key)
+	if err != nil {
+		return ""
+	}
+	return v
+}
+
+// lanTrusted: on unless switched off; a failed read is no trust
+func (a *Auth) lanTrusted(ctx context.Context) bool {
+	v, err := a.kvErr(ctx, "lan")
+	return err == nil && v != "0"
+}
 
 // sessionUser: the user of the request's live session cookie, if any
 func (a *Auth) sessionUser(r *http.Request) *User {
+	u, _ := a.sessionOf(r)
+	return u
+}
+
+// sessionOf: sessionUser that tells no session (nil, nil) from one that could not be read
+func (a *Auth) sessionOf(r *http.Request) (*User, error) {
 	c, err := r.Cookie(sessionCookie)
 	if err != nil || c.Value == "" {
-		return nil
+		return nil, nil
 	}
-	return a.tokenUser(r, c.Value)
+	return a.tokenOf(r, c.Value)
 }
+
+// a sessions cookie's bounds: a token's length (login), and how many of them are looked up
+const (
+	tokenLen   = 43
+	maxTokens  = 100
+	maxHeaders = 64 << 10 // a request's headers (http.Server)
+)
 
 // deviceSessions: the device's sessions that are still good, as token -> user
 func (a *Auth) deviceSessions(r *http.Request) (tokens []string, users []string) {
@@ -722,9 +765,13 @@ func (a *Auth) deviceSessions(r *http.Request) (tokens []string, users []string)
 	if err != nil {
 		return nil, nil
 	}
-	for _, tok := range strings.Split(c.Value, ".") {
-		if tok == "" {
-			continue
+	n := 0
+	for tok := range strings.SplitSeq(c.Value, ".") {
+		if len(tok) != tokenLen {
+			continue // not one of ours: not worth a look into the database
+		}
+		if n++; n > maxTokens {
+			break
 		}
 		if u := a.tokenUser(r, tok); u != nil {
 			tokens = append(tokens, tok)
@@ -763,15 +810,21 @@ func (a *Auth) homeOwner(r *http.Request) string {
 
 // tokenUser: the user of a live session token
 func (a *Auth) tokenUser(r *http.Request, token string) *User {
+	u, _ := a.tokenOf(r, token)
+	return u
+}
+
+// tokenOf: tokenUser that tells no such session (nil, nil) from one that could not be read
+func (a *Auth) tokenOf(r *http.Request, token string) (*User, error) {
 	key := tokenKey(token)
 	a.mu.Lock()
 	s, ok := a.sessions[key]
 	gen := a.sessGen
 	a.mu.Unlock()
 	for try := 0; !ok; try++ {
-		v := a.kv(r.Context(), "session/"+key)
-		if v == "" {
-			return nil
+		v, err := a.kvErr(r.Context(), "session/"+key)
+		if v == "" || err != nil {
+			return nil, err
 		}
 		exp, rest, _ := strings.Cut(v, "|")
 		name, dev, hasDev := strings.Cut(rest, "|") // "exp|user|device"
@@ -797,15 +850,15 @@ func (a *Auth) tokenUser(r *http.Request, token string) *User {
 		a.mu.Unlock()
 	}
 	if !time.Now().Before(s.exp) {
-		return nil
+		return nil, nil
 	}
 	if s.user == GuestName {
 		if !a.guestOn(r.Context()) {
-			return nil // the guest login was switched off: its sessions end
+			return nil, nil // the guest login was switched off: its sessions end
 		}
-		return &User{Name: GuestName}
+		return &User{Name: GuestName}, nil
 	}
-	return a.user(s.user) // a removed user's sessions end with them
+	return a.user(s.user), nil // a removed user's sessions end with them
 }
 
 func tokenKey(token string) string {
@@ -832,7 +885,9 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request, user string) error 
 	if user != GuestName {
 		// somebody logged in here: an unlinked device is a device again (not by a guest's button: that needs no
 		// password, and the home network's pass would come back with it)
-		a.changeDevice(r.Context(), dev, func(d *Device) { d.NoHome = false })
+		if d := a.device(dev); d != nil && d.NoHome {
+			a.changeDevice(r.Context(), dev, func(d *Device) { d.NoHome, d.Left, d.LeftAt = false, "", 0 })
+		}
 		a.touch(r, dev, user)
 	}
 	a.mu.Lock()
@@ -865,7 +920,9 @@ func contains(list []string, s string) bool {
 
 func (a *Auth) dropSession(ctx context.Context, token string) {
 	key := tokenKey(token)
-	a.store.DeleteKV(ctx, "session/"+key)
+	if err := a.store.DeleteKV(context.WithoutCancel(ctx), "session/"+key); err != nil {
+		a.log.Error("auth: session not ended", "err", err)
+	}
 	a.forgetSession(key)
 }
 
@@ -878,24 +935,28 @@ func (a *Auth) forgetSession(key string) {
 }
 
 // dropSessions ends the stored sessions match picks (by user and device: "" — a session from before devices);
-// the count ended
-func (a *Auth) dropSessions(ctx context.Context, match func(user, dev string) bool) int {
+// the count ended; an error: some of them may be alive
+func (a *Auth) dropSessions(ctx context.Context, match func(user, dev string) bool) (int, error) {
 	all, err := a.store.KVPrefix(ctx, "session/")
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	n := 0
+	var errs []error
 	for k, v := range all {
 		_, rest, _ := strings.Cut(string(v), "|")
 		name, dev, _ := strings.Cut(rest, "|") // "exp|user|device"
 		if name == "" || !match(name, dev) {
 			continue
 		}
-		a.store.DeleteKV(ctx, k)
+		if err := a.store.DeleteKV(ctx, k); err != nil {
+			errs = append(errs, err)
+			continue
+		}
 		a.forgetSession(strings.TrimPrefix(k, "session/"))
 		n++
 	}
-	return n
+	return n, errors.Join(errs...)
 }
 
 func secure(r *http.Request) bool {
@@ -934,13 +995,22 @@ func pbkdf(pw string, salt []byte, rounds, n int) ([]byte, error) {
 	return pbkdf2.Key(sha256.New, pw, salt, rounds, n)
 }
 
-// dummyHash: a hash of nobody's password, checked for an unknown name so it takes the time a real one does
-var dummyHash = sync.OnceValue(func() string {
+var dummy atomic.Value // dummyHash's, once made
+
+// dummyHash: a hash of nobody's password, checked for an unknown name so it takes the time a real one does (errBusy:
+// none made yet and no hash slot free — tried again the next time)
+func dummyHash() (string, error) {
+	if h, _ := dummy.Load().(string); h != "" {
+		return h, nil
+	}
 	b := make([]byte, 18)
 	rand.Read(b)
-	h, _ := hashPassword(base64.RawURLEncoding.EncodeToString(b))
-	return h
-})
+	h, err := hashPassword(base64.RawURLEncoding.EncodeToString(b))
+	if err == nil {
+		dummy.Store(h)
+	}
+	return h, err
+}
 
 func hashPassword(pw string) (string, error) {
 	salt := make([]byte, 16)
@@ -1187,10 +1257,16 @@ func (a *Auth) createUser(ctx context.Context, name, password string, admin bool
 	a.saveMu.Lock()
 	defer a.saveMu.Unlock()
 	a.mu.Lock()
-	if a.users[name] != nil || a.renaming[name] != "" { // a name being left: its sessions are still moving
-		a.mu.Unlock()
+	taken := a.users[name] != nil || a.renaming[name] != "" // a name being left: its sessions are still moving
+	a.mu.Unlock()
+	if taken {
 		return nil, errTaken(name)
 	}
+	// sessions left of a removed user of this name (a removal once cut off half way) must not open the new one
+	if _, err := a.dropSessions(ctx, func(user, _ string) bool { return user == name }); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
 	a.users[u.Name] = u // held: a second create of the name sees it at once
 	a.keys[u.Key] = u.Name
 	a.mu.Unlock()
@@ -1223,7 +1299,7 @@ func (a *Auth) routes(mux *http.ServeMux) {
 			"session": a.sessionUser(r) != nil, "lan": lan, "lan_trusted": a.lanTrusted(r.Context()),
 			// a home address by a name not counted as the server's: the admin may add it (Адреса сервера)
 			"lan_foreign_host": !lan && isPrivate(ClientIP(r)), "host": hostOnly(r.Host)}
-		if u := a.sessionUser(r); u != nil && u.Admin {
+		if v, _ := ViewerOf(r.Context()); v.Admin && a.sessionUser(r) != nil {
 			out["hosts"] = a.hosts(r.Context())
 		}
 		_, accounts := a.deviceSessions(r)
@@ -1303,11 +1379,14 @@ func (a *Auth) routes(mux *http.ServeMux) {
 				u = a.user(all[0].Name) // the only user: the password is enough
 			}
 		}
-		stored := dummyHash() // an unknown name is checked as long as a real one: the time tells no names
+		stored, err := dummyHash() // an unknown name is checked as long as a real one: the time tells no names
 		if u != nil {
 			stored = u.Hash
 		}
-		ok, err := verifyPassword(stored, req.Password)
+		ok := false
+		if err == nil {
+			ok, err = verifyPassword(stored, req.Password)
+		}
 		if err != nil {
 			a.undo(ip)
 			WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
@@ -1435,14 +1514,22 @@ func (a *Auth) routes(mux *http.ServeMux) {
 			return
 		}
 		a.undo(ip)
+		ctx, stop := kept(r.Context())
+		defer stop()
+		r = r.WithContext(ctx)
 		if err := a.setPassword(r.Context(), u.Name, req.New); err != nil {
 			WriteJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
 		// every session ends, this device's too, which gets a new one: a session stolen before (this device's cookies
 		// copied) goes with the old password
-		ended := a.dropSessions(r.Context(), func(user, _ string) bool { return user == u.Name })
+		ended, err := a.dropSessions(r.Context(), func(user, _ string) bool { return user == u.Name })
 		a.pairs.drop(u.Name)
+		if err != nil {
+			a.log.Error("auth: password changed, its sessions not all ended", "user", u.Name, "err", err)
+			WriteJSON(w, 500, map[string]string{"error": errSessionsLeft})
+			return
+		}
 		if err := a.login(w, r, u.Name); err != nil {
 			WriteJSON(w, 500, map[string]string{"error": err.Error()})
 			return
@@ -1464,9 +1551,10 @@ func (a *Auth) routes(mux *http.ServeMux) {
 		WriteJSON(w, 200, map[string]any{})
 	})
 	mux.HandleFunc("POST /api/auth/lan", func(w http.ResponseWriter, r *http.Request) {
-		// changing who gets in without a password needs an admin's real session, not the home network's pass
+		// changing who gets in without a password needs an admin's real session, not the home network's pass; on a
+		// children's device nobody is an admin (onDevice)
 		u := a.sessionUser(r)
-		if u == nil || !u.Admin {
+		if v, _ := ViewerOf(r.Context()); u == nil || !v.Admin {
 			WriteJSON(w, 401, map[string]string{"error": "войдите паролем администратора"})
 			return
 		}
@@ -1484,7 +1572,10 @@ func (a *Auth) routes(mux *http.ServeMux) {
 				WriteJSON(w, 400, map[string]string{"error": err.Error()})
 				return
 			}
-			a.store.SetKV(r.Context(), "hosts", []byte(strings.Join(list, ",")))
+			if err := a.store.SetKV(r.Context(), "hosts", []byte(strings.Join(list, ","))); err != nil {
+				WriteJSON(w, 500, map[string]string{"error": err.Error()})
+				return
+			}
 			a.log.Info("auth: server names", "hosts", list, "by", u.Name)
 		}
 		if req.Trusted != nil {
@@ -1492,7 +1583,10 @@ func (a *Auth) routes(mux *http.ServeMux) {
 			if !*req.Trusted {
 				v = "0"
 			}
-			a.store.SetKV(r.Context(), "lan", []byte(v))
+			if err := a.store.SetKV(r.Context(), "lan", []byte(v)); err != nil {
+				WriteJSON(w, 500, map[string]string{"error": err.Error()})
+				return
+			}
 		}
 		WriteJSON(w, 200, map[string]any{"lan_trusted": a.lanTrusted(r.Context()), "hosts": a.hosts(r.Context())})
 	})
@@ -1500,6 +1594,9 @@ func (a *Auth) routes(mux *http.ServeMux) {
 	a.deviceRoutes(mux)
 	a.pairRoutes(mux)
 }
+
+// errSessionsLeft: a password is changed, but sessions of before may be alive
+const errSessionsLeft = "пароль изменён, но не все прежние входы завершены — смените его ещё раз"
 
 func (a *Auth) setPassword(ctx context.Context, name, pw string) error {
 	h, err := hashPassword(pw)

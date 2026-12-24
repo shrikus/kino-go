@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 
 	"kino-go/core"
 	"kino-go/core/cache"
+	"kino-go/modules/limit"
 )
 
 func init() { core.Register("trackers", func() core.Module { return &Module{} }) }
@@ -231,10 +233,19 @@ func (m *Module) adminOnly(r *http.Request) bool {
 	return ok && v.Admin
 }
 
+// handleStatus: how the trackers do — for an admin all of them, their last errors too; for anybody else the ones open to
+// them, without the errors
 func (m *Module) handleStatus(w http.ResponseWriter, r *http.Request) {
+	admin := m.adminOnly(r)
 	out := make([]HealthState, 0, len(m.trackers))
 	for _, t := range m.trackers {
+		if !admin && !t.allowed(r.Context()) {
+			continue
+		}
 		st := t.Status()
+		if !admin {
+			st.LastError, st.Login = "", ""
+		}
 		st.Enabled = t.onFor(r.Context()) // the asking user's switch
 		if n, ok := counts(t.ID()); ok {
 			st.Master = &n
@@ -252,7 +263,8 @@ func (m *Module) handleStatus(w http.ResponseWriter, r *http.Request) {
 func (m *Module) handleDownload(w http.ResponseWriter, r *http.Request) {
 	t := m.byID[r.PathValue("tracker")]
 	ref := r.PathValue("ref")
-	if !m.authorized(r) && !(t != nil && t.signed(r.URL.Query().Get("apikey"), ref)) {
+	signed := t != nil && t.signed(r.URL.Query().Get("apikey"), ref)
+	if !m.authorized(r) && !signed {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -266,8 +278,18 @@ func (m *Module) handleDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.cfg.Timeout.Or(20*time.Second)+15*time.Second)
 	defer cancel()
+	if !limit.Admin(ctx) {
+		ctx = context.WithValue(ctx, askerKey{}, asker{limit.Who(r), signed})
+	}
 	d, err := t.download(ctx, ref)
-	if err != nil {
+	switch {
+	case errors.Is(err, errTooOften):
+		http.Error(w, err.Error(), http.StatusTooManyRequests)
+		return
+	case errors.Is(err, errNotFound):
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	case err != nil:
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
@@ -377,6 +399,9 @@ func (m *Module) indexFor(ctx context.Context) bool {
 }
 
 func (m *Module) handleIndexMine(w http.ResponseWriter, r *http.Request) {
+	if kidsRefused(w, r) {
+		return
+	}
 	v, _ := core.ViewerOf(r.Context())
 	var req struct {
 		On bool `json:"on"`

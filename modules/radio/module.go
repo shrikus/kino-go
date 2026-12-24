@@ -36,6 +36,7 @@ import (
 
 	"kino-go/core"
 	"kino-go/core/cache"
+	"kino-go/modules/limit"
 )
 
 func init() { core.Register("radio", func() core.Module { return &Module{} }) }
@@ -300,6 +301,9 @@ func (m *Module) fetch(ctx context.Context, u string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 }
 
+// listening: the streams of one listener at once (a home's devices; a station switched before the last one closed)
+var listening = limit.Slots{Max: 6}
+
 // handleStream passes a station's stream on as it comes (an ICY stream too: its metadata is not asked for)
 func (m *Module) handleStream(w http.ResponseWriter, r *http.Request) {
 	s, ok := m.station(r.Context(), r.PathValue("id"))
@@ -307,6 +311,12 @@ func (m *Module) handleStream(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	leave, ok := listening.Take(limit.Who(r))
+	if !ok {
+		http.Error(w, "слишком много потоков сразу", http.StatusTooManyRequests)
+		return
+	}
+	defer leave()
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, s.Streams[0], nil)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)

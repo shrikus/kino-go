@@ -396,7 +396,7 @@ function EditUser({ edit, onClose }: { edit: Edit; onClose: (changed: boolean) =
       {error ? <div class="error">{error}</div> : null}
       <div class="settings__buttons">
         <Button primary onClick={run}>{edit.kind === 'remove' ? 'Удалить' : edit.kind === 'add' ? 'Добавить' : edit.kind === 'role' || edit.kind === 'kids' ? 'Да' : 'Сохранить'}</Button>
-        <Button onClick={() => onClose(false)}>Отмена</Button>
+        <Button autofocus={edit.kind === 'remove'} onClick={() => onClose(false)}>Отмена</Button>
       </div>
     </Modal>
   )

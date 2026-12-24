@@ -3,6 +3,7 @@ package gate
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -124,12 +125,19 @@ func (s *streams) counts() (videos, users int) {
 	return len(s.m), len(u)
 }
 
-// watched: somebody is watching this torrent now
-func (s *streams) watched(hash string) bool {
+// videos: what is watched now
+func (s *streams) videos() []video {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Collect(maps.Keys(s.m))
+}
+
+// watched: somebody is watching this torrent now; but: an account not counted ("" — none)
+func (s *streams) watched(hash, but string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for v := range s.m {
-		if v.hash == hash {
+		if v.hash == hash && (but == "" || v.login != but) {
 			return true
 		}
 	}
@@ -206,7 +214,18 @@ func (g *Gate) stream(w http.ResponseWriter, r *http.Request, a Account, ip stri
 		q.Set("stat", "")
 		if done, ok := g.asked(w, a); ok {
 			defer done()
-			g.pass(w, r, "/stream", q)
+			res, err := g.send(r, r.Method, "/stream", q, "", nil)
+			if err != nil {
+				g.down(w, r, err)
+				return
+			}
+			defer res.Body.Close()
+			b, err := io.ReadAll(io.LimitReader(res.Body, 32<<20))
+			if err != nil {
+				g.down(w, r, err)
+				return
+			}
+			g.replyTorrent(w, res.StatusCode, b, a) // without what others wrote in it
 		}
 		return
 	}
@@ -245,7 +264,7 @@ func (g *Gate) play(w http.ResponseWriter, r *http.Request, a Account, ip, hash,
 		}
 		defer done()
 	}
-	if hash != "" && !g.ready(ctx, w, r, hash) {
+	if hash != "" && !g.ready(ctx, w, r, a.Login, hash) {
 		return
 	}
 	res, err := g.send(r.WithContext(ctx), r.Method, path, q, "", nil)
@@ -281,6 +300,66 @@ func (g *Gate) play(w http.ResponseWriter, r *http.Request, a Account, ip, hash,
 			return
 		}
 	}
+}
+
+// the speed test: one at a time for an account, a few in speedFor; the client reads for 7 seconds and hangs up, and the
+// next one may come before that is seen here
+const (
+	maxSpeed = 15
+	speedFor = 10 * time.Minute
+)
+
+var speedWait = 3 * time.Second
+
+// measure: a turn for a speed test, or why there is none
+func (g *Gate) measure(r *http.Request, a Account) (done func(), why string) {
+	if r.Method == http.MethodHead {
+		return func() {}, ""
+	}
+	for stop := time.Now().Add(speedWait); ; {
+		done, ok := g.busy.take(a.Login+" speed", 1)
+		if ok {
+			if !g.speed.allow(a.Login, time.Now()) {
+				done()
+				return nil, "слишком много замеров скорости подряд, попробуйте через несколько минут"
+			}
+			return done, ""
+		}
+		if time.Now().After(stop) {
+			return nil, "скорость уже замеряют на другом устройстве, попробуйте через несколько секунд"
+		}
+		select {
+		case <-r.Context().Done():
+			return nil, "замер отменён"
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// pace: when each account's last speed tests began
+type pace struct {
+	mu sync.Mutex
+	m  map[string][]time.Time
+}
+
+func (p *pace) allow(login string, now time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.m == nil {
+		p.m = map[string][]time.Time{}
+	}
+	for l, list := range p.m {
+		if list = slices.DeleteFunc(list, func(t time.Time) bool { return now.Sub(t) >= speedFor }); len(list) == 0 {
+			delete(p.m, l)
+		} else {
+			p.m[l] = list
+		}
+	}
+	if len(p.m[login]) >= maxSpeed {
+		return false
+	}
+	p.m[login] = append(p.m[login], now)
+	return true
 }
 
 // throttle: wrong passwords from one address, 10 without a quarter of an hour between — they are not looked at for 15 minutes

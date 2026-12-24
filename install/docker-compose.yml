@@ -8,7 +8,10 @@ services:
     # build: ..            # or build from this repository
     restart: unless-stopped
     ports:
-      - "9118:9118"
+      # IPv4 only, on purpose: over IPv6 Docker may hide who comes behind its own address, which KinoGo takes for the
+      # home network (no password). On a machine with a public address: "127.0.0.1:9118:9118" and a proxy before it
+      # (docs/install.md, «За nginx»)
+      - "0.0.0.0:9118:9118"
     volumes:
       - ./data:/data # KinoGo's database and caches, beside this file (the container gives it to uid 1000 itself)
       # your own config instead of the built-in one:

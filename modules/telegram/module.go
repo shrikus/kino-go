@@ -116,6 +116,8 @@ const (
 	codeIdle = 2 * time.Minute
 	// codesPerMinute: new codes in all per minute (a flood from many addresses is refused, not let in)
 	codesPerMinute = 120
+	// codesPerIPMinute: of them from one address, those replaced by the same device's next one too
+	codesPerIPMinute = 20
 	// autoPerHour: people let in without an admin per hour; the ones above it wait for an admin as usual
 	autoPerHour = 30
 )
@@ -141,6 +143,8 @@ type Module struct {
 	pre      map[string]*prelink   // an admin's pre-links: by username, lower case
 	codes    map[string]*code      // by the code in the link
 	made     window                // codes made lately (newCode)
+	madeBy   map[string]*window    // the same by address
+	lanes    lanes                 // what people sent, being answered (poll)
 	autoed   []time.Time           // when people were let in without an admin, the last hour's
 	autoOnce map[int64]bool        // Telegrams that had their account without an admin: another one is an admin's to give
 	asked    map[int64][]time.Time // questions about payments passed to the admins (pay.go)
@@ -369,7 +373,96 @@ func (m *Module) apply() {
 	go m.poll(ctx, api)
 }
 
-// poll: the bot's loop — who it is, then the updates, one by one; a failure waits (5 s doubling to 5 min)
+// lanes: what people send is handled one by one for each of them, for a few people at once
+type lanes struct {
+	mu sync.Mutex
+	m  map[int64][]func() // waiting, by person; one that is there is being handled
+	n  int                // all that wait or are being handled
+	at int                // the people being handled now
+	// changed is closed and made anew when something is done
+	changed chan struct{}
+}
+
+const (
+	laneCount = 4
+	// laneMost: with so many waiting the bot asks for no more
+	laneMost = 300
+	// batchWait: how long the next updates wait for the last ones: Telegram gives 10 s to answer before a payment
+	batchWait = 2 * time.Second
+)
+
+func (l *lanes) add(id int64, f func()) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.m == nil {
+		l.m, l.changed = map[int64][]func(){}, make(chan struct{})
+	}
+	list, busy := l.m[id]
+	l.m[id] = append(list, f)
+	l.n++
+	if !busy {
+		go l.run(id)
+	}
+}
+
+func (l *lanes) run(id int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for len(l.m[id]) > 0 {
+		for l.at >= laneCount {
+			c := l.changed
+			l.mu.Unlock()
+			<-c
+			l.mu.Lock()
+		}
+		f := l.m[id][0]
+		l.m[id] = l.m[id][1:]
+		l.at++
+		l.mu.Unlock()
+		f()
+		l.mu.Lock()
+		l.at--
+		l.n--
+		close(l.changed)
+		l.changed = make(chan struct{})
+	}
+	delete(l.m, id)
+}
+
+// wait: until all is handled, or for batchWait while not too much is left
+func (l *lanes) wait(ctx context.Context) {
+	late := time.NewTimer(batchWait)
+	defer late.Stop()
+	for over := false; ; {
+		l.mu.Lock()
+		n, c := l.n, l.changed
+		l.mu.Unlock()
+		if n == 0 || over && n < laneMost {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-late.C:
+			over = true
+		case <-c:
+		}
+	}
+}
+
+// from: who sent an update that may be handled beside other people's (0 — a payment: handled before the next updates
+// are asked for, Telegram forgets it then)
+func (u tgUpdate) from() int64 {
+	switch {
+	case u.Message != nil && u.Message.Paid == nil && u.Message.From != nil:
+		return u.Message.From.ID
+	case u.Callback != nil:
+		return u.Callback.From.ID
+	}
+	return 0
+}
+
+// poll: the bot's loop — who it is, then the updates; a failure waits (5 s doubling to 5 min)
 func (m *Module) poll(ctx context.Context, api *botAPI) {
 	wait := 5 * time.Second
 	pause := func(err error) bool {
@@ -443,7 +536,9 @@ func (m *Module) poll(ctx context.Context, api *botAPI) {
 			if u.ID < offset {
 				continue
 			}
-			if u.PreCheckout == nil {
+			if id := u.from(); id != 0 {
+				m.lanes.add(id, func() { m.handle(m.ctx, api, u) }) // by the module's life: the next poller does not get it
+			} else if u.PreCheckout == nil {
 				m.handle(ctx, api, u)
 			}
 			offset = u.ID + 1
@@ -451,6 +546,7 @@ func (m *Module) poll(ctx context.Context, api *botAPI) {
 			m.offsets[bot] = offset
 			m.mu.Unlock()
 		}
+		m.lanes.wait(ctx)
 		if offset != was && bot != "" {
 			m.store.SetKV(m.ctx, "offset/"+bot, []byte(strconv.FormatInt(offset, 10)))
 		}

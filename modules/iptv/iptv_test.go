@@ -38,7 +38,7 @@ const guide = `<?xml version="1.0" encoding="UTF-8"?><tv>
 
 func TestParseXMLTV(t *testing.T) {
 	from, to := xmltvTime("20261127000000 +0000"), xmltvTime("20261128000000 +0000")
-	g, err := parseXMLTV(strings.NewReader(guide), map[string]bool{"one": true, "other": true}, from, to)
+	g, err := parseXMLTV(strings.NewReader(guide), map[string]bool{"one": true, "other": true}, from, to, guideKept)
 	if len(g["other"]) != 1 || g["other"][0].Title != `Кино "Чужое"` {
 		t.Fatalf("escaped title: %+v", g["other"])
 	}

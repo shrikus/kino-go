@@ -233,7 +233,9 @@ type torrentsReq struct {
 
 func (g *Gate) torrents(w http.ResponseWriter, r *http.Request, a Account) {
 	var q torrentsReq
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&q); err != nil {
+	if err, ok := g.body(w, r, a, &q); !ok {
+		return
+	} else if err != nil {
 		fail(w, http.StatusBadRequest, "bad request")
 		return
 	}
@@ -287,6 +289,12 @@ func (g *Gate) torrents(w http.ResponseWriter, r *http.Request, a Account) {
 			g.down(w, r, err)
 			return
 		}
+		if code == 200 {
+			if err := g.seen(r.Context(), a.Login, q.Hash, b); err != nil {
+				fail(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
 		g.replyTorrent(w, code, b, a)
 	case "set":
 		g.own.set(a.Login, q.Hash, q.Title, q.Poster)
@@ -297,8 +305,10 @@ func (g *Gate) torrents(w http.ResponseWriter, r *http.Request, a Account) {
 	case "drop":
 		// the torrent stops for everybody: only when nobody else has it or watches it
 		defer g.locks.lock(q.Hash)()
-		if !g.own.shared(a.Login, q.Hash) && !g.live.watched(q.Hash) {
-			g.ask(r, "/torrents", map[string]any{"action": "drop", "hash": q.Hash})
+		if !g.own.shared(a.Login, q.Hash) && !g.live.watched(q.Hash, "") {
+			if code, _, err := g.ask(r, "/torrents", map[string]any{"action": "drop", "hash": q.Hash}); err == nil && code == 200 {
+				g.fresh.done(q.Hash)
+			}
 		}
 		w.WriteHeader(200)
 	}
@@ -329,7 +339,11 @@ func (g *Gate) add(w http.ResponseWriter, r *http.Request, a Account, file []byt
 			return
 		}
 		hash = h
-		g.sizes.set(h, nil)
+		g.sizes.set(h, size{pieces: pieces})
+		g.fresh.done(h)
+	} else if err := g.mayAdd(a.Login, hash); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	unlock := sync.OnceFunc(g.locks.lock(hash))
 	defer unlock()
@@ -361,7 +375,8 @@ func (g *Gate) add(w http.ResponseWriter, r *http.Request, a Account, file []byt
 		Hash string `json:"hash"`
 	}
 	if code != 200 {
-		reply(w, code, b) // TorrServer's own words (the client knows some of them)
+		g.fresh.done(hash) // it has not taken it
+		reply(w, code, b)  // TorrServer's own words (the client knows some of them)
 		return
 	}
 	if json.Unmarshal(b, &got) != nil || !reHash.MatchString(strings.ToLower(got.Hash)) {

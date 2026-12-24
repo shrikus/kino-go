@@ -170,6 +170,9 @@ func (t *Tracker) OnFor(ctx context.Context) bool { return t.onFor(ctx) }
 
 func (t *Tracker) onFor(ctx context.Context) bool {
 	v, owner := ownerOf(ctx)
+	if t.lockedFor(v) {
+		return false // the owner's account on a children's device too
+	}
 	if owner {
 		return t.On()
 	}

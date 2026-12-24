@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'preact/hooks'
 import { enterModal } from '../nav'
 import { api, needsPin, type DeviceInfo } from '../api'
-import { applyDevice, type TvPlaylist } from '../store'
+import { applyDevice, flushDevice, movedTS, type TvPlaylist } from '../store'
 import { withScheme } from '../torr'
 import { IconLaptop, IconPhone, IconTablet, IconTv } from '../ui/icons'
 import { Button, Field, Modal, PinAsk, SecretInput, Spinner } from '../ui/parts'
@@ -97,8 +97,9 @@ function DeviceWindow({ d, all, of, flash, onChanged, onClose }: {
 }) {
   const [step, setStep] = useState<Step>('main')
   const [error, setError] = useState('')
+  const [moved, setMoved] = useState(false) // another TorrServer named: the old login was taken out of the fields
   const fail = (e: unknown) => setError(String((e as Error).message || e))
-  const back = () => { setError(''); if (step === 'main') onClose(); else setStep('main') }
+  const back = () => { setError(''); setMoved(false); if (step === 'main') onClose(); else setStep('main') }
   // unlinking this device from a children's profile ends it: the parents' PIN (asked when the server says so)
   const [pinAsk, setPinAsk] = useState(false)
   const unlink = async (pin?: string) => {
@@ -131,10 +132,9 @@ function DeviceWindow({ d, all, of, flash, onChanged, onClose }: {
 
   // save: the device's settings, changed by fn (this device's apply here at once)
   const save = async (fn: (s: Record<string, any>) => void) => {
-    const s = { ...(d.settings || {}) }
-    fn(s)
     try {
-      await api.setDevice(d.id, { settings: s })
+      if (d.current) await flushDevice() // its own change not sent yet: into the server's copy first
+      const s = await api.editDevice(d.id, !!of, fn)
       if (d.current) applyDevice(s)
       flash(d.current ? 'Сохранено' : 'Сохранено — устройство возьмёт в течение пары минут')
       onChanged()
@@ -221,10 +221,17 @@ function DeviceWindow({ d, all, of, flash, onChanged, onClose }: {
           ]}
           onSave={async (v) => {
             const url = await withScheme(v.url) // without a scheme: the one where TorrServer answers
-            const ok = await save((x) => {
-              x.device_ts = url ? { ...(x.device_ts || {}), url, user: v.user.trim(), password: v.password } : { url: '', user: '', password: '', player: '' }
-            })
-            if (ok) setStep('main')
+            const old = d.settings?.device_ts || {}
+            const kept = movedTS(old, { url })
+            const next = { url, user: v.user.trim(), password: v.password }
+            // another server with the old one's login still in the fields: cleared before anything is saved
+            if (url && !moved && (next.user || next.password) && next.user === (old.user || '') && next.password === (old.password || '') && !kept.user && !kept.password) {
+              setMoved(true)
+              fail(new Error('Это другой TorrServer: прежний логин убран. Введите его логин или оставьте пусто и сохраните ещё раз'))
+              return { user: '', password: '' }
+            }
+            const ok = await save((x) => { x.device_ts = movedTS(x.device_ts || {}, next) })
+            if (ok) { setError(''); setMoved(false); setStep('main') }
           }} />
       ) : null}
 
@@ -267,7 +274,7 @@ function DeviceWindow({ d, all, of, flash, onChanged, onClose }: {
           {error ? <div class="error">{error}</div> : null}
           <div class="settings__buttons">
             <Button primary onClick={() => unlink().catch((e) => (needsPin(e) ? setPinAsk(true) : fail(e)))}>{d.current ? 'Выйти' : 'Отвязать'}</Button>
-            <Button onClick={back}>Отмена</Button>
+            <Button autofocus onClick={back}>Отмена</Button>
           </div>
           {pinAsk ? (
             <PinAsk hint="Выйти из детского профиля на этом устройстве" onClose={() => setPinAsk(false)}
@@ -283,10 +290,10 @@ function DeviceWindow({ d, all, of, flash, onChanged, onClose }: {
 function FieldsBody({ hint, fields, error, onSave, onCancel }: {
   hint?: string; error?: string
   fields: { key: string; label: string; example?: string; value: string; secret?: boolean }[]
-  onSave: (v: Record<string, string>) => Promise<void>; onCancel: () => void
+  onSave: (v: Record<string, string>) => Promise<Record<string, string> | void> /* what to put into the fields instead */; onCancel: () => void
 }) {
   const [v, setV] = useState<Record<string, string>>(Object.fromEntries(fields.map((f) => [f.key, f.value])))
-  const go = () => onSave(v)
+  const go = () => onSave(v).then((x) => { if (x) setV((v) => ({ ...v, ...x })) })
   return (
     <>
       {fields.map((f, i) => {

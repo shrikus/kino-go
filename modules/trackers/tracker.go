@@ -24,6 +24,7 @@ import (
 	"kino-go/core"
 	"kino-go/core/cache"
 	"kino-go/core/source"
+	"kino-go/modules/limit"
 	"kino-go/modules/telegram"
 )
 
@@ -74,6 +75,7 @@ type Tracker struct {
 	tellMu sync.Mutex // one message to the admins at a time (codes.go: tellOwn)
 	// codes.go: the master's walk waits for the code since (0: it does not); when a person last typed one here
 	masterCode, codeTyped atomic.Int64
+	found                 foundRefs // what its searches gave lately
 
 	// failover: the last time another address was looked for (sites.go), once in 10 minutes at most
 	failMu sync.Mutex
@@ -103,6 +105,18 @@ func hasTag(tags []string, tag string) bool {
 	return false
 }
 
+// IndexOnly: a search with ctx asks no tracker's site (its viewer has searched too often: watch)
+func IndexOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, indexOnlyKey{}, true)
+}
+
+type indexOnlyKey struct{}
+
+func isIndexOnly(ctx context.Context) bool { o, _ := ctx.Value(indexOnlyKey{}).(bool); return o }
+
+// errTooOften: a viewer over their searches or files for now
+var errTooOften = errors.New("слишком много запросов подряд — подождите немного")
+
 // Search implements source.Source: for ctx's user, with their switch and account.
 func (t *Tracker) Search(ctx context.Context, q source.Query) ([]source.Item, error) {
 	if !t.onFor(ctx) {
@@ -116,10 +130,13 @@ func (t *Tracker) Search(ctx context.Context, q source.Query) ([]source.Item, er
 			return nil, err
 		}
 		indexed = true
-	} else if q.IndexFirst {
+	} else if q.IndexFirst || isIndexOnly(ctx) {
 		rels, indexed = t.fromIndex(ctx, q.Text, q.Categories)
 	}
 	if !indexed {
+		if isIndexOnly(ctx) {
+			return nil, errTooOften
+		}
 		var err error
 		// the viewer waits: a Cloudflare challenge is solved behind, not during this search (Session.Do)
 		if rels, _, err = t.query(withQuick(ctx), q.Text, q.Categories); err != nil {
@@ -127,6 +144,9 @@ func (t *Tracker) Search(ctx context.Context, q source.Query) ([]source.Item, er
 		}
 	}
 	set := expandCats(q.Categories)
+	if t.mayAskCode() {
+		t.noteFound(rels)
+	}
 	flOnly := t.flOnlyFor(ctx)
 	items := make([]source.Item, 0, len(rels))
 	for _, r := range rels {
@@ -235,6 +255,9 @@ func (t *Tracker) fromIndex(ctx context.Context, text string, cats []int) ([]Rel
 	if err != nil {
 		t.log.Warn("index search, searching live", "query", text, "err", err)
 		return nil, false
+	}
+	if isIndexOnly(ctx) {
+		return rels, true
 	}
 	go func() {
 		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
@@ -407,6 +430,18 @@ func (t *Tracker) download(ctx context.Context, ref string) (*Download, error) {
 			return &Download{Magnet: m}, nil
 		}
 	}
+	// not kept here: the site will be asked, which a viewer may only so often (asker) — of a site that may ask for a code
+	// only for a release somebody found
+	if who, ok := ctx.Value(askerKey{}).(asker); ok {
+		if _, _, kept := t.files.Peek(key, t.dlPol); !kept {
+			if err := t.mayFetch(ctx, who, ref); err != nil {
+				if m := t.indexMagnet(ctx, ref); m != "" && !t.private() {
+					return &Download{Magnet: m}, nil
+				}
+				return nil, err
+			}
+		}
+	}
 	data, _, err := t.files.Get(ctx, key, t.dlPol, func(ctx context.Context) ([]byte, error) {
 		if t.health.resting() {
 			return nil, errCaptcha
@@ -444,6 +479,65 @@ func (t *Tracker) download(ctx context.Context, ref string) (*Download, error) {
 		return nil, err
 	}
 	return asDownload(data), nil
+}
+
+// asker: the viewer a file is asked for by (none: the server itself, an admin) — who their requests count for, and
+// whether the link was signed here (the release was found then)
+type asker struct {
+	who    string
+	signed bool
+}
+
+type askerKey struct{}
+
+// fileRate, codeFileRate: files asked of the sites for one viewer; of the sites that may ask for a code
+var (
+	fileRate     = limit.Rate{Burst: 120, Every: 5 * time.Second}
+	codeFileRate = limit.Rate{Burst: 20, Every: 30 * time.Second}
+)
+
+// errNotFound: a release nobody found, on a site that is not asked for such
+var errNotFound = errors.New("раздача не найдена")
+
+func (t *Tracker) mayFetch(ctx context.Context, who asker, ref string) error {
+	rate := &fileRate
+	if t.mayAskCode() {
+		rate = &codeFileRate
+		if !who.signed && !t.found.has(ref) && (t.index == nil || t.index.Title(ctx, t.info.ID, ref) == "") {
+			return errNotFound
+		}
+	}
+	if !rate.Allow(who.who) {
+		return errTooOften
+	}
+	return nil
+}
+
+// foundRefs: the releases the last searches gave, the index's or not (a live one is written there behind, or not at
+// all): foundMax at least, twice that at most
+type foundRefs struct {
+	mu       sync.Mutex
+	now, old map[string]bool
+}
+
+const foundMax = 20000
+
+func (t *Tracker) noteFound(rels []Release) {
+	f := &t.found
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range rels {
+		if f.now == nil || len(f.now) >= foundMax {
+			f.old, f.now = f.now, map[string]bool{}
+		}
+		f.now[r.Ref] = true
+	}
+}
+
+func (f *foundRefs) has(ref string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.now[ref] || f.old[ref]
 }
 
 // asDownload: what the files' cache keeps — a .torrent or a magnet
@@ -683,6 +777,11 @@ type HealthState struct {
 	Kept      int       `json:"kept"`             // of them kept here (taken as viewers searched)
 }
 
+var urlRest = regexp.MustCompile(`(https?://[^/\s"'?#]+)[^\s"']*`)
+
+// noURLs: an error with its addresses cut to the site (the rest is what a viewer searched for)
+func noURLs(s string) string { return urlRest.ReplaceAllString(s, "$1") }
+
 func (h *health) record(err error, d time.Duration, n int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -692,7 +791,7 @@ func (h *health) record(err error, d time.Duration, n int) {
 	if err != nil {
 		h.errors++
 		h.fails++
-		h.lastErr = err.Error()
+		h.lastErr = noURLs(err.Error())
 		h.lastErrAt = time.Now()
 		return
 	}

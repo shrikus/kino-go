@@ -195,6 +195,11 @@ func (m *Module) newCardOrder(ctx context.Context, user string, days int, way, b
 	if ways[way] == "" || !set.ready() {
 		return order{}, errors.New("Этот способ оплаты сейчас не работает.")
 	}
+	done, err := m.turn(ctx, user)
+	if err != nil {
+		return order{}, err
+	}
+	defer done()
 	p, err := m.mayBuy(ctx, user, days)
 	if err != nil {
 		return order{}, err
@@ -321,12 +326,20 @@ func (m *Module) ask(ctx context.Context, till cashier, id, pid string) error {
 }
 
 func (m *Module) oddSum(ctx context.Context, o order, pid string, st paidState) error {
+	n := 0
+	if err := m.db.QueryRowContext(ctx, taken, rollyCharge+pid).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 { // its days were given for the right sum: a part went back since
+		m.log.Warn("RollyPay: a paid order's sum is another now", "order", o.ID, "payment", pid, "kopecks", st.Kopecks)
+		return nil
+	}
 	key := "odd/" + pid
 	if _, ok, err := m.store.KV(ctx, key); ok || err != nil {
 		return err // said once
 	}
 	m.log.Error("RollyPay: paid another sum", "order", o.ID, "payment", pid, "kopecks", st.Kopecks, "currency", st.Currency)
-	telegram.TellAdmins(ctx, fmt.Sprintf("RollyPay: оплата %s пришла на другую сумму: %.2f %s вместо %d RUB (%s). Дни не выданы, проверьте её в кабинете RollyPay.",
+	tellAdmins(ctx, fmt.Sprintf("RollyPay: оплата %s пришла на другую сумму: %.2f %s вместо %d RUB (%s). Дни не выданы, проверьте её в кабинете RollyPay.",
 		pid, float64(st.Kopecks)/100, st.Currency, o.Roubles, o.User))
 	return m.store.SetKV(ctx, key, []byte("1"))
 }
@@ -340,15 +353,15 @@ func (m *Module) cardPaid(ctx context.Context, o order, charge string) error {
 		return err
 	}
 	if !m.exists(o.User) {
-		defer m.mu.Unlock()
 		res, err := m.db.ExecContext(ctx, `INSERT OR IGNORE INTO rent_payments (charge, ord, user, days, stars, payer, name, at, lost, roubles) VALUES (?,?,?,?,0,0,?,?,1,?)`,
 			charge, o.ID, strings.TrimSuffix(o.User, gone)+gone, o.Days, ways[o.Way], now, o.Roubles)
+		m.mu.Unlock() // not held while Telegram is asked
 		if err != nil {
 			return err
 		}
 		if n, _ := res.RowsAffected(); n > 0 {
 			m.log.Error("a payment for nobody", "charge", charge, "user", o.User)
-			telegram.TellAdmins(ctx, fmt.Sprintf("Оплата без получателя: %d ₽ за %s, пользователя больше нет. Вернуть деньги можно в кабинете RollyPay, номер: %s.",
+			tellAdmins(ctx, fmt.Sprintf("Оплата без получателя: %d ₽ за %s, пользователя больше нет. Вернуть деньги можно в кабинете RollyPay, номер: %s.",
 				o.Roubles, o.User, strings.TrimPrefix(charge, rollyCharge)))
 		}
 		return nil
@@ -383,7 +396,7 @@ func (m *Module) cardBack(ctx context.Context, o order, charge, status string) e
 	if status == "chargeback" {
 		what = "Банк отозвал оплату"
 	}
-	telegram.TellAdmins(ctx, fmt.Sprintf("%s в RollyPay: %d ₽, %s, %s. Неиспользованные дни сняты.", what, o.Roubles, o.User, period(o.Days)))
+	tellAdmins(ctx, fmt.Sprintf("%s в RollyPay: %d ₽, %s, %s. Неиспользованные дни сняты.", what, o.Roubles, o.User, period(o.Days)))
 	return nil
 }
 
@@ -399,33 +412,88 @@ func (m *Module) askOpen(ctx context.Context) error {
 	if now.Sub(m.askedOld) > 30*time.Minute {
 		since, m.askedOld = now.Add(-72*time.Hour), now
 	}
-	rows, err := m.db.QueryContext(ctx, `SELECT id, pid FROM rent_orders WHERE paid = 0 AND pid <> '' AND at > ? AND at < ? ORDER BY at DESC LIMIT 100`,
+	list, err := m.pairs(ctx, `SELECT id, pid FROM rent_orders WHERE paid = 0 AND pid <> '' AND at > ? AND at < ? ORDER BY at DESC`,
 		since.Unix(), now.Unix()-60)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	var list [][2]string
-	for rows.Next() {
-		var x [2]string
-		if err := rows.Scan(&x[0], &x[1]); err != nil {
-			return err
-		}
-		list = append(list, x)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	rows.Close()
 	var last error
+	failed := 0 // in a row
 	for _, x := range list {
 		if err := m.ask(ctx, till, x[0], x[1]); err != nil {
 			last = err
+			failed++
+		} else {
+			failed = 0
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || failed >= 10 { // the service is down: the next time
 			break
 		}
 	}
+	return last
+}
+
+func (m *Module) pairs(ctx context.Context, q string, args ...any) (list [][2]string, err error) {
+	rows, err := m.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var x [2]string
+		if err := rows.Scan(&x[0], &x[1]); err != nil {
+			return nil, err
+		}
+		list = append(list, x)
+	}
+	return list, rows.Err()
+}
+
+// sweep: a walk over the paid orders
+type sweep struct {
+	at   time.Time // when it began
+	from string    // the last charge asked about
+	on   bool
+}
+
+const (
+	paidEvery = 12 * time.Hour
+	paidPage  = 10
+)
+
+var paidPause = time.Second // between two questions to the service
+
+// askPaid: the paid orders with days left, twice a day, a page each time: money given back whose callback has not come
+func (m *Module) askPaid(ctx context.Context) error {
+	till, set := m.till()
+	if set.Key == "" {
+		return nil
+	}
+	s := &m.backs // this job's only
+	if !s.on {
+		if time.Since(s.at) < paidEvery {
+			return nil
+		}
+		*s = sweep{at: time.Now(), on: true}
+	}
+	list, err := m.pairs(ctx, `SELECT ord, charge FROM rent_payments WHERE charge > ? AND charge LIKE ? AND refunded = 0 AND lost = 0 AND till > ? ORDER BY charge LIMIT ?`,
+		s.from, rollyCharge+"%", time.Now().Unix(), paidPage)
+	if err != nil {
+		return err
+	}
+	var last error
+	for _, x := range list {
+		if err := m.ask(ctx, till, x[0], strings.TrimPrefix(x[1], rollyCharge)); err != nil {
+			last = err // asked again in the next walk
+		}
+		s.from = x[1]
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(paidPause):
+		}
+	}
+	s.on = len(list) == paidPage
 	return last
 }
 
