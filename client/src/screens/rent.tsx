@@ -267,6 +267,7 @@ export function RentAdminPage({ ask, flash }: Props) {
   const [users, setUsers] = useState<string[]>([])
   const [error, setError] = useState('')
   const [key, setKey] = useState<{ name: string; key: string } | null>(null) // shown once
+  const [showPast, setShowPast] = useState(false) // the ended terms, folded
   const load = () => api.rentAdmin().then((x) => { setA(x); setError('') },
     (e) => setError(e.status === 404 ? 'Модуль аренды выключен в конфиге сервера' : said(e)))
   useEffect(() => {
@@ -360,7 +361,10 @@ export function RentAdminPage({ ask, flash }: Props) {
   const cert = (s: RentServer) => !s.on || !s.cert ? '' : s.cert.error ? ' · ' + s.cert.error
     : ' · сертификат до ' + date(s.cert.until!) + (s.cert.soon ? ' и не продлился сам' : '')
 
-  const free = users.filter((u) => !a.terms.some((t) => t.user === u))
+  // the ones to end soonest first; the ended ones apart, the latest first (kept: they had their try, and their login)
+  const now = a.terms.filter((t) => daysLeft(t.until) > 0).sort((x, y) => x.until - y.until)
+  const past = a.terms.filter((t) => daysLeft(t.until) <= 0).sort((x, y) => y.until - x.until)
+  const free = users.filter((u) => !now.some((t) => t.user === u))
   return (
     <div class="params">
       <div class="params__title">Серверы</div>
@@ -431,11 +435,11 @@ export function RentAdminPage({ ask, flash }: Props) {
             + (p.name ? ' · ' + (back ? 'вернули ' : 'платил ') + p.name : '') + (!back && p.refunded ? ' · позже возвращена' : '')} onClick={() => payment(p)} />
       ))}
       <div class="params__title">У кого аренда</div>
-      {!a.terms.length ? <div class="uadmin__hint muted">Пока ни у кого</div> : a.terms.map((t) => {
-        const left = daysLeft(t.until), on = a.servers.find((s) => s.id === t.server)
+      {!now.length ? <div class="uadmin__hint muted">Сейчас ни у кого</div> : now.map((t) => {
+        const on = a.servers.find((s) => s.id === t.server)
         return (
-          <Param key={t.user} name={t.user} value={left <= 0 ? 'закончилась' : t.trial ? 'тест' : days(left)} tone={tone(t.until, t.trial)}
-            descr={<>{left > 0 ? <Term until={t.until} trial={t.trial} /> : (t.trial ? 'Тест был до ' : 'Была до ') + date(t.until)}{' · видео: ' + t.streams + ', мест: ' + t.ips + (!t.use ? ' · смотрит через свой' : on ? ' · ' + on.name : '')}</>}
+          <Param key={t.user} name={t.user} value={t.trial ? 'тест' : days(daysLeft(t.until))} tone={tone(t.until, t.trial)}
+            descr={<><Term until={t.until} trial={t.trial} />{' · видео: ' + t.streams + ', мест: ' + t.ips + (!t.use ? ' · смотрит через свой' : on ? ' · ' + on.name : '')}</>}
             onClick={() => term(t)} />
         )
       })}
@@ -443,6 +447,13 @@ export function RentAdminPage({ ask, flash }: Props) {
         <Param name="Дать аренду" descr={free.length ? 'Выберите пользователя и срок' : 'У всех уже есть'}
           onClick={() => { if (free.length) pick('Кому', free.map((u) => ({ label: u, value: u })), give) }} />
       ) : null}
+      {past.length ? (
+        <Param name={'Закончилась: ' + past.length} value={showPast ? 'Свернуть' : 'Показать'} descr="Доступа у них нет и мест они не занимают. Нажмите на имя, чтобы выдать новый срок"
+          onClick={() => setShowPast(!showPast)} />
+      ) : null}
+      {showPast ? past.map((t) => (
+        <Param key={'past ' + t.user} name={t.user} value={t.trial ? 'был тест' : 'была аренда'} descr={'До ' + date(t.until)} onClick={() => give(t.user)} />
+      )) : null}
     </div>
   )
 }
