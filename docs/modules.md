@@ -93,13 +93,13 @@ steps were noted only notes them.
 
 ## The master
 
-The master is a kinoapi instance (KinoM API, https://api.kinom.net: kinoapi with our trackers' walk, releases and tracks
-added). A KinoGo reads it through its API (`modules/kinoapi`, `kinoapi/api`) and keeps no copy of the catalog: the
+The master is KinoM API, https://api.kinom.net (`kinoapi` in the code and the config; for people who run a server:
+[database.md](database.md)). A KinoGo reads it through its API (`modules/kinoapi`, `kinoapi/api`) and keeps no copy of the catalog: the
 answers are cached (the cache's `kinoapi` namespace, `api.Card` and `api.Short` policies), the trackers' releases a
 search finds go into the local index, the tracks read go into the `torrserver_*` tables.
 
-- **A key, no anonymous reads.** The server goes with its own API key (`kino_live_…`, made by a kinoapi admin in
-  «Управление ключами»; `X-API-Key`). Settings → Администрирование → Мастер-база, or the config's `kinoapi` section.
+- **A key, no anonymous reads.** The server goes with its own API key (`kino_live_…`, made by an admin there and marked
+  «Сервер KinoGo»; `X-API-Key`). Settings → Администрирование → Мастер-база, or the config's `kinoapi` section.
 - **The catalog** (`kinodb`): `/titles/by/{tmdb|kinopoisk}/…` with its credits, seasons and episodes, skip markers,
   `/titles/search`, `/people`, `/releases/calendar`, `/tv/{id}/schedule` — laid into the client's shapes
   (`kinodb.Card`, `TitlePage`). A title is the client's by TMDB id, or "kp-<id>" when Kinopoisk alone knows it.

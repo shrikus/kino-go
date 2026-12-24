@@ -88,5 +88,5 @@ systemctl enable -q kino
 systemctl restart kino
 sleep 2
 systemctl is-active --quiet kino && echo "KinoGo $(/opt/kino/kino version 2>/dev/null || true) runs: http://$(hostname -I | awk '{print $1}'):9118"
-echo "Open it from your home network, set a password, then Settings -> Master database (kinoapi's address and this server's"
-echo "API key, made in kinoapi), Settings -> TorrServer and Settings -> Trackers."
+echo "Open it from your home network, set a password, then Settings -> Master database (https://api.kinom.net and this"
+echo "server's key), Settings -> TorrServer and Settings -> Trackers."

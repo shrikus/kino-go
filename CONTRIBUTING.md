@@ -13,4 +13,4 @@
 - **No secrets:** no logins, keys or addresses of your own network in code, tests or docs — they belong in the config
   or in Settings. Enable the commit hook with `git config core.hooksPath .githooks`.
 - **Trackers:** requests go through KinoGo's `Session` (a browser User-Agent, limited concurrency). A KinoGo
-  walks no tracker's catalog: the master (kinoapi) does. Never hit trackers with curl or Go's default client.
+  walks no tracker's catalog: the master (api.kinom.net) does. Never hit trackers with curl or Go's default client.
