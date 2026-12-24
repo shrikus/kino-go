@@ -16,6 +16,7 @@ import (
 
 	"kino-go/core"
 	"kino-go/core/cache"
+	"kino-go/modules/kinoapi/api"
 	"kino-go/modules/kinodb"
 )
 
@@ -236,36 +237,28 @@ func (m *Module) handleNext(w http.ResponseWriter, r *http.Request) {
 	}
 	out := map[string]next{}
 	var mu sync.Mutex
-	sem := make(chan struct{}, 4)
-	var wg sync.WaitGroup
-	for _, id := range ids {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(id string) {
-			defer func() { <-sem; wg.Done() }()
-			var d struct {
-				Status string `json:"status"`
-				Next   *struct {
-					AirDate string `json:"air_date"`
-					Season  int    `json:"season_number"`
-					Episode int    `json:"episode_number"`
-				} `json:"next_episode_to_air"`
-			}
-			if m.call(r.Context(), "tv/"+id, nil, &d) != nil {
-				return
-			}
-			n := next{Ended: d.Status == "Ended" || d.Status == "Canceled"}
-			if d.Next != nil && d.Next.AirDate != "" {
-				n = next{Date: d.Next.AirDate, S: d.Next.Season, E: d.Next.Episode}
-			}
-			if n != (next{}) {
-				mu.Lock()
-				out[id] = n
-				mu.Unlock()
-			}
-		}(id)
-	}
-	wg.Wait()
+	api.Waves(len(ids), func(i int) {
+		var d struct {
+			Status string `json:"status"`
+			Next   *struct {
+				AirDate string `json:"air_date"`
+				Season  int    `json:"season_number"`
+				Episode int    `json:"episode_number"`
+			} `json:"next_episode_to_air"`
+		}
+		if m.call(r.Context(), "tv/"+ids[i], nil, &d) != nil {
+			return
+		}
+		n := next{Ended: d.Status == "Ended" || d.Status == "Canceled"}
+		if d.Next != nil && d.Next.AirDate != "" {
+			n = next{Date: d.Next.AirDate, S: d.Next.Season, E: d.Next.Episode}
+		}
+		if n != (next{}) {
+			mu.Lock()
+			out[ids[i]] = n
+			mu.Unlock()
+		}
+	})
 	core.WriteJSON(w, 200, out)
 }
 
@@ -274,6 +267,14 @@ func (m *Module) handleCard(w http.ResponseWriter, r *http.Request) {
 	if (kind != "movie" && kind != "tv") || !idRe.MatchString(id) {
 		http.NotFound(w, r)
 		return
+	}
+	if r.Header.Get("X-KinoGo-Ahead") != "" {
+		if m.ahead.Add(1) > aheadMax || !api.Spare() {
+			m.ahead.Add(-1)
+			core.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "busy"})
+			return
+		}
+		defer m.ahead.Add(-1)
 	}
 	ctx := r.Context()
 	tid, _ := strconv.Atoi(id)
@@ -327,6 +328,11 @@ func (c *Card) withKinoDBPeople(actors, makers []kinodb.Person) {
 		}
 	}
 }
+
+// aheadMax: the cards asked ahead of a viewer (a poster dwelt on, the client's ahead.ts) built at once, of all the
+// viewers; one more is refused without a word to the master, and so is any while the key's limit is half
+// taken (api.Spare) — it is a guess, the room is for the cards really opened
+const aheadMax = 2
 
 // errBadCard: TMDB answered a title with something not a card (its own fault, not TMDB's being down)
 var errBadCard = errors.New("bad answer")
@@ -603,7 +609,7 @@ func (m *Module) handleSeason(w http.ResponseWriter, r *http.Request) {
 }
 
 var imgSizes = map[string]bool{"w92": true, "w154": true, "w185": true, "w300": true, "w342": true, "w500": true,
-	"w780": true, "w1280": true, "original": true}
+	"w780": true, "w1280": true, "w1920_and_h1080_bestv2": true, "original": true}
 
 // imgFile: a picture's name as TMDB has them — nothing that would make one picture many (a «?n=1» after it)
 var imgFile = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}\.(jpg|jpeg|png|svg|webp)$`)

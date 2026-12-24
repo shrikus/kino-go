@@ -751,11 +751,6 @@ func Works(ctx context.Context, tmdb int) (PersonCard, []Work, bool) {
 			Place string `json:"place_of_birth"`
 		} `json:"data"`
 	}
-	if api.Get(ctx, "/people/"+strconv.Itoa(tmdb), nil, api.Card, &p) != nil {
-		return PersonCard{}, nil, false
-	}
-	card := PersonCard{Name: first(p.Data.Ru, p.Data.En), Photo: TMDBPath(img(p.Data.Photo)), Birth: p.Data.Birth,
-		En: strings.TrimSpace(p.Data.En), Died: p.Data.Died, Place: strings.TrimSpace(p.Data.Place)}
 	var f struct {
 		Data []struct {
 			apiTitle
@@ -765,7 +760,18 @@ func Works(ctx context.Context, tmdb int) (PersonCard, []Work, bool) {
 			} `json:"credit"`
 		} `json:"data"`
 	}
-	if api.Get(ctx, "/people/"+strconv.Itoa(tmdb)+"/filmography", url.Values{"limit": {"500"}}, api.Card, &f) != nil {
+	// the person and the works at once (one trip to the master)
+	works := make(chan error, 1)
+	go func() {
+		works <- api.Get(ctx, "/people/"+strconv.Itoa(tmdb)+"/filmography", url.Values{"limit": {"500"}}, api.Card, &f)
+	}()
+	perr, ferr := api.Get(ctx, "/people/"+strconv.Itoa(tmdb), nil, api.Card, &p), <-works
+	if perr != nil {
+		return PersonCard{}, nil, false
+	}
+	card := PersonCard{Name: first(p.Data.Ru, p.Data.En), Photo: TMDBPath(img(p.Data.Photo)), Birth: p.Data.Birth,
+		En: strings.TrimSpace(p.Data.En), Died: p.Data.Died, Place: strings.TrimSpace(p.Data.Place)}
+	if ferr != nil {
 		return card, nil, true
 	}
 	out := []Work{}
@@ -837,7 +843,7 @@ func Pictures(ctx context.Context, kind string, ids []int, tmdbCard bool) map[in
 	return out
 }
 
-// PicturesFetch: Pictures, the titles the server does not hold yet asked of the master (8 at a time, for 3 s at most)
+// PicturesFetch: Pictures, the titles the server does not hold yet asked of the master (3 s at most)
 // — a list shows the card's picture from its first showing, not Kinopoisk's until somebody opens the card
 func PicturesFetch(ctx context.Context, kind string, ids []int) map[int]Picture {
 	out := Pictures(ctx, kind, ids, false)
@@ -858,30 +864,20 @@ func PicturesFetch(ctx context.Context, kind string, ids []int) map[int]Picture 
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var mu sync.Mutex
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 8)
-	for _, id := range miss {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-			case <-ctx.Done():
-				return
-			}
-			defer func() { <-sem }()
-			t, ok := title(ctx, ref{kind: kind, tmdb: id})
-			if !ok || t.Type != kind {
-				return
-			}
-			if p := TMDBPath(img(t.Images.Poster)); p != "" {
-				mu.Lock()
-				out[id] = Picture{Poster: p, Backdrop: TMDBPath(img(t.Images.Backdrop))}
-				mu.Unlock()
-			}
-		}()
-	}
-	wg.Wait()
+	api.Waves(len(miss), func(i int) {
+		if ctx.Err() != nil {
+			return
+		}
+		t, ok := title(ctx, ref{kind: kind, tmdb: miss[i]})
+		if !ok || t.Type != kind {
+			return
+		}
+		if p := TMDBPath(img(t.Images.Poster)); p != "" {
+			mu.Lock()
+			out[miss[i]] = Picture{Poster: p, Backdrop: TMDBPath(img(t.Images.Backdrop))}
+			mu.Unlock()
+		}
+	})
 	return out
 }
 

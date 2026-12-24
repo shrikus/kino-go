@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"kino-go/core"
@@ -38,6 +39,7 @@ type Module struct {
 	img    *cache.Namespace
 	kpImg  *cache.Namespace // Kinopoisk's pictures (pictures.go)
 	hc     *http.Client
+	ahead  atomic.Int32 // the cards being built ahead of a viewer (aheadMax)
 	store  *core.Store
 	apiPol cache.Policy
 	imgPol cache.Policy

@@ -38,6 +38,21 @@ func batched(path string) bool {
 	return false
 }
 
+// waveMax: two batches — the master works on no more of a caller's at once
+const waveMax = 2 * batchMax
+
+// Waves: do(0) … do(n-1), each a read of the master, in waves that go as full batches. A few at a time, the next as one
+// ends, sent every read by itself: 100 titles took 22 requests instead of 5
+func Waves(n int, do func(i int)) {
+	for from := 0; from < n; from += waveMax {
+		var wg sync.WaitGroup
+		for i := from; i < min(from+waveMax, n); i++ {
+			wg.Go(func() { do(i) })
+		}
+		wg.Wait()
+	}
+}
+
 // reply: an answer of the master, or why there is none
 type reply struct {
 	status int

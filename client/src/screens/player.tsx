@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { onBackup, streamCheck, streamRequest, torr, torrentLink, videoSrc } from '../torr'
 import type { HeadInfo, MseSession } from '../mse/session'
 import { tvShell } from '../shell'
-import { api, ApiError, img, sized, sizeText, type Card, type Markers, type TorrentFile, type TorrentStat, type Track, type Tracks } from '../api'
+import { api, ApiError, backdropSize, img, sizeText, type Card, type Markers, type TorrentFile, type TorrentStat, type Track, type Tracks } from '../api'
 import { isBackKey, pushBack } from '../nav'
 import { copyText, externalName, openExternal, type External } from '../external'
 import { back, go, top, type Launch } from '../router'
@@ -1432,7 +1432,7 @@ function Launcher({ item, release, where, phase, progress, stat, speeds, error, 
     <div class="launch">
       <button class="backbtn launch__back" title="Назад" onClick={onLeave}><IconArrowBack /></button>
       {/* shown once loaded, faded in once (not dark while it loads, then a flash) */}
-      {item.backdrop ? <img class="launch__bg" src={img(sized('backdrop', 'w1280'), item.backdrop)} alt=""
+      {item.backdrop ? <img class="launch__bg" src={img(backdropSize(), item.backdrop)} alt=""
         onLoad={(e) => e.currentTarget.classList.add('launch__bg--on')} /> : null}
       <div class="launch__shade" />
       {/* the files over the whole screen, in place of the logo and the progress */}

@@ -227,9 +227,19 @@ func (m *Module) handlePerson(w http.ResponseWriter, r *http.Request) {
 	}
 	// the acting and directing from KinoDB (Russian names and roles, the titles it has their credits of), the rest and
 	// what it lacks from TMDB; TMDB down — KinoDB's alone, without the biography
-	card, kworks, kok := kinodb.Works(r.Context(), id)
+	// — both asked at once: one after the other the page opened twice as long
+	var card kinodb.PersonCard
+	var kworks []kinodb.Work
+	var kok bool
+	fromDB := make(chan struct{})
+	go func() {
+		defer close(fromDB)
+		card, kworks, kok = kinodb.Works(r.Context(), id)
+	}()
 	var d personDetails
-	if err := m.call(r.Context(), "person/"+strconv.Itoa(id), url.Values{"append_to_response": {"movie_credits,tv_credits"}}, &d); err != nil {
+	err = m.call(r.Context(), "person/"+strconv.Itoa(id), url.Values{"append_to_response": {"movie_credits,tv_credits"}}, &d)
+	<-fromDB
+	if err != nil {
 		if !kok || len(kworks) == 0 {
 			core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": clientErr(err)})
 			return

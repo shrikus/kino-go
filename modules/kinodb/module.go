@@ -221,27 +221,15 @@ func (m *Module) handleCalendar(w http.ResponseWriter, r *http.Request) {
 	known := r.URL.Query().Get("known") == "1"
 	type job struct {
 		day, kind string
-		n         int
 	}
 	var jobs []job
 	for d := 0; d <= days; d++ {
 		for _, k := range kinds {
-			jobs = append(jobs, job{time.Now().AddDate(0, 0, d).Format("2006-01-02"), k, len(jobs)})
+			jobs = append(jobs, job{time.Now().AddDate(0, 0, d).Format("2006-01-02"), k})
 		}
 	}
 	got := make([][]map[string]any, len(jobs))
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 4)
-	for _, j := range jobs {
-		wg.Add(1)
-		go func(j job) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			got[j.n] = calendarDay(ctx, j.day, j.kind)
-		}(j)
-	}
-	wg.Wait()
+	api.Waves(len(jobs), func(i int) { got[i] = calendarDay(ctx, jobs[i].day, jobs[i].kind) })
 	out := []map[string]any{}
 	for d := 0; d < len(got); {
 		// a day: its kinds together, the most voted first
@@ -288,53 +276,64 @@ func seriesRef(id string) ref {
 func (m *Module) handleNext(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	out := map[string]nextEp{}
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 6)
+	type series struct {
+		id string
+		ref
+	}
+	var list []series
 	for n, id := range strings.Split(r.URL.Query().Get("ids"), ",") {
 		id = strings.TrimSpace(id)
-		s := seriesRef(id)
-		if id == "" || n >= 100 || !s.ok() {
-			continue
+		if s := seriesRef(id); id != "" && n < 100 && s.ok() {
+			list = append(list, series{id, s})
 		}
-		wg.Add(1)
-		go func(id string, s ref) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			t, ok := title(ctx, s)
-			if !ok || t.Type != "tv" {
-				return
-			}
-			var e nextEp
-			if t.ID.TMDB > 0 {
-				var res struct {
-					Data []struct {
-						S      int    `json:"season_number"`
-						E      int    `json:"episode_number"`
-						NameRu string `json:"name_ru"`
-						NameEn string `json:"name_en"`
-						Date   string `json:"air_date"`
-					} `json:"data"`
-				}
-				if api.Get(ctx, "/tv/"+strconv.Itoa(t.ID.TMDB)+"/schedule", nil, api.Schedule, &res) == nil && len(res.Data) > 0 {
-					x := res.Data[0]
-					e = nextEp{Date: x.Date, S: x.S, E: x.E, Name: first(x.NameRu, x.NameEn)}
-				}
-			}
-			if e.Date == "" && (t.Release.Status == "Ended" || t.Release.Status == "Canceled") {
-				e.Ended = true
-			}
-			if e.Date != "" || e.Ended {
-				mu.Lock()
-				out[id] = e
-				mu.Unlock()
-			}
-		}(id, s)
 	}
-	wg.Wait()
+	out := map[string]nextEp{}
+	var mu sync.Mutex
+	api.Waves(len(list), func(i int) {
+		s := list[i]
+		var ahead chan nextEp // TMDB's id is known: the schedule is asked together with the title
+		if s.tmdb > 0 {
+			ahead = make(chan nextEp, 1)
+			go func() { ahead <- scheduled(ctx, s.tmdb) }()
+		}
+		t, ok := title(ctx, s.ref)
+		if !ok || t.Type != "tv" {
+			return
+		}
+		var e nextEp
+		if ahead != nil {
+			e = <-ahead
+		} else if t.ID.TMDB > 0 {
+			e = scheduled(ctx, t.ID.TMDB)
+		}
+		if e.Date == "" && (t.Release.Status == "Ended" || t.Release.Status == "Canceled") {
+			e.Ended = true
+		}
+		if e.Date != "" || e.Ended {
+			mu.Lock()
+			out[s.id] = e
+			mu.Unlock()
+		}
+	})
 	core.WriteJSON(w, 200, out)
+}
+
+// scheduled: a series' next episode by the master's schedule (none — the zero one)
+func scheduled(ctx context.Context, tmdb int) nextEp {
+	var res struct {
+		Data []struct {
+			S      int    `json:"season_number"`
+			E      int    `json:"episode_number"`
+			NameRu string `json:"name_ru"`
+			NameEn string `json:"name_en"`
+			Date   string `json:"air_date"`
+		} `json:"data"`
+	}
+	if api.Get(ctx, "/tv/"+strconv.Itoa(tmdb)+"/schedule", nil, api.Schedule, &res) != nil || len(res.Data) == 0 {
+		return nextEp{}
+	}
+	x := res.Data[0]
+	return nextEp{Date: x.Date, S: x.S, E: x.E, Name: first(x.NameRu, x.NameEn)}
 }
 
 // --- the skip markers

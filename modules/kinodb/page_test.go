@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -55,5 +56,40 @@ func TestPageAtOnce(t *testing.T) {
 	}
 	if took >= 2*slow {
 		t.Fatalf("asked one after another: %v", took)
+	}
+}
+
+// TestPicturesInBatches: a list of 100 titles nobody has opened takes a few full batches, not a request for every
+// title or two (an ordinary key has 8 requests a second)
+func TestPicturesInBatches(t *testing.T) {
+	var calls atomic.Int32
+	together := apitest.Batch(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"data":{"type":"movie","id":{"tmdb":5},"title":{"ru":"Фильм"},"images":{"poster":"https://image.tmdb.org/t/p/original/a.jpg"}}}`))
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		together.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	db, err := core.OpenDB(filepath.Join(t.TempDir(), "kino.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	c, err := cache.New(db, t.TempDir(), cache.Config{}, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.Set(srv.URL, "TOKEN", c.Namespace("kinoapi"))
+	defer api.Set("", "", nil)
+	ids := make([]int, 100)
+	for i := range ids {
+		ids[i] = i + 1
+	}
+	if got := PicturesFetch(context.Background(), "movie", ids); len(got) != 100 {
+		t.Fatalf("%d pictures", len(got))
+	}
+	if n := calls.Load(); n > 7 {
+		t.Fatalf("%d requests for 100 titles", n)
 	}
 }

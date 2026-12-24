@@ -2,7 +2,7 @@ import { useRatings, votes, type Ratings } from '../ratings'
 import { PersonTile } from './lists'
 import { Reactions } from '../ui/reactions'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { api, catalogOf, fillCard, img, posterSize, rowPoster, sized, type Card as CardT, type Episode, type Fact, type Item, type KPInfo, type Money, type Release, type Season, type WatchResult } from '../api'
+import { api, backdropSize, catalogOf, fillCard, img, posterSize, rowPoster, type Card as CardT, type Episode, type Fact, type Item, type KPInfo, type Money, type Release, type Season, type WatchResult } from '../api'
 import { enterScreen, focus, focused } from '../nav'
 import { cardDim, isTV } from '../platform'
 import { go } from '../router'
@@ -570,7 +570,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
       <Behind>
         {/* no brighter than 20% on average at the full shade (a sunny frame washed the text out), up to as it is at
             none (Settings → Затемнение в карточке): dimTo, once it is loaded */}
-        {backdrop ? <img class="card__bg" src={img(sized('backdrop', 'w1280'), backdrop)} alt=""
+        {backdrop ? <img class="card__bg" src={img(backdropSize(), backdrop)} alt=""
           onLoad={(e) => dimTo(e.currentTarget, 1 - 0.8 * cardDim())} /> : null}
         {trailer ? <TrailerBg id={trailer} tall={trailerTall} show={trailerShow} sound={!!settings.get().cardTrailerSound} onPlay={() => setTrailerPlays(true)} /> : null}
         <div class={'card__shade' + (deep ? ' card__shade--deep' : '')} />

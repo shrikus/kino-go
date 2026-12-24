@@ -3,6 +3,7 @@ import { type RefObject } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { img, rowPoster, sized, type Fact, type Item } from '../api'
 import { enterModal, ensureFocus, focus, focused, pushBack } from '../nav'
+import { ahead } from '../ahead'
 import { isTV } from '../platform'
 import { go } from '../router'
 import { Layered } from './layer'
@@ -32,7 +33,7 @@ export function Poster({ item, onFocus, wide, note, onMenu, late, autofocus }: {
         e.preventDefault()
         open(item)
       }}
-      onClick={() => go({ name: 'card', item })} onFocus={() => onFocus && onFocus(item)}>
+      onClick={() => go({ name: 'card', item })} onFocus={() => { ahead(item); if (onFocus) onFocus(item) }}>
       <div class="poster__img">
         {src ? <img src={src} decoding="async" alt="" {...(late ? { fetchpriority: 'low' } : {})} /> : null}
         {/* the placeholder: seen when there is no picture, or it did not load (imgFallback hides it then) */}

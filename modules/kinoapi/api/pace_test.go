@@ -120,3 +120,26 @@ func TestRefusedForLong(t *testing.T) {
 		t.Errorf("a key that may not: %v", err)
 	}
 }
+
+// a request ahead of a viewer goes only while less than half of the limit is taken; with no limit always
+func TestPaceSpare(t *testing.T) {
+	p := &pace{}
+	take := func(n int) {
+		for range n {
+			p.wait(context.Background())
+		}
+	}
+	take(20)
+	if !p.spare() {
+		t.Error("no limit: refused")
+	}
+	p = &pace{limit: 8}
+	take(3)
+	if !p.spare() {
+		t.Error("3 of 8 taken: refused")
+	}
+	take(1)
+	if p.spare() {
+		t.Error("4 of 8 taken: let through")
+	}
+}

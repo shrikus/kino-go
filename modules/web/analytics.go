@@ -66,13 +66,18 @@ const scrub = `<script>(function(){try{var q=new URLSearchParams(location.search
 	`window.KG_PAIR=q.get('pair');q.delete('pair');var s=q.toString();` +
 	`history.replaceState(history.state,'',location.pathname+(s?'?'+s:'')+location.hash)}catch(e){}})();</script>`
 
+// afterLoad: a function called 2 s after the page has loaded — the counters' own scripts come then, not in the way of
+// the first screen (a third of its time on a TV); what is counted before waits in their queues
+const afterLoad = `(function(f){var g=function(){setTimeout(f,2000)};` +
+	`if(document.readyState==='complete')g();else addEventListener('load',g)})`
+
 // snippet: the code put before </head> ("" — nothing)
 func (a Analytics) snippet() string {
 	var b strings.Builder
 	if a.Google != "" && googleID.MatchString(a.Google) {
 		id := html.EscapeString(a.Google)
-		b.WriteString(`<script async src="https://www.googletagmanager.com/gtag/js?id=` + id + `"></script>`)
-		b.WriteString(`<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}` +
+		b.WriteString(`<script>` + afterLoad + `(function(){var s=document.createElement('script');s.async=1;` +
+			`s.src='https://www.googletagmanager.com/gtag/js?id=` + id + `';document.head.appendChild(s)});window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}` +
 			`gtag('js',new Date());gtag('config','` + id + `',{page_location:location.origin+location.pathname+location.search});</script>`)
 	}
 	if a.Yandex != "" && yandexID.MatchString(a.Yandex) {
@@ -82,7 +87,7 @@ func (a Analytics) snippet() string {
 		}
 		b.WriteString(`<script>(function(m,e,t,r,i,k,a){m[i]=m[i]||function(){(m[i].a=m[i].a||[]).push(arguments)};` +
 			`m[i].l=1*new Date();for(var j=0;j<document.scripts.length;j++){if(document.scripts[j].src===r){return;}}` +
-			`k=e.createElement(t),a=e.getElementsByTagName(t)[0],k.async=1,k.src=r,a.parentNode.insertBefore(k,a)})` +
+			`k=e.createElement(t),a=e.getElementsByTagName(t)[0],k.async=1,k.src=r;` + afterLoad + `(function(){a.parentNode.insertBefore(k,a)})})` +
 			`(window,document,"script","https://mc.yandex.ru/metrika/tag.js","ym");` +
 			`window.KG_YM=` + a.Yandex + `;ym(` + a.Yandex + `,"init",{clickmap:true,trackLinks:true,accurateTrackBounce:true` + webvisor + `});</script>`)
 	}

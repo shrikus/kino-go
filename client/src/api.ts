@@ -490,7 +490,8 @@ const memo = new Map<string, { p: Promise<unknown>; at: number }>()
 const memoLife = 30 * 60_000
 const memoMax = 400
 
-export function clearMemo() { memo.clear() }
+let memoOf = 0 // whose answers: another number after each clearMemo
+export function clearMemo() { memo.clear(); memoOf++ }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   // a state change says it is our page's own (the server takes an old browser's Origin null by it)
@@ -525,6 +526,23 @@ function get<T>(url: string, cache = true): Promise<T> {
     p.catch(() => { if (memo.get(url) === e) memo.delete(url) })
   }
   return p
+}
+
+// getAhead: an answer asked before the viewer does (ahead.ts), kept for get() once it is in — a busy server refuses
+// such a request, and a refusal must not reach the screen that asks in earnest meanwhile
+async function getAhead<T>(url: string): Promise<T> {
+  const hit = memo.get(url)
+  if (hit && Date.now() - hit.at < memoLife) return hit.p as Promise<T>
+  const user = memoOf
+  const r = await request<T>(url, { headers: { 'X-KinoGo-Ahead': '1' } })
+  if (user === memoOf && !memo.has(url)) memo.set(url, { p: Promise.resolve(r), at: Date.now() })
+  return r
+}
+
+function cardURL(type: Kind, id: ItemId) {
+  const c = catalogOf(id)
+  // ?v: another catalog's card changes its shape now and then (v2: people with photos) — a browser keeps the old an hour
+  return c ? `${c.base}/card/${c.id}?v=2` : `/m/tmdb/card/${type}/${id}`
 }
 
 const q = encodeURIComponent
@@ -743,11 +761,8 @@ export const api = {
   persons: (page: number) => get<{ persons: Person[]; more: boolean; pages?: number }>(`/m/tmdb/persons?page=${page}`),
   person: (id: number) => get<PersonPage>(`/m/tmdb/person/${id}`),
   genres: () => get<Record<Kind, Genre[]>>('/m/tmdb/genres'),
-  card(type: Kind, id: ItemId) {
-    const c = catalogOf(id)
-    // ?v: another catalog's card changes its shape now and then (v2: people with photos) — a browser keeps the old an hour
-    return get<Card>(c ? `${c.base}/card/${c.id}?v=2` : `/m/tmdb/card/${type}/${id}`)
-  },
+  card: (type: Kind, id: ItemId) => get<Card>(cardURL(type, id)),
+  cardAhead: (type: Kind, id: ItemId) => getAhead<Card>(cardURL(type, id)),
   // probeWalk: the server's tracks walk through the owner's TorrServer (an admin's): its settings and where it stands
   probeWalk: () => get<ProbeWalk>('/m/torrserver/probewalk', false),
   setProbeWalk: (s: Partial<ProbeWalk['settings']>) => post<ProbeWalk>('/m/torrserver/probewalk', s),
@@ -972,6 +987,13 @@ export function sized(kind: keyof typeof ladders, base: string): string {
 export function posterSize(h: number): string {
   const px = h * (window.devicePixelRatio || 1)
   return sized('poster', px <= 513 ? 'w342' : px <= 750 ? 'w500' : px <= 1170 ? 'w780' : 'original')
+}
+
+// backdropSize: a frame over the whole screen — on one no wider than 1920 pixels TMDB's cut to it, not the original (up
+// to 4K: a longer load and a TV's long decode of what it cannot show)
+export function backdropSize(): string {
+  const s = sized('backdrop', 'w1280')
+  return s === 'original' && Math.max(window.innerWidth, window.innerHeight) * (window.devicePixelRatio || 1) <= 1920 ? 'w1920_and_h1080_bestv2' : s
 }
 
 // rowPoster: the size of a row's poster (the card's first picture reuses it: it is already loaded). On a TV w185 at the
