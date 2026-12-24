@@ -1,16 +1,18 @@
-# Contributing
+# Как предложить изменения
 
-- Branch off `main`, open a pull request into `main`. CI runs `gofmt`, `go vet`, `go test` and the client build.
-- **New features go into modules** where possible (see [docs/modules.md](docs/modules.md)): the core stays small.
-- **Language:** code comments, commit messages, this file and `docs/modules.md` are in English. What viewers and
-  admins read is in Russian: the UI, README, release notes and the user docs in `docs/` and `tizen/`.
-- **Commits:** the subject says what changed, the body why and how it was checked. No AI co-author trailers.
-- **Tests:** tracker page parsing is tested on saved pages, release title parsing in `modules/rank`. A new tracker
-  driver comes with a test. Saved tracker pages are not part of the public repository (they are the sites' own,
-  with their users' names); tests that need them skip when they are missing. Take them through the tracker's own
-  session, as an admin: `GET /m/trackers/<id>/page?path=<path>&q=<query>` (or a `POST` there
-  with `{"post": "<form>", "from": "<page>"}` for what a page's script posts), gzip them into `modules/trackers/testdata/<name>.html.gz`.
-- **No secrets:** no logins, keys or addresses of your own network in code, tests or docs — they belong in the config
-  or in Settings. Enable the commit hook with `git config core.hooksPath .githooks`.
-- **Trackers:** requests go through KinoGo's `Session` (a browser User-Agent, limited concurrency). A KinoGo
-  walks no tracker's catalog: the master (api.kinom.net) does. Never hit trackers with curl or Go's default client.
+- Сделайте ветку от `main` и откройте pull request в `main`. CI проверит `gofmt`, `go vet`, `go test` и сборку клиента.
+- **Новое — по возможности в модули** (см. [docs/modules.md](docs/modules.md)): ядро остаётся маленьким.
+- **Язык:** интерфейс, README, заметки к релизам и вся документация, включая этот файл и `docs/modules.md`, — на
+  русском. Комментарии в коде и описания коммитов — на английском.
+- **Коммиты:** в заголовке — что изменилось, в тексте — почему и как проверено. Без строк о соавторстве ИИ.
+- **Тесты:** разбор страниц трекеров проверяется на сохранённых страницах, разбор названий раздач — в `modules/rank`.
+  Новый драйвер трекера приходит вместе с тестом. Сохранённых страниц в публичном репозитории нет: они принадлежат сайтам, и в
+  них имена их пользователей. Тесты, которым они нужны, без них пропускаются. Страницу берут через сессию самого
+  трекера, администратором: `GET /m/trackers/<id>/page?path=<путь>&q=<запрос>` (или туда же `POST` с
+  `{"post": "<форма>", "from": "<страница>"}` — для того, что отправляет скрипт страницы), сжимают gzip и кладут в
+  `modules/trackers/testdata/<имя>.html.gz`.
+- **Никаких секретов:** логинов, ключей и адресов своей сети не должно быть в коде, тестах и документации, их место — в
+  конфиге или в Настройках. Включите проверку коммитов: `git config core.hooksPath .githooks`.
+- **Трекеры:** запросы идут через `Session` KinoGo (User-Agent браузера, ограничение одновременных запросов). Каталоги
+  трекеров KinoGo не обходит, это делает мастер-база (api.kinom.net). Не обращайтесь к трекерам через curl или
+  стандартный клиент Go.

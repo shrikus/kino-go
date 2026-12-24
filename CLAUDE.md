@@ -51,9 +51,9 @@ Docs: [README.md](README.md), installation — [docs/install.md](docs/install.md
 
 ## Working rules
 
-- **Talk to the user in Russian.** What viewers and admins read — **Russian**: the UI, README, release notes, the
-  user docs (`docs/install.md`, `config.md`, `users.md`, `concepts.md`, `android.md`, `tizen/README.md`). What
-  developers read — **English**: code comments, commit messages, CONTRIBUTING, `docs/modules.md`, agent memory.
+- **Talk to the user in Russian.** What viewers and admins read — **Russian**: the UI, README, release notes and
+  all the docs (`docs/`, `tizen/README.md`, CONTRIBUTING, `docs/modules.md` too: the maintainer reads no English).
+  **English**: code comments, commit messages, `CLAUDE.md`, agent memory.
 - **No** AI `Co-Authored-By` trailer and no mention of AI in commits. The `.githooks/commit-msg` hook cuts them
   (`git config core.hooksPath .githooks`).
 - Clarifications — in plain text, no popup questions.

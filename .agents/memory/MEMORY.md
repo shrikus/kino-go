@@ -2,7 +2,7 @@
 
 Index of the agent's working memory. One line per entry.
 
-- [Language conventions](language-conventions.md) — chat, UI, user docs and release notes in Russian; code, commits, developer docs and memory in English
+- [Language conventions](language-conventions.md) — chat, UI, user docs and release notes in Russian; all docs in Russian too; code, commits and memory in English
 - [Commit no co-author](commit-no-coauthor.md) — never add an AI co-author trailer to commits
 - [No popup questions](no-popup-questions.md) — clarify in plain text, no popup dialogs
 - [Project origin](project-origin.md) — why KinoGo exists: an own modular Go server instead of a patched Lampa/Jackett stack

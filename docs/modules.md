@@ -1,12 +1,12 @@
-# Modules
+# Модули
 
-KinoGo's core (`core/`) is almost empty: config, log, storage (SQLite), cache, HTTP, background jobs, login.
-Everything else is a module in `modules/`: the master (`kinoapi`, over `kinoapi/api`, its HTTP client), the
-catalog (`kinodb`, from the master's API), TMDB's lists through the master and the pictures fetched by the server itself (`tmdb`), trackers (`trackers`), release
-scoring (`rank`), "Watch" (`watch`), TorrServer (`torrserver`), TorrServers lent to users (`rent`), live TV (`iptv`), `radio`, `reactions`, the web
-client (`web`). A module is compiled into the binary and registers itself.
+Ядро KinoGo (`core/`) почти пустое: конфиг, журнал, хранилище (SQLite), кеш, HTTP, фоновые задачи, вход. Всё остальное —
+модули в `modules/`: мастер-база (`kinoapi`, её HTTP-клиент — `kinoapi/api`), каталог (`kinodb`, из API мастер-базы),
+подборки TMDB через мастер-базу и картинки, которые сервер качает сам (`tmdb`), трекеры (`trackers`), оценка раздач
+(`rank`), «Смотреть» (`watch`), TorrServer (`torrserver`), аренда TorrServer пользователям (`rent`), ТВ (`iptv`),
+`radio`, `reactions`, веб-клиент (`web`). Модуль собирается вместе с программой и регистрирует себя сам.
 
-## A module
+## Модуль
 
 ```go
 package mymodule
@@ -41,37 +41,36 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 }
 ```
 
-The module is on once it is built in, its section optional: `"modules": {"mymodule": {"greeting": "hi"}}`;
-`"enabled": false` in it switches it off. An error in `Init`
-switches off only this module; the server keeps running.
+Собранный модуль сразу включён, его раздел в конфиге необязателен: `"modules": {"mymodule": {"greeting": "hi"}}`.
+`"enabled": false` в этом разделе выключает модуль. Ошибка в `Init` выключает только этот модуль, сервер работает дальше.
 
-What `core.Host` gives:
+Что даёт `core.Host`:
 
 | | |
 |---|---|
-| `Config(&v)` | the module's config section |
-| `Log()` | a log tagged with the module |
-| `HTTP()` | routes under `/m/<id>/…` (`HandleRoot…` — from the root, for compatible APIs) |
-| `Store()` | the module's share of SQLite: tables `<id>_*`, key-value (`KV`, `SetKV`), a folder for files |
-| `Cache(name)` | a cache with a freshness policy (fresh / stale with a background refresh / fallback / negative) |
-| `Sources()` | the source registry: a module adds its own (`Search`) — "Watch" asks all of them |
-| `Jobs()` | background jobs on a schedule |
+| `Config(&v)` | раздел модуля в конфиге |
+| `Log()` | журнал с пометкой модуля |
+| `HTTP()` | адреса под `/m/<id>/…` (`HandleRoot…` — от корня, для совместимых API) |
+| `Store()` | часть SQLite для модуля: таблицы `<id>_*`, пары «ключ — значение» (`KV`, `SetKV`), папка для файлов |
+| `Cache(name)` | кеш со сроками: свежее / устаревшее с обновлением в фоне / запас на случай сбоя / запомненная ошибка |
+| `Sources()` | список источников: модуль добавляет свой (`Search`), «Смотреть» спрашивает все |
+| `Jobs()` | фоновые задачи по расписанию |
 
-Routes under `/m/…` are behind the login (a session or the home network) — a module does not check access itself.
-Every request carries its user: `core.ViewerOf(ctx)` gives the name, whether they are an admin, a guest or a
-children's profile (and its age limit) — a module keeps per-user state with it and limits what it shows. Background
-work has no user and acts as the owner (`core.Owner()`). `core.OnUserRemoved` / `core.OnUserRenamed` let a module
-drop or move what it keeps for a user.
+Адреса под `/m/…` закрыты входом (сессия или домашняя сеть), сам модуль доступ не проверяет. С каждым запросом приходит
+его пользователь: `core.ViewerOf(ctx)` даёт имя и говорит, администратор это, гость или детский профиль (и его возраст).
+По нему модуль хранит своё для каждого пользователя и ограничивает то, что показывает. У фоновой работы пользователя
+нет, она идёт от имени владельца (`core.Owner()`). `core.OnUserRemoved` и `core.OnUserRenamed` позволяют модулю удалить
+или перенести то, что он хранит для пользователя.
 
-What the server has for everybody (a tracker's patience, ffmpeg, streams, memory) one viewer must not take whole:
-`modules/limit` counts per user, per address for a guest (`limit.Who(r)`) — `limit.Rate` how often, `limit.Slots` how
-much at once. Admins are mostly let past the rates.
+Общее для всех (терпение трекера, ffmpeg, потоки, память) один зритель не должен занять целиком. `modules/limit` считает
+по пользователю, а для гостя по адресу (`limit.Who(r)`): `limit.Rate` — как часто, `limit.Slots` — сколько сразу.
+Администраторов ограничения частоты в основном не касаются.
 
-## Migrations
+## Миграции
 
-A module's database changes go in numbered steps (`core.Migrate`, core/migrate.go): each applied once, in order, in
-its own transaction (`NoTx: true` for one that needs a PRAGMA outside one), noted in the database's `migrations`
-table (`GET /api/migrations`, admins). A step that fails is rolled back and the ones after it wait.
+База модуля меняется пронумерованными шагами (`core.Migrate`, core/migrate.go). Каждый выполняется один раз, по порядку,
+в своей транзакции (`NoTx: true` — для шага, которому нужен PRAGMA вне транзакции), и записывается в таблицу
+`migrations` той же базы (`GET /api/migrations`, для администраторов). Шаг с ошибкой откатывается, следующие за ним ждут.
 
 ```go
 var migrations = []core.Migration{
@@ -87,53 +86,61 @@ var migrations = []core.Migration{
 // in Init: core.Migrate(ctx, h.Store().DB, "kino.db", "mymodule", migrations, h.Log())
 ```
 
-A released step is never renumbered or edited: a change is a new step. Write each so that it changes nothing when
-its change is there already (`IF NOT EXISTS`, `core.AddColumn`) — a database an older KinoGo changed before its
-steps were noted only notes them.
+Выпущенный шаг не меняют и не перенумеровывают: новое изменение — новый шаг. Пишите шаг так, чтобы он ничего не делал,
+если изменение уже есть (`IF NOT EXISTS`, `core.AddColumn`): базу, которую старый KinoGo изменил ещё до учёта шагов, он
+тогда только отметит.
 
-## The master
+## Мастер-база
 
-The master is KinoM API, https://api.kinom.net (`kinoapi` in the code and the config; for people who run a server:
-[database.md](database.md)). A KinoGo reads it through its API (`modules/kinoapi`, `kinoapi/api`) and keeps no copy of the catalog: the
-answers are cached (the cache's `kinoapi` namespace, `api.Card` and `api.Short` policies), the trackers' releases a
-search finds go into the local index, the tracks read go into the `torrserver_*` tables.
+Мастер-база — это KinoM API, https://api.kinom.net (в коде и конфиге — `kinoapi`; для владельцев серверов —
+[database.md](database.md)). KinoGo читает её через API (`modules/kinoapi`, `kinoapi/api`) и копии каталога не держит.
+Ответы лежат в кеше (раздел `kinoapi`; сроки `api.Card`, `api.Short` и `api.Schedule`, у подборок TMDB — `policy` в
+модуле `tmdb`), найденные поиском раздачи — в местном индексе, прочитанные дорожки — в таблицах `torrserver_*`.
 
-- **A key, no anonymous reads.** The server goes with its own API key (`kino_live_…`, made on the master's site;
-  `X-API-Key`). An ordinary key with a subscription only reads: a 403 to `submit_*` is no error, what would be handed
-  over is dropped. Its requests are limited by the second: `kinoapi/api/pace.go` learns the limit and
-  keeps to it, and the GETs of one moment go as one, `/api/v1/kinogo/batch` (`kinoapi/api/batch.go`). Settings → Администрирование → Мастер-база, or the config's `kinoapi` section.
-- **The catalog** (`kinodb`): `/titles/by/{tmdb|kinopoisk}/…` with its credits, seasons and episodes, skip markers,
-  `/titles/search`, `/people`, `/releases/calendar`, `/tv/{id}/schedule` — laid into the client's shapes
-  (`kinodb.Card`, `TitlePage`). A title is the client's by TMDB id, or "kp-<id>" when Kinopoisk alone knows it.
-- **TMDB's lists** (`tmdb`): through the master's passthrough `/api/v1/kinogo/tmdb/<path>` (its TMDB key, not ours;
+- **Только с ключом.** Сервер ходит со своим ключом API (`kino_live_…`, создаётся на сайте базы; `X-API-Key`). Обычный
+  ключ с подпиской только читает: 403 на `submit_*` — не ошибка, то, что сервер хотел передать, отбрасывается. Ключ,
+  который администратор базы отметил как «Свой сервер», ещё и пишет. Задаётся в «Настройки» → «Администрирование» →
+  «Мастер-база» или в разделе `kinoapi` конфига.
+- **Мало запросов.** У ключа есть лимит в секунду (обычно 8). `kinoapi/api/pace.go` узнаёт его из ответов и соблюдает,
+  а после 429 спрашивает снова. `kinoapi/api/batch.go` собирает GET-запросы одного момента (10 мс) в один
+  `POST /api/v1/kinogo/batch`, до 20 штук, и отдаёт каждый ответ, как только пришла его строка. Новый вид адресов
+  добавляют там в `batched`, когда база начнёт принимать его в пачке. `kinoapi/search.go` делает то же для поиска по трекерам
+  (`rel_search_many`). Поддельной базе в тестах пачки разбирает `apitest.Batch`. Обходного пути для базы без этих
+  методов нет.
+- **Каталог** (`kinodb`): `/titles/by/{tmdb|kinopoisk}/…` с людьми, сезонами и сериями, метки заставок,
+  `/titles/search`, `/people`, `/releases/calendar`, `/tv/{id}/schedule`. Всё это раскладывается в формы клиента
+  (`kinodb.Card`, `TitlePage`). Фильм у клиента идёт под id TMDB или под «kp-<id>», если его знает только Кинопоиск.
+- **Подборки TMDB** (`tmdb`): через мастер-базу, `/api/v1/kinogo/tmdb/<путь>` (ключ TMDB её, не наш;
   `tmdb.SetMaster(api.TMDB)`).
-- **The ratings and Kinopoisk's extras** (`/m/ratings/…`, `kinoapi/ratings.go`): ratings, facts, Kinopoisk people
-  and collections from the master's titles; Kinopoisk's Russian-voiced trailers streamed through this server.
-- **Releases and tracks:** the master's KinoGo calls `/api/v1/kinogo/rpc/<fn>` — `rel_search_many`, `rel_counts`,
-  `rel_unprobed`, `probes_get`, `probes_counts`; handed back, by a server the master allows to: the tracks read here (`submit_probe`) and the live
-  seeders (`submit_seeds`).
+- **Рейтинги и данные Кинопоиска** (`/m/ratings/…`, `kinoapi/ratings.go`): рейтинги, факты, люди и подборки Кинопоиска
+  из мастер-базы; трейлеры Кинопоиска с русской озвучкой идут через этот сервер.
+- **Раздачи и дорожки:** методы базы для KinoGo, `/api/v1/kinogo/rpc/<метод>` — `rel_search_many`, `rel_counts`,
+  `rel_unprobed`, `probes_get`, `probes_counts`. С отмеченным ключом сервер передаёт обратно прочитанные дорожки
+  (`submit_probe`), живое число сидов (`submit_seeds`) и раздачи, найденные живым поиском (`submit_releases`).
 
-## Background work
+## Фоновая работа
 
-A KinoGo walks no site's catalog: the master does, softly, for everybody. What is left here is a job each
+Каталоги сайтов KinoGo не обходит: это бережно делает мастер-база, одна за всех. Здесь остаются задачи
 (`h.Jobs().Every`):
 
-- **The tracks walk** (torrserver `probewalk.go`, off until an admin turns it on): the public trackers' releases nobody
-  read yet on the master (`rel_unprobed`), most seeded first, read through the owner's own TorrServer; what it reads
-  goes to the master too (`submit_probe`). An admin sets its window, releases an hour and traffic a day.
-- **Skip markers warmed:** a series' seasons the viewer is near are asked of the master ahead (`/m/kinodb/markers/warm`).
-- Housekeeping: the counts for Status, compacting the databases, the index's non-video purge, IPTV's refresh.
+- **Обход дорожек** (`probewalk.go` в torrserver, выключен, пока его не включит администратор): раздачи открытых
+  трекеров, дорожек которых в мастер-базе ещё нет (`rel_unprobed`), начиная с самых раздаваемых, читаются через
+  TorrServer владельца. Прочитанное тоже передаётся в базу (`submit_probe`). Администратор задаёт часы работы, число
+  раздач в час и трафик в сутки.
+- **Метки заставок заранее:** для сезонов, к которым зритель подошёл, метки спрашиваются у базы наперёд
+  (`/m/kinodb/markers/warm`).
+- Уборка: счётчики для «Состояния», сжатие баз, удаление из индекса того, что не видео, обновление IPTV.
 
-## A source for "Watch"
+## Источник для «Смотреть»
 
-An online balancer or one more tracker is a `source.Source` (`core/source`): `ID`, `Name`, `Kind`, `Tags`,
-`Search(ctx, Query) ([]Item, error)`. The module adds it in `Init`: `h.Sources().Add(src)`. Releases tagged `adult`
-stay out of the general search.
+Онлайн-балансер или ещё один трекер — это `source.Source` (`core/source`): `ID`, `Name`, `Kind`, `Tags`,
+`Search(ctx, Query) ([]Item, error)`. Модуль добавляет его в `Init`: `h.Sources().Add(src)`. Раздачи с пометкой `adult`
+в общий поиск не попадают.
 
-## Your own module without touching the shared code
+## Свой модуль, не трогая общий код
 
-1. Put the module into `modules/<name>/` (for example, a clone of your repository).
-2. Wire it in with a file `cmd/kino/local_<name>.go` — git ignores it:
+1. Положите модуль в `modules/<имя>/` (например, клон своего репозитория).
+2. Подключите его файлом `cmd/kino/local_<имя>.go`, git его не замечает:
 
    ```go
    package main
@@ -143,9 +150,9 @@ stay out of the general search.
 
 3. `go build ./cmd/kino`.
 
-## The client
+## Клиент
 
-The web client (`client/`) is Preact + TypeScript. Screens are in `client/src/screens/`, server calls in
-`client/src/api.ts`, remote navigation in `client/src/nav.ts` (elements with `data-f` take the focus with the arrows;
-`data-line` rows remember their position). A new menu entry goes into `client/src/main.tsx` (`menu`) and `router.ts`
-(`Route`). The UI text is Russian.
+Веб-клиент (`client/`) — это Preact и TypeScript. Экраны — в `client/src/screens/`, обращения к серверу — в
+`client/src/api.ts`, управление с пульта — в `client/src/nav.ts` (на элементы с `data-f` стрелки переводят фокус, ряды с
+`data-line` помнят своё место). Новый пункт меню добавляют в `client/src/main.tsx` (`menu`) и `router.ts` (`Route`).
+Тексты интерфейса — на русском.
