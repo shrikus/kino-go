@@ -81,7 +81,7 @@ curl -fsSL https://raw.githubusercontent.com/shrikus/kino-go/main/install/instal
 и кладёт его в `/opt/kino`. Ещё он создаёт пользователя `kino`, конфиг `/etc/kino/kino.json`
 и службу systemd `kino`. Скачанный файл сверяется с контрольной суммой релиза.
 Повторный запуск обновляет KinoGo, конфиг и данные (`/var/lib/kino`) при этом сохраняются.
-Нужная версия задаётся так: `KINO_VERSION=v0.7.3`.
+Нужная версия задаётся так: `KINO_VERSION=v0.7.4`.
 
 Журнал: `journalctl -u kino -f`.
 
