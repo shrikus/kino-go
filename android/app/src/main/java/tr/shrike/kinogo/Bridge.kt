@@ -22,6 +22,8 @@ import org.json.JSONObject
  *                           (MX, VLC, Just Player, mpv, ViMu, UPlayer, the rest), the subtitles (MX, Just Player, mpv,
  *                           DDD, ViMu), the episodes (MX and DDD: their next and previous; ViMu, UPlayer: their own
  *                           lists; MX's, DDD's and ViMu's result names the one it stopped on)
+ *                           marks: [{type, start, end}] in seconds — the intro, recap and credits, to mpvNova
+ *   takesMarks()            true: the player the video would go to takes marks (mpvNova: chosen, or on the choice)
  *   playerResults()         true: when the player closes, the page hears of it — window.kgPlayerDone({ok, elapsed,
  *                           position?, duration?, end?}): seconds in the player, where it stopped and how long the
  *                           video is (when the player says: MX, VLC, Vimu, Just Player…), end "playback_completion"
@@ -77,13 +79,15 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
         }
         val title = o.optString("title")
         val startMs = (o.optDouble("position", 0.0).takeIf { it.isFinite() && it > 0 } ?: 0.0) * 1000
-        val extra = Extra(links(o, "subs"), links(o, "playlist"))
+        val extra = Extra(links(o, "subs"), links(o, "playlist"), marks(o))
         ui { play(url, title, startMs.toLong(), extra) }
     }
 
-    // Link: a stream and its name; Extra: what a player may take besides the video — subtitle files, the episodes
+    // Link: a stream and its name; Extra: what a player may take besides the video — subtitle files, the episodes, the
+    // skip markers (mpvNova's JSON, "" — none)
     private data class Link(val url: String, val name: String)
-    private data class Extra(val subs: List<Link> = emptyList(), val playlist: List<Link> = emptyList())
+    private data class Extra(val subs: List<Link> = emptyList(), val playlist: List<Link> = emptyList(),
+                             val marks: String = "")
 
     // links: a list of {url, name} from the page — http(s) streams only
     private fun links(o: JSONObject, key: String): List<Link> {
@@ -93,6 +97,30 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
             val u = x.optString("url")
             if (site(u) == null) null else Link(u, x.optString("name"))
         }.take(200)
+    }
+
+    // marks: the page's skip markers as mpvNova reads them — [{type, start, end}], seconds
+    private fun marks(o: JSONObject): String {
+        val a = o.optJSONArray("marks") ?: return ""
+        val out = org.json.JSONArray()
+        for (i in 0 until minOf(a.length(), 20)) {
+            val x = a.optJSONObject(i) ?: continue
+            val start = x.optDouble("start")
+            val end = x.optDouble("end")
+            if (start.isFinite() && end.isFinite() && start >= 0 && end > start) {
+                out.put(JSONObject().put("type", x.optString("type")).put("start", start).put("end", end))
+            }
+        }
+        return if (out.length() > 0) out.toString() else ""
+    }
+
+    // takesMarks: the page asks for the skip markers only then — the player remembered, else any of the choice
+    @JavascriptInterface
+    fun takesMarks(): Boolean {
+        if (!ours()) return false
+        val list = players(intentFor("http://localhost/video.mkv", "")).map { it.activityInfo.packageName }
+        val saved = prefs.getString("player", null)
+        return if (saved in list) saved == NOVA else NOVA in list
     }
 
     @JavascriptInterface
@@ -341,6 +369,13 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
                 intent.putExtra("subs", subs)
                 intent.putExtra("subs.name", subNames)
             }
+            p == NOVA -> {
+                if (subs.isNotEmpty()) {
+                    intent.putExtra("subs", subs)
+                    intent.putExtra("subs.name", subNames)
+                }
+                if (x.marks.isNotEmpty()) intent.putExtra("skip_segments", x.marks)
+            }
             p == "is.xyz.mpv" -> if (subs.isNotEmpty()) intent.putExtra("subs", subs)
             // ViMu: its title as forcename; a file list of its own type, the start among them (TorrServe's way) — its
             // playlist activity takes it (start() names it); one subtitle file as forcedsrt, in a list this episode's
@@ -472,6 +507,7 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
         private val VIMU = setOf("net.gtvbox.videoplayer", "net.gtvbox.vimuhd", "net.gtvbox.vimu")
         private const val VIMU_LIST = "application/vnd.gtvbox.filelist"
         private const val VIMU_PLAYLIST = "net.gtvbox.videoplayer.PlaylistManagerActivity"
+        private const val NOVA = "app.mpvnova.player"
         private const val DDD = "top.rootu.dddplayer"
         private val UPLAYER = setOf("com.uapplication.uplayer", "com.uapplication.uplayer.beta")
 

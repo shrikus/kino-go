@@ -1497,6 +1497,14 @@ html.theme-light:not(.no-beauty) .topbar__who:hover, html.theme-light:not(.no-be
 .offer-plan b { font-size: 1.9rem; }
 .offer-plan ul { margin: 0 0 0.6rem; padding-left: 1.2rem; list-style: disc; line-height: 1.5; color: var(--soft); }
 .offer-plan .offer-bar__more { margin-top: auto; padding: 0.7rem 1.2rem; }
+.offer-try { display: flex; flex-direction: column; align-items: flex-start; gap: 0.6rem; width: 100%; margin-top: 0.6rem; padding: 1.1rem 1.3rem; border: 1px solid var(--accent); border-radius: 1rem; }
+.offer-try b { font-size: 1.25rem; }
+/* «Как начать смотреть» (screens/start.tsx) */
+.offer-plan > .btn, .offer-try > .btn { text-align: center; justify-content: center; }
+.offer-plan > .btn:not(.btn--primary):not(.focused) { background: rgba(128, 128, 128, 0.22); }
+.mode-desktop .offer-plan > .btn.btn--primary.btn--primary, .mode-desktop .offer-try > .btn.btn--primary.btn--primary { background: var(--accent); color: #111; }
+.start__text { line-height: 1.45; }
+.start__price { font-size: 1.3rem; font-weight: 700; }
 .login__apps { align-self: center; padding: 0.4rem; color: var(--accent-text); font-size: 1rem; text-decoration: underline; text-underline-offset: 0.2em; }
 .login__or { display: flex; align-items: center; gap: 1rem; font-size: 1rem; }
 .login__or::before, .login__or::after { content: ''; flex: 1; height: 1px; background: var(--surface2); }

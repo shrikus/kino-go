@@ -27,6 +27,7 @@ import { Catalog, Person, Persons, Releases, RowList, Torrents } from './screens
 import { FilterList } from './screens/filter'
 import { Login } from './screens/login'
 import { SideOffer } from './screens/offer'
+import { openStart, StartHost } from './screens/start'
 import { Settings } from './screens/settings'
 import { Player } from './screens/player'
 import { Watch } from './screens/watch'
@@ -247,6 +248,7 @@ function Who({ me }: { me?: { name: string; guest: boolean; avatar?: string } })
 function Status({ h }: { h: Health }) {
   const { trackers, ts } = h
   const open = () => {
+    if (h.ts === 'none') return openStart()
     if (tsRed(h)) return openSettings('torrserver')
     if (top().name !== 'status') go({ name: 'status' })
   }
@@ -254,7 +256,7 @@ function Status({ h }: { h: Health }) {
     // two dots before the clock — the trackers' (above) and TorrServer's; their words in the tooltip
     <button class="status-lines" data-f tabIndex={-1} onClick={open}
       title={'Трекеры ' + (trackers ? `${trackers.ok}/${trackers.all}` : '…') + ' · TorrServer' + (ts === 'none' ? ' не задан' : ts === null ? '' : ts === 'ok' ? ' работает' : ' не отвечает')
-        + (tsRed(h) ? ' — Настройки TorrServer' : ' — Состояние')}>
+        + (ts === 'none' ? ' — как подключить' : tsRed(h) ? ' — Настройки TorrServer' : ' — Состояние')}>
       <span class={'dot dot--' + trackersDot(h)} />
       <span class={'dot dot--' + (ts === null ? '' : ts === 'ok' ? 'ok' : 'bad')} />
     </button>
@@ -476,6 +478,7 @@ function Gate() {
   return (
     <>
       <App user={state.user} />
+      <StartHost user={state.user} />
       {pairCode && !state.user?.guest ? <PairConfirm code={pairCode} onClose={(ok) => { setPairCode(''); if (ok) flashPaired() }} /> : null}
       {pairCode && state.user?.guest ? (
         <Modal title="Подключить устройство" onClose={() => setPairCode('')}>

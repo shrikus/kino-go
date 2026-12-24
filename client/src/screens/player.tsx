@@ -1,11 +1,12 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { onBackup, streamCheck, streamRequest, torr, torrentLink, videoSrc } from '../torr'
+import { NOT_SET, onBackup, streamCheck, streamRequest, torr, torrentLink, videoSrc } from '../torr'
 import type { HeadInfo, MseSession } from '../mse/session'
 import { tvShell } from '../shell'
 import { api, ApiError, backdropSize, img, sizeText, type Card, type Markers, type TorrentFile, type TorrentStat, type Track, type Tracks } from '../api'
 import { isBackKey, pushBack } from '../nav'
-import { copyText, externalName, openExternal, type External } from '../external'
+import { Start } from './start'
+import { copyText, externalName, infuseName, openExternal, skipSegments, type External } from '../external'
 import { back, go, top, type Launch } from '../router'
 import { episodes, history, nearEnd, settings, timecodes, trackPicks } from '../store'
 import { isTV } from '../platform'
@@ -577,11 +578,21 @@ export function Player({ launch }: { launch: Launch }) {
         if (prefs.resume) try {
           saved = resumeOf(p.hash, f)
         } catch { /* bad value */ }
+        // the skip markers, for a player that takes them (mpvNova; the app says so): asked while it preloads, for the
+        // file's length when the base knows it; 2 s more at most — no skip button beats a late film
+        const [ms, me] = epOf(f, p.files)
+        const asked = typeof android.takesMarks === 'function' && android.takesMarks() && (item.type !== 'tv' || me)
+          ? knownTracks(p.hash, release.ref, f.name).then((t) => (t && t.duration) || 0)
+            .then((d) => api.markers(item, ms || undefined, me || undefined, d).then((m) => skipSegments(m, item.type === 'tv', d)))
+            .catch(() => [])
+          : null
         if (prefs.preload) {
           setPhase('buffer')
           await preloaded(p.hash, f.id)
           if (stale()) return
         }
+        const marks = asked ? await Promise.race([asked, new Promise<[]>((ok) => setTimeout(() => ok([]), 2000))]) : []
+        if (stale()) return
         // the subtitle files of this video and the series' episodes, at the same TorrServer (the app hands them to the
         // players that take them)
         const base = p.stream.slice(0, p.stream.lastIndexOf('/stream/'))
@@ -594,7 +605,7 @@ export function Player({ launch }: { launch: Launch }) {
         const playlist = eps.length > 1 ? eps.map((x) => ({ url: urlOf(x), name: item.title + (x.episode ? ' — ' + (x.season ? 'S' + x.season + 'E' + x.episode : 'серия ' + x.episode) : '') })) : []
         // what this screen waits for, kept should the page be gone by the player's end (boxlate.ts)
         boxAway.set(item, p.hash, f, (eps.length > 1 ? eps : [f]).map((x) => ({ id: x.id, s: x.season || launch.season || 0, e: x.episode || (x.id === f.id ? launch.episode || 0 : 0) })))
-        android.openPlayer(p.stream, JSON.stringify({ title: name, position: saved, subs, playlist }))
+        android.openPlayer(p.stream, JSON.stringify({ title: name, position: saved, subs, playlist, marks }))
         // an app that tells when its player closes: this screen waits under it (the next episode, where it stopped)
         if (typeof android.playerResults === 'function' && android.playerResults()) {
           away.current = { hash: p.hash, file: f }
@@ -609,7 +620,9 @@ export function Player({ launch }: { launch: Launch }) {
         remember(true)
         torr.remember(p.hash, f.id, f.name, release.ref)
         setBox(true)
-        setExt({ kind: prefs.external, name })
+        // Infuse finds the skip markers itself, by a name it can look up
+        const extName = (prefs.external === 'infuse' && infuseName(item, ...epOf(f, p.files), f.name)) || name
+        setExt({ kind: prefs.external, name: extName })
         if (prefs.preload) {
           setPhase('buffer')
           await preloaded(p.hash, f.id)
@@ -629,7 +642,7 @@ export function Player({ launch }: { launch: Launch }) {
           }
           hideListener.current = onHide
           document.addEventListener('visibilitychange', onHide)
-          openExternal(prefs.external, p.stream, name)
+          openExternal(prefs.external, p.stream, extName)
           return
         }
         // "copy": the link with a button — a clipboard write takes the viewer's own tap
@@ -1472,6 +1485,8 @@ function Launcher({ item, release, where, phase, progress, stat, speeds, error, 
               <Button onClick={onLeave}>Назад</Button>
             </div>
           </Modal>
+        ) : phase === 'error' && error instanceof Error && error.message === NOT_SET ? (
+          <Start onClose={onLeave} onReady={onRetry} />
         ) : phase === 'error' ? (
           <Modal title={explain(error).title} onClose={onLeave}>
             <ErrorView e={error} title={false} />

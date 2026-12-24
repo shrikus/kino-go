@@ -9,6 +9,7 @@ import { inBrowser } from '../platform'
 import { settings } from '../store'
 import { IconHelp, IconPlans } from '../ui/icons'
 import { Button, Modal } from '../ui/parts'
+import { TryButton, useWays } from './start'
 
 export function useOffer(on: boolean): RentOffer | null {
   const [rent, setRent] = useState<RentOffer | null>(null)
@@ -16,11 +17,16 @@ export function useOffer(on: boolean): RentOffer | null {
   return on ? rent : null
 }
 
-function Plans({ rent, onClose }: { rent: RentOffer; onClose: () => void }) {
+function Plans({ rent, onClose, onLogin }: { rent: RentOffer; onClose: () => void; onLogin?: () => void }) {
+  const ways = useWays()
+  const [done, setDone] = useState(false)
+  const free = !!ways && !!rent.try && (ways.state === 'try' || ways.state === 'login') // not told of a day they had
   return (
     <Modal title="Тарифы" onClose={onClose}>
-      <div class="muted">TorrServer показывает видео на телевизоре, телефоне и компьютере. Наш уже настроен и всегда включён, ставить ничего не нужно.
-        {rent.try ? ' Сначала можно попробовать бесплатно: ' + rent.try + ', один раз.' : ''}</div>
+      <div class="muted">Здесь вы выбираете фильм, а показывает его TorrServer — отдельная программа. Можно бесплатно поставить свою, а можно
+        смотреть через нашу: она уже настроена и всегда включена, ставить ничего не нужно.</div>
+      {done ? <div class="offer-try"><b>Готово, можно смотреть</b><div>Бесплатный доступ включён. Откройте любой фильм и нажмите «Смотреть».</div></div>
+        : free ? <div class="offer-try"><b>Сначала попробуйте: {rent.try} бесплатно</b><TryButton ways={ways!} onDone={() => setDone(true)} onLogin={() => { onClose(); if (onLogin) setTimeout(onLogin, 0) }} /></div> : null}
       <div class="offer-plans">
         {(rent.plans || []).map((p) => (
           <section class="offer-plan" key={p.days}>
@@ -43,14 +49,15 @@ function Plans({ rent, onClose }: { rent: RentOffer; onClose: () => void }) {
   )
 }
 
-export function OfferBar({ rent }: { rent: RentOffer }) {
+// onLogin: the login's own way in (Telegram), for the free day
+export function OfferBar({ rent, onLogin }: { rent: RentOffer; onLogin?: () => void }) {
   const [open, setOpen] = useState(false)
   if (!rent.plans) return null
   return (
     <div class="offer-bar">
       <span>Аренда TorrServer: {rent.plans.map((p) => p.period + ' ' + p.price).join(', ')}</span>
       <button type="button" class="offer-bar__more" onClick={() => setOpen(true)}>Подробнее</button>
-      {open ? <Plans rent={rent} onClose={() => setOpen(false)} /> : null}
+      {open ? <Plans rent={rent} onClose={() => setOpen(false)} onLogin={onLogin} /> : null}
     </div>
   )
 }

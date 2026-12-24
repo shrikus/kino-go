@@ -4,6 +4,9 @@
 
 export type External = 'none' | 'copy' | 'infuse' | 'vlc' | 'nplayer' | 'outplayer' | 'android' | 'mx' | 'just' | 'mpv' | 'iina' | 'potplayer'
 
+// (types only: the tests load this file without the rest)
+import type { Item, Markers } from './api'
+
 const ua = navigator.userAgent
 const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 const isAndroid = /Android/.test(ua)
@@ -53,6 +56,36 @@ export function externalUrl(kind: External, url: string, title = ''): string {
     case 'potplayer': return 'potplayer://' + url
   }
   return ''
+}
+
+// infuseName: the file name Infuse gets. It takes no skip markers in a link, but looks a video up by its name and asks
+// IntroDB and TheIntroDB for them itself (8.4+): a film — the original title, the year and TMDB's id in braces (an exact
+// match); an episode — the original title and S01E05 (Infuse documents no id for those). An episode with no season known, or a title
+// with no id of a catalog's («Клубничка»): '' — the plain name
+export function infuseName(item: Item, season: number, episode: number, file = ''): string {
+  if (!item.id) return ''
+  const ext = (/\.[a-z0-9]{2,4}$/i.exec(file) || [''])[0].toLowerCase()
+  const name = (item.original || item.title).replace(/[\\/:*?"<>|{}]+/g, ' ').replace(/\s+/g, ' ').trim()
+  const two = (n: number) => String(n).padStart(2, '0')
+  if (item.type === 'tv') return season && episode ? `${name} S${two(season)}E${two(episode)}${ext}` : ''
+  const year = (/^\d{4}/.exec(item.year || '') || [''])[0]
+  return name + (year ? ` (${year})` : '') + (typeof item.id === 'number' ? ` {tmdb-${item.id}}` : '') + ext
+}
+
+// skipSegments: the markers as mpvNova takes them from another app (its "skip_segments": seconds). A series' credits
+// are an outro (skipped by itself unless its settings say otherwise: the next episode comes), a film's only get a
+// button — a scene may follow them. Credits with no end known last to the file's (mpvNova stops at it)
+export function skipSegments(m: Markers, tv: boolean, duration = 0): { type: string; start: number; end: number }[] {
+  const out: { type: string; start: number; end: number }[] = []
+  const add = (type: string, p?: [number, number], open = 0) => {
+    if (!p) return
+    const end = p[1] > p[0] ? p[1] : open
+    if (end > p[0]) out.push({ type, start: p[0], end })
+  }
+  add('recap', m.recap)
+  add('intro', m.intro)
+  if (m.credits && m.credits[0] > 0) add(tv ? 'outro' : 'end-credits', m.credits, duration || 86400)
+  return out
 }
 
 // externalName: the app's name as Settings lists it ("" — none)

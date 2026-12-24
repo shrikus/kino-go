@@ -27,6 +27,12 @@ compared with Lampa's Android app, github.com/lampa-app/LAMPA `MainActivity.kt`,
   installer, so it is checked on the maintainer's box.
 - **Played to the end**: MX says `end_by=playback_completion`; ViMu and most answer `RESULT_FIRST_USER` (MX: an error);
   mpv and DDD give no position and no length; VLC a position without a length.
+- **Skip markers** (2026-12-24, read from the players' docs and sources): only mpvNova (`app.mpvnova.player`, a fork of
+  mpv-android) takes them — `skip_segments`, a String with JSON `[{type,start,end}]` in seconds (`intro`, `recap`,
+  `outro` skip by themselves, `end-credits` gives a button); it answers `end_by=playback_completion`. The page asks for
+  the markers only when `takesMarks()` says that player is the one. Stock DDD, ViMu, MX, Just Player, VLC, mpv take none.
+  Infuse takes none either but finds them itself (IntroDB, TheIntroDB, 8.4+) by the file's name: `infuseName` gives a
+  film `{tmdb-ID}`, an episode `Original S01E05`. Tried on the emulator with a stand-in under mpvNova's package name.
 - The chooser lists apps by `MATCH_ALL` (a player without the DEFAULT category too) minus photo apps, file managers
   and browsers (`NOT_PLAYERS`).
 

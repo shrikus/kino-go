@@ -79,7 +79,7 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
   return (
     <main class="screen screen--out active">
       <div class={'login' + (rent?.on ? ' login--rent' : '')}>
-        {rent?.on ? <OfferBar rent={rent} /> : null}
+        {rent?.on ? <OfferBar rent={rent} onLogin={tg ? () => setTgOpen(true) : undefined} /> : null}
         <div class="login__box" ref={box}>
           <BrandLogo />
           {setup && !state.setup_allowed ? (

@@ -1,6 +1,7 @@
 // The TorrServers lent to users (modules/rent): MyRent — the viewer's own, in Настройки → TorrServer, with the free try
 // and the plans while it is sold (nothing at all when it is not and they have none); RentAdminPage — the servers, the
 // sale, the payments and the users' terms, in Администрирование.
+import { openStart } from './start'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, type RentAdmin, type RentMe, type RentPayment, type RentPlan, type RentSale, type RentServer, type RentTerm } from '../api'
 import { copyText } from '../external'
@@ -112,7 +113,18 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
   const [by, setBy] = useState<Way | undefined>(undefined) // not by Stars
   const [ways, setWays] = useState<RentPlan | null>(null) // chosen, how to pay is not yet
   const [picking, setPicking] = useState(false) // the server's window
-  useEffect(() => { api.rentMe().then(setMe, () => {}) }, []) // the module off: nothing to show
+  const was = useRef<boolean | undefined>(undefined) // the term ran when last asked
+  useEffect(() => {
+    const load = () => api.rentMe().then((x) => {
+      const on = was.current === false && x.active
+      was.current = x.active
+      setMe(x)
+      if (on) changed().catch(() => {}) // the free day started in «Как начать смотреть», over this page
+    }, () => {}) // the module off: nothing to show
+    load()
+    window.addEventListener('kg-health', load)
+    return () => window.removeEventListener('kg-health', load)
+  }, [])
   const sale = me && me.sale
   if (!me || (!me.until && !sale)) return null
   const cost = (p: RentPlan) => (me.card_soon && p.roubles ? p.roubles + ' ₽ или ' + p.stars + ' ⭐' : price(p, sale ? sale.rub : 0))
@@ -155,15 +167,7 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
           : 'Нет своего TorrServer? Смотрите через наш: ставить и настраивать ничего не нужно, он включится на всех ваших устройствах.'}</div>
         {sale && sale.try_days && !sale.full ? (
           <Param name="Попробовать бесплатно" value={days(sale.try_days)} descr="Один раз, без оплаты"
-            onClick={async () => {
-              try {
-                setMe(await api.rentTry())
-                await changed()
-                flash('Включено на ' + days(sale.try_days!))
-              } catch (e) {
-                flash(said(e))
-              }
-            }} />
+            onClick={() => openStart()} />
         ) : null}
         {buy}
       </>

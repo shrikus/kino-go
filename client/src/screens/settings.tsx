@@ -20,7 +20,8 @@ import { titleLevels } from '../titles'
 // where a release's numbers and quality stand in the list (Settings → Раздачи → Сведения о раздаче)
 const sideBgs: { label: string; value: 'dark' | 'glass' | 'blur' }[] = [{ label: 'Тёмный', value: 'dark' }, { label: 'Полупрозрачный', value: 'glass' }, { label: 'Размытый', value: 'blur' }]
 const infoSides: { label: string; value: 'both' | 'left' }[] = [{ label: 'С обеих сторон', value: 'both' }, { label: 'Слева', value: 'left' }]
-import { trackersDot, useHealth, wayOut } from '../health'
+import { trackersDot, useHealth } from '../health'
+import { openStart } from './start'
 import { go, type SettingsSection } from '../router'
 import { enterModal } from '../nav'
 import { ActionRow, Button, Choice, Field, Measured, Modal, PinAsk, Placeholder, SecretInput, Spinner, SwitchMark, Toggle } from '../ui/parts'
@@ -1922,8 +1923,8 @@ function sectionAlert(id: SettingsSection, h: ReturnType<typeof useHealth>): boo
 // HealthNotes: what is wrong, in words, on top of Settings — the gear's red dot says only that something is
 function HealthNotes() {
   const h = useHealth()
-  const notes: { text: string; section: SettingsSection }[] = []
-  if (h.ts === 'none') notes.push({ text: 'TorrServer не задан — без него не посмотреть. ' + wayOut(), section: 'torrserver' })
+  const notes: { text: string; section: SettingsSection; start?: boolean }[] = []
+  if (h.ts === 'none') notes.push({ text: 'Чтобы смотреть фильмы, осталось подключить TorrServer. Нажмите — покажем, как', section: 'torrserver', start: true })
   else if (h.ts === 'bad') notes.push({ text: 'TorrServer не отвечает' + (h.tsError ? ': ' + h.tsError : '') + ' — проверьте адрес в «TorrServer»', section: 'torrserver' })
   if (h.trackers && h.trackers.all && h.trackers.ok < h.trackers.all) {
     const down = h.trackers.down
@@ -1933,7 +1934,7 @@ function HealthNotes() {
   return (
     <div class="params health-notes">
       {notes.map((n) => (
-        <button key={n.text} class="health-note" data-f tabIndex={-1} onClick={() => go({ name: 'settings', section: n.section })}>
+        <button key={n.text} class="health-note" data-f tabIndex={-1} onClick={() => (n.start ? openStart() : go({ name: 'settings', section: n.section }))}>
           <span class="param__alert" />{n.text}
         </button>
       ))}
