@@ -1,4 +1,4 @@
-// Package kinoapi: the master — a kinoapi (github.com/oneevil/kino-api) this KinoGo takes its catalog from (KinoDB's
+// Package kinoapi: the master — a kinoapi (KinoM API, https://api.kinom.net) this KinoGo takes its catalog from (KinoDB's
 // cards, people, seasons, skip markers, the calendar: modules/kinodb; TMDB's lists through it: modules/tmdb; other
 // sites' ratings and Kinopoisk's extras: ratings.go) and the trackers' releases and their tracks (the master's
 // /api/v1/kinogo/rpc/ calls); handed back: the tracks read here and the live seeders seen here. This server holds no

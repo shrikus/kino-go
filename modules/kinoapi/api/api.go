@@ -1,4 +1,4 @@
-// Package api: the master's API — a kinoapi (github.com/oneevil/kino-api) this KinoGo reads its catalog from (titles,
+// Package api: the master's API — a kinoapi (KinoM API, https://api.kinom.net) this KinoGo reads its catalog from (titles,
 // people, seasons, skip markers, the calendar, TMDB's lists through it) and the trackers' releases and their tracks
 // (its /api/v1/kinogo/rpc/ calls). One address and this server's API key (made in kinoapi's «Управление ключами»);
 // modules/kinoapi sets them. Its answers are kept in the core cache: GET for hours (stale-while-revalidate), and served

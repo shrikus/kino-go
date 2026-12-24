@@ -89,7 +89,7 @@ steps were noted only notes them.
 
 ## The master
 
-The master is a kinoapi instance (github.com/oneevil/kino-api: kinoapi with our trackers' walk, releases and tracks
+The master is a kinoapi instance (KinoM API, https://api.kinom.net: kinoapi with our trackers' walk, releases and tracks
 added). A KinoGo reads it through its API (`modules/kinoapi`, `kinoapi/api`) and keeps no copy of the catalog: the
 answers are cached (the cache's `kinoapi` namespace, `api.Card` and `api.Short` policies), the trackers' releases a
 search finds go into the local index, the tracks read go into the `torrserver_*` tables.

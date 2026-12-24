@@ -17,7 +17,7 @@ own player. TorrServer is not part of it: it stays the viewer's own program, and
 (the exceptions: the audio remux, and the tracks walk an admin turns on — the server reads releases' tracks through
 the owner's own TorrServer).
 
-A KinoGo server reads the master — a kinoapi instance (github.com/oneevil/kino-api, a fork of kinoapi with our
+A KinoGo server reads the master — a kinoapi instance (KinoM API, https://api.kinom.net: kinoapi with our
 trackers' walk, releases and tracks) — through its API with the server's own key (`kino_live_…`, made in kinoapi's
 «Управление ключами»): the catalog (cards, search, people, seasons, skip markers, calendar), TMDB's lists through
 its TMDB passthrough, the ratings and Kinopoisk's extras, the trackers' releases and the releases' tracks. It holds
