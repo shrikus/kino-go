@@ -490,7 +490,7 @@ function Gate() {
 
 applyMode()
 installNav()
-initShell() // our Samsung TV app around this client: its player (shell.ts)
+initShell(brand()) // our Samsung TV app around this client: its player (shell.ts)
 // a narrow screen (a phone, a small window): the menu slides out over the screen — a tap outside it closes it, and
 // only that: what is under the tap is not opened too
 const overlayMenu = matchMedia('(max-width: 760px)')

@@ -483,6 +483,29 @@ func viewDevice(d Device, current string, settings bool) deviceView {
 	return v
 }
 
+// lookLike: how the user last set up a device of the same kind and name (a TV that came back as a new one: another
+// address of the server, its cookie gone) — the "device" part alone: the look and the player. Its TorrServer and
+// playlists may be another home's. nil — none
+func (a *Auth) lookLike(d *Device, user string) json.RawMessage {
+	a.dev.mu.Lock()
+	defer a.dev.mu.Unlock()
+	var last *Device
+	for _, x := range a.dev.list {
+		if x.ID != d.ID && x.Settings != nil && x.Kind == d.Kind && x.Auto == d.Auto && (x.Users[user] != 0 || x.Left == user) &&
+			(last == nil || x.Seen > last.Seen) {
+			last = x
+		}
+	}
+	if last == nil {
+		return nil
+	}
+	var s struct{ Device json.RawMessage }
+	if json.Unmarshal(last.Settings, &s) != nil || !validSettings(s.Device) {
+		return nil
+	}
+	return s.Device
+}
+
 // maxDevicesWithSettings: the devices one user keeps settings on
 const maxDevicesWithSettings = 50
 
@@ -521,6 +544,10 @@ func (a *Auth) deviceRoutes(mux *http.ServeMux) {
 			// is not handed back to overwrite them
 			if who, _ := ViewerOf(r.Context()); who.Name == "" || who.Guest {
 				out["settings"] = nil
+			} else if d.Settings == nil {
+				if look := a.lookLike(d, who.Name); look != nil {
+					out["look"] = look
+				}
 			}
 		}
 		w.Header().Set("Cache-Control", "no-store")

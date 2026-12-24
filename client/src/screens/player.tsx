@@ -9,6 +9,7 @@ import { copyText, externalName, openExternal, type External } from '../external
 import { back, go, top, type Launch } from '../router'
 import { episodes, history, nearEnd, settings, timecodes, trackPicks } from '../store'
 import { isTV } from '../platform'
+import { pickSubs, tvSubs } from '../subs'
 import { IconArrowBack, IconAudio, IconBack10, IconEpisodes, IconFull, IconFwd10, IconInfo, IconMute, IconNext, IconPause, IconPlay, IconPrev, IconSubs, IconVolume } from '../ui/icons'
 import { FilePick } from './filepick'
 import { Badges, Button, Modal, noPoster } from '../ui/parts'
@@ -64,17 +65,6 @@ function pickAudio(list: Track[], releaseTitle: string): number {
 function pickOriginal(list: Track[]): number | undefined {
   const orig = list.find((t) => t.default && t.lang !== 'rus') || list.find((t) => t.lang && t.lang !== 'rus')
   return orig ? orig.n : undefined
-}
-
-// subtitles to start with (Settings: subs): forced — the Russian forced ones only (signs, foreign speech); rus/any —
-// full ones first (the forced ones show only signs), Russian, then any. A browser shows subtitle files only.
-function pickSubs(list: Track[], mode: 'off' | 'rus' | 'any' | 'forced'): Track | null {
-  if (mode === 'off') return null
-  const usable = list.filter((t) => t.file)
-  if (mode === 'forced') return usable.find((t) => t.forced && t.lang === 'rus') || usable.find((t) => t.forced && !t.lang) || null
-  const full = (t: Track) => !t.forced
-  const rus = usable.filter((t) => t.lang === 'rus')
-  return rus.find(full) || rus[0] || (mode === 'any' ? usable.find(full) || usable[0] || null : null)
 }
 
 // avc10: the video is H.264 at 10 bit (High 10, High 4:4:4 — «[10-bit]» BDRips): a TV's chip does not decode it, its
@@ -550,20 +540,26 @@ export function Player({ launch }: { launch: Launch }) {
         if (prefs.resume) try {
           saved = resumeOf(p.hash, f)
         } catch { /* bad value */ }
+        // the tracks chosen in this release before; subtitles never chosen here: as the settings say, by the file's own
+        // tracks, read while it preloads (6 s more at most)
+        const tv = { ...(trackPicks.get(p.hash) || { tv: undefined }).tv }
+        const read = tv.t === undefined && prefs.subs !== 'off' ? torr.tracks(p.hash, f.id).then((t) => t.subs, () => null) : null
         if (prefs.preload) {
           setPhase('buffer')
           await preloaded(p.hash, f.id)
           if (stale()) return
+        }
+        if (tv.t === undefined) {
+          const subs = read && await Promise.race([read, new Promise<null>((ok) => setTimeout(() => ok(null), 6000))])
+          if (stale()) return
+          const t = tvSubs(subs, prefs.subs)
+          if (t !== undefined) tv.t = t
         }
         // the heading as this player's own: the title, then the episode and the file; the poster at a full address
         // (the TV app's page is not the server's)
         const [se0, ep0] = epOf(f, p.files)
         const ep = ep0 || undefined, se = se0 || undefined
         const poster = item.poster ? new URL(img('w185', item.poster), location.href).href : ''
-        // the tracks chosen in this release before; subtitles never chosen here and turned off in the settings: off
-        // (else the TV's player turns on the ones the file marks default)
-        const tv = { ...(trackPicks.get(p.hash) || { tv: undefined }).tv }
-        if (tv.t === undefined && prefs.subs === 'off') tv.t = -1
         tvShell.play(p.stream, item.title, saved, p.alt, {
           sub: [ep ? `${se ? 'Сезон ' + se + ', ' : ''}серия ${ep}` : '', f.name].filter(Boolean).join(' · '), poster }, tv)
         away.current = { hash: p.hash, file: f, stream: p.stream }

@@ -29,6 +29,26 @@
     }
   } catch (e) { /* an old TV without some keys */ }
 
+  // the server's own name and logo, as its client last told them (hello): the start page shows them from then on; kept
+  // with the address, another server starts as KinoGo again
+  var BRAND = 'kinogo_brand', NAME = 'KinoGo';
+  function keepBrand(name, logo) {
+    if (typeof name !== 'string' || !name) return; // an older server
+    try {
+      localStorage.setItem(BRAND, JSON.stringify({ url: localStorage.getItem(KEY) || DEFAULT, name: name.slice(0, 32), logo: typeof logo === 'string' && /^\/[^/]/.test(logo) ? logo : '' }));
+    } catch (e) { /* no room */ }
+  }
+  function drawBrand() {
+    var b = null, url = localStorage.getItem(KEY) || DEFAULT;
+    try { b = JSON.parse(localStorage.getItem(BRAND) || 'null'); } catch (e) { /* a broken one */ }
+    if (!b || !b.name || b.url !== url || b.name === NAME) return;
+    $('brand-name').textContent = b.name;
+    if (!b.logo) return;
+    var pic = $('brand-logo');
+    pic.onerror = function () { pic.onerror = null; pic.src = 'icon.png'; };
+    pic.src = url.replace(/\/+$/, '') + b.logo;
+  }
+
   function exitApp() {
     try { tizen.application.getCurrentApplication().exit(); } catch (x) { /* not on a TV */ }
   }
@@ -166,6 +186,7 @@
     var d = e.data || {};
     if (d.kg === 'hello') {
       shellSeen = true;
+      keepBrand(d.name, d.logo);
       toClient({ kg: 'shell', avplay: !!avplay, fetch: ours(e.origin) });
       mark('hello:avplay=' + !!avplay);
     } else if (d.kg === 'play' && avplay && typeof d.url === 'string') {
@@ -639,6 +660,8 @@
   // (AVPlay rebuffers on each switch). again: the second try — said to the server only when it had to change something
   function applyTracks(again) {
     if (want.a === undefined && want.t === undefined) return;
+    // off is first and on its own: a sound track the TV refuses must not bring the subtitles back
+    if (want.t === -1) silence();
     var all = [], cur = {};
     try { all = avplay.getTotalTrackInfo() || []; } catch (e) { mark('tracks-info:' + (e && (e.name || e.message))); return; }
     try {
@@ -653,8 +676,7 @@
     try {
       var a = typeof want.a === 'number' ? nth('AUDIO', want.a) : null;
       if (a && !cur['AUDIO:' + a.index]) { avplay.setSelectTrack('AUDIO', a.index); did.push('a' + want.a); }
-      if (want.t === -1) { avplay.setSilentSubtitle(true); subsOff = true; subs.textContent = ''; }
-      else if (typeof want.t === 'number') {
+      if (typeof want.t === 'number' && want.t >= 0) {
         var t = nth('TEXT', want.t);
         if (t) {
           if (!cur['TEXT:' + t.index]) { avplay.setSelectTrack('TEXT', t.index); did.push('t' + want.t); }
@@ -666,6 +688,13 @@
     if (did.length) mark((again ? 'tracks-again:' : 'tracks:') + did.join(','));
   }
 
+  // silence: no subtitles (our own mark first: no line is drawn then, whatever the TV answers)
+  function silence() {
+    subsOff = true;
+    subs.textContent = '';
+    try { avplay.setSilentSubtitle(true); } catch (e) { /* not now */ }
+  }
+
   function pickMenu() {
     var it = menuItems.list[menuPick];
     // its place among the tracks of its kind (the subtitles' list starts with «Выключены»)
@@ -674,11 +703,8 @@
     else picked.t = it.off ? -1 : ord;
     want = { a: picked.a !== undefined ? picked.a : want.a, t: picked.t !== undefined ? picked.t : want.t };
     try {
-      if (it.off) {
-        avplay.setSilentSubtitle(true);
-        subsOff = true;
-        subs.textContent = '';
-      } else {
+      if (it.off) silence();
+      else {
         avplay.setSelectTrack(menuItems.kind, it.index);
         if (menuItems.kind === 'TEXT') { avplay.setSilentSubtitle(false); subsOff = false; }
       }
@@ -753,6 +779,7 @@
   var saved = localStorage.getItem(KEY) || DEFAULT;
   mark('start:' + (saved ? 'has-address' : 'ask') + ',avplay=' + !!avplay);
   if (!saved) return ask();
+  drawBrand();
   going.hidden = false;
   form.hidden = true;
   $('going-text').textContent = 'Открываю ' + saved.replace(/^https?:\/\//, '');

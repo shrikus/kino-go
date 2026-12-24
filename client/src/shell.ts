@@ -8,6 +8,7 @@
 //	                                                              own page, which no such rule binds (fetch: it can)
 //	app → client  {kg: 'fetched', id, status, body} | {kg: 'fetched', id, error}   its answer (body: an ArrayBuffer)
 //	client → app  {kg: 'fetch-abort', id}                         not wanted any more
+//	client → app  {kg: 'hello', name, logo}                      the server's name and logo: the app's start page shows them
 //	client → app  {kg: 'play', url, title, position, alt, sub, poster, tracks}   play it full screen (the frame hides
 //	                                                              meanwhile); alt: the same at another address, tried when url
 //	                                                              fails; sub, poster: the player's heading, as the client's own;
@@ -98,7 +99,7 @@ function fromApp(e: MessageEvent): boolean {
 }
 
 // initShell: asks the frame's parent whether it is our TV app; its answers come only from it
-export function initShell() {
+export function initShell(brand: { name: string; logo: string }) {
   if (!framed) return
   window.addEventListener('message', (e) => {
     if (!fromApp(e) || !e.data || typeof e.data !== 'object') return
@@ -125,5 +126,5 @@ export function initShell() {
       if (typeof done === 'function') done(d.result)
     }
   })
-  window.parent.postMessage({ kg: 'hello' }, '*')
+  window.parent.postMessage({ kg: 'hello', name: brand.name, logo: brand.logo }, '*')
 }

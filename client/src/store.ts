@@ -678,6 +678,11 @@ async function syncDevice() {
       if (key in d.settings) localStorage.setItem('kg_' + key, JSON.stringify(d.settings[key]))
       else localStorage.removeItem('kg_' + key)
     }
+  } else if (d && d.look && typeof d.look === 'object' && localStorage.getItem('kg_device') === null) {
+    // new to the server and nothing chosen here: as the user set up their last device like this one (a TV that came
+    // back as a new one keeps its trailers' sound, its size…)
+    localStorage.setItem('kg_device', JSON.stringify(d.look))
+    await putDevice().catch(() => {})
   } else if (d && deviceParts.some((key) => localStorage.getItem('kg_' + key) !== null)) {
     await putDevice().catch(() => {})
   }

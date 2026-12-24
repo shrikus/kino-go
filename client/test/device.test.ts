@@ -43,3 +43,15 @@ test("a device edited from another one keeps what was changed on it meanwhile", 
   await assert.rejects(api.editDevice('gone', false, () => {}))
   assert.equal(b.calls.filter((c) => c.method === 'POST').length, 1)
 })
+
+test('a device new to the server takes the look of the last one like it, a set up one keeps its own', async () => {
+  const answer = (c: { url: string; method: string }) => (c.url === '/api/device' && c.method === 'GET' ? { settings: null, look: { cardTrailerSound: true } } : null)
+  const b = browser({}, answer)
+  const { sync } = await loadStore()
+  await sync({ name: 'anna' })
+  assert.deepEqual(b.json('kg_device'), { cardTrailerSound: true })
+  assert.equal(b.calls.filter((c) => c.url === '/api/device' && c.method === 'PUT').length, 1)
+  const own = browser({ kg_device: JSON.stringify({ scale: 1.1 }) }, answer)
+  await (await loadStore()).sync({ name: 'anna' })
+  assert.deepEqual(own.json('kg_device'), { scale: 1.1 })
+})

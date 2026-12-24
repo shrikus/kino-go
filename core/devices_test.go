@@ -165,6 +165,31 @@ func TestOldSession(t *testing.T) {
 	}
 }
 
+// TestLookLike: a TV that comes back as a new device (another address of the server, its cookie gone) is offered the
+// look the user set on it, not its TorrServer; another user's and another kind's are not
+func TestLookLike(t *testing.T) {
+	a, _ := testAuth(t)
+	add := func(id, auto, user string, seen int64, settings string) *Device {
+		d := &Device{ID: id, Auto: auto, Kind: "tv", Seen: seen, Users: map[string]int64{user: seen}}
+		if settings != "" {
+			d.Settings = json.RawMessage(settings)
+		}
+		a.dev.list[id] = d
+		return d
+	}
+	add("1", "Телевизор Samsung", "anna", 1, `{"device":{"scale":0.9}}`)
+	add("2", "Телевизор Samsung", "anna", 2, `{"device":{"cardTrailerSound":true},"device_ts":{"url":"http://ts"}}`)
+	add("3", "Телевизор LG", "anna", 3, `{"device":{"scale":1.1}}`)
+	add("4", "Телевизор Samsung", "mama", 4, `{"device":{"scale":1.1}}`)
+	tv := add("5", "Телевизор Samsung", "anna", 5, "")
+	if got := string(a.lookLike(tv, "anna")); got != `{"cardTrailerSound":true}` {
+		t.Fatalf("the look: %s", got)
+	}
+	if got := a.lookLike(tv, "boss"); got != nil {
+		t.Fatalf("somebody else's look: %s", got)
+	}
+}
+
 // TestAdminSetsUp: an admin pairs a box for another user (a parent's) with the admin's own settings, then sees and
 // changes it; the user cannot hand the box to somebody else
 func TestAdminSetsUp(t *testing.T) {
