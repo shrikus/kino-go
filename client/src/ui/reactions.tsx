@@ -15,6 +15,28 @@ const kinds = [
 
 type State = { cub: Record<string, number>; send: string }
 
+// known: the counts asked already (the last 100 titles, half an hour) — ahead of the card (ahead.ts), or by it. off:
+// the server has no reactions
+const known = new Map<string, { s: State; at: number }>()
+let off = false
+const keyOf = (item: Pick<Item, 'type' | 'id'>) => item.type + '_' + item.id
+const kept = (key: string) => {
+  const k = known.get(key)
+  return k && Date.now() - k.at < 30 * 60_000 ? k.s : null
+}
+export async function askReactions(item: Pick<Item, 'type' | 'id'>): Promise<State | null> {
+  const r = await fetch(`/m/reactions/${item.type}/${item.id}`).catch(() => null)
+  if (r && r.status === 404) off = true
+  const s: State | null = r && r.ok ? await r.json().catch(() => null) : null
+  if (s) {
+    off = false
+    known.delete(keyOf(item))
+    known.set(keyOf(item), { s, at: Date.now() })
+    if (known.size > 100) known.delete(known.keys().next().value as string)
+  }
+  return s
+}
+
 const short = (n: number) => (n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1).replace('.', ',') + ' тыс.' : String(n))
 
 // cubUid: this user's id for CUB (made once, then kept in their settings)
@@ -38,10 +60,11 @@ function remember(key: string, type: string) {
 }
 
 export function Reactions({ item }: { item: Pick<Item, 'type' | 'id'> }) {
-  const [s, setS] = useState<State | null>(null)
-  const key = item.type + '_' + item.id
+  const key = keyOf(item)
+  const [s, setS] = useState<State | null>(() => kept(key))
   const [mine, setMine] = useState<string>(() => (settings.get().reacted || {})[key] || '')
   const [sending, setSending] = useState(false)
+  const [, again] = useState(0)
   // what an OK did, in words for a moment: sent, already given, CUB silent (a press never does nothing)
   const [note, setNote] = useState('')
   const say = (t: string) => {
@@ -49,11 +72,14 @@ export function Reactions({ item }: { item: Pick<Item, 'type' | 'id'> }) {
     window.setTimeout(() => setNote((x) => (x === t ? '' : x)), 3500)
   }
   useEffect(() => {
-    setS(null)
+    setS(kept(key))
     setMine((settings.get().reacted || {})[key] || '')
-    fetch(`/m/reactions/${item.type}/${item.id}`).then((r) => (r.ok ? r.json() : null)).then(setS, () => {})
+    let gone = false
+    askReactions(item).then((x) => { if (!gone) { if (x) setS(x); else again((n) => n + 1) } })
+    return () => { gone = true }
   }, [key])
-  if (!s) return null
+  // their line's place is held until they come: they pushed the buttons down under the eyes
+  if (!s) return off ? null : <div class="reactions reactions--wait"><span class="reaction"><span class="reaction__icon">{kinds[0].icon}</span><span>0</span></span></div>
   const can = !!s.send && !mine && !sending
   const nameOf = (type: string) => (kinds.find((k) => k.type === type) || { name: type }).name
   const send = (type: string) => {
@@ -66,7 +92,9 @@ export function Reactions({ item }: { item: Pick<Item, 'type' | 'id'> }) {
       .then(() => {
         remember(key, type)
         setMine(type)
-        setS({ ...s, cub: { ...s.cub, [type]: (s.cub[type] || 0) + 1 } })
+        const now = { ...s, cub: { ...s.cub, [type]: (s.cub[type] || 0) + 1 } }
+        known.set(key, { s: now, at: Date.now() })
+        setS(now)
         say(`Ваша реакция «${nameOf(type)}» отправлена в CUB`)
       })
       .catch(() => say('CUB не ответил — попробуйте позже'))

@@ -214,8 +214,9 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 /* a TV: the card's head is the whole first screen — what follows (seasons, people) starts below its edge, not peeking in */
 .mode-tv .card__top { min-height: 100vh; }
 .card__top .card__body { flex: 1 1 auto; min-width: 0; }
-.mode-tv .card__top .card__body { transition: opacity 0.2s; }
-.mode-tv .card__top .card__body--wait { opacity: 0; transition: none; }
+.card__top .card__body { transition: opacity 0.15s; }
+.card__top .card__body--wait { opacity: 0; transition: none; will-change: opacity; } /* painted already: only faded in */
+.card__ratings--wait, .reactions--wait { visibility: hidden; }
 /* the poster at the left of the card, the title and the buttons beside it (the focus starts on «Смотреть»: the
    poster is not on the remote's way) */
 .card__poster { order: -1; position: relative; flex: none; margin: 7.5rem 0 1rem 3rem; height: 62vh; height: min(62vh, 42rem); width: auto; aspect-ratio: 2 / 3; border-radius: var(--radius); overflow: hidden; z-index: 1; box-shadow: 0 1.2rem 3rem rgba(0, 0, 0, 0.6); transition: transform 0.15s, box-shadow 0.15s, opacity 0.6s ease; }
@@ -297,7 +298,7 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .poster__note--hot { background: var(--accent); color: #0e1014; }
 .poster__rating--kp { background: #f60; color: #fff; }
 .reactions { display: flex; gap: 0.45rem; flex-wrap: wrap; margin-top: 0.6rem; }
-.reaction { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.25rem 0.65rem; border-radius: 999px; background: rgba(0, 0, 0, 0.45); color: #fff; font-size: 0.95rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.reaction { display: inline-flex; align-items: center; min-height: 1.8rem; box-sizing: border-box; /* with a count or without */ gap: 0.35rem; padding: 0.25rem 0.65rem; border-radius: 999px; background: rgba(0, 0, 0, 0.45); color: #fff; font-size: 0.95rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .reaction__icon { font-size: 1.15rem; line-height: 1; }
 .reaction--mine { background: rgba(242, 194, 48, 0.28); box-shadow: inset 0 0 0 2px #f2c230; }
 .reaction--mine.focused { box-shadow: inset 0 0 0 2px #f2c230, 0 0 0 0.18rem var(--accent); }
@@ -1012,7 +1013,7 @@ html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-s
   .mode-desktop .card__ratings .rating { padding: 0.2rem 0.5rem; }
   .mode-desktop .card__ratings .rating i { display: none; }
   .mode-desktop .reactions { gap: 0.3rem; }
-  .mode-desktop .reaction { padding: 0.2rem 0.5rem; gap: 0.25rem; font-size: 0.85rem; }
+  .mode-desktop .reaction { min-height: 1.55rem; padding: 0.2rem 0.5rem; gap: 0.25rem; font-size: 0.85rem; }
   .mode-desktop .reaction__icon { font-size: 1rem; }
   .mode-desktop .card__buttons { gap: 0.6rem; margin-top: 1.2rem; }
   .mode-desktop .card__more .btn, .mode-desktop .card__more .btn:hover { padding: 0.3rem 0; background: none; box-shadow: none; color: var(--accent-text); }

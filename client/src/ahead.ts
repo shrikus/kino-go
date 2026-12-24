@@ -5,6 +5,7 @@
 import { api, backdropSize, img, type Item } from './api'
 import { isTV } from './platform'
 import { askRatings } from './ratings'
+import { askReactions } from './ui/reactions'
 
 const dwell = 350 // ms
 const long = 600 // ms more
@@ -21,7 +22,8 @@ export function ahead(item: Item) {
     const frame = new Promise<void>((ok) => { timer = setTimeout(ok, long) }) // never, when the remote went on
     api.cardAhead(item.type, item.id).then((c) => {
       if (c.logo) new Image().src = img('w500', c.logo) // the title is drawn with it
-      askRatings(item).catch(() => {})
+      askRatings(item, c.imdb || undefined).catch(() => {})
+      askReactions(item)
       const b = item.backdrop || c.backdrop // the card shows the row's own first
       if (b) frame.then(() => { new Image().src = img(backdropSize(), b) })
     }, () => { if (last === key) last = '' })

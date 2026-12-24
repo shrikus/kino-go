@@ -21,11 +21,18 @@ export interface Ratings {
 
 // known: the answers of the last half an hour (100 at most) — a card opened again, or whose poster was dwelt on
 // (ahead.ts), shows its ratings at once
-const known = new Map<string, { r: Ratings; at: number }>()
+// imdb: the IMDb id they were asked with ('' — without)
+const known = new Map<string, { r: Ratings; at: number; imdb: string }>()
 const keyOf = (item: Pick<Item, 'type' | 'id'>) => item.type + ':' + item.id
 const kept = (item: Pick<Item, 'type' | 'id'>): Ratings | null => {
   const k = known.get(keyOf(item))
   return k && Date.now() - k.at < 30 * 60_000 ? k.r : null
+}
+
+// ratingsHere: a title's ratings, asked with this IMDb id, are here already
+export function ratingsHere(item: Pick<Item, 'type' | 'id'>, imdb?: string): boolean {
+  const k = known.get(keyOf(item))
+  return !!k && Date.now() - k.at < 30 * 60_000 && (!imdb || k.imdb === imdb)
 }
 
 // askRatings: a title's ratings from the server. cached: only what it has already; v=2: past what a browser kept of the
@@ -36,15 +43,16 @@ export async function askRatings(item: Pick<Item, 'type' | 'id'>, imdb?: string,
   const r: Ratings | null = x.ok ? await x.json() : null
   if (r && !cached) {
     known.delete(keyOf(item))
-    known.set(keyOf(item), { r, at: Date.now() })
+    known.set(keyOf(item), { r, at: Date.now(), imdb: imdb || '' })
     if (known.size > 100) known.delete(known.keys().next().value as string)
   }
   return r
 }
 
 // useRatings: a film's ratings (null: not yet, or none). lazy (the home screen's hero, passing over titles): what the
-// server keeps at once, the sources asked only when the title stays 2 s (their keys have daily limits)
-export function useRatings(item: Pick<Item, 'type' | 'id'> | null | undefined, imdb?: string, lazy = false): Ratings | null {
+// server keeps at once, the sources asked only when the title stays 2 s (their keys have daily limits). done: the
+// answer asked with that IMDb id is in, or failed
+export function useRatings(item: Pick<Item, 'type' | 'id'> | null | undefined, imdb?: string, lazy = false, done?: (imdb: string) => void): Ratings | null {
   const ok = !!item && !!item.id && (item.type === 'movie' || item.type === 'tv')
   const [r, setR] = useState<Ratings | null>(() => (ok ? kept(item!) : null))
   const of = useRef('')
@@ -55,7 +63,7 @@ export function useRatings(item: Pick<Item, 'type' | 'id'> | null | undefined, i
     of.current = key
     if (!ok) return
     let gone = false
-    const ask = (cached: boolean) => { askRatings(item!, imdb, cached).then((x) => { if (!gone && x) setR(x) }, () => {}) }
+    const ask = (cached: boolean) => { askRatings(item!, imdb, cached).then((x) => { if (!gone && x) setR(x) }, () => {}).then(() => { if (!gone && done) done(imdb || '') }) }
     let t = 0
     if (lazy) {
       ask(true)

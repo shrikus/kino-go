@@ -1,4 +1,4 @@
-import { useRatings, votes, type Ratings } from '../ratings'
+import { ratingsHere, useRatings, votes, type Ratings } from '../ratings'
 import { PersonTile } from './lists'
 import { Reactions } from '../ui/reactions'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
@@ -184,7 +184,8 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   }, [active])
   const [card, setCard] = useState<CardT | null>(() => api.cardHere(item.type, item.id) || null) // asked ahead: whole at once
   const imdbId = card && card.imdb
-  const kp = useRatings(item, card ? imdbId || undefined : undefined) // other sites' ratings (the ratings module)
+  const [ratedOf, setRatedOf] = useState<string | null>(null) // the IMDb id the ratings here were asked with
+  const kp = useRatings(item, card ? imdbId || undefined : undefined, false, setRatedOf) // other sites' ratings (the ratings module)
   const [error, setError] = useState('')
   const [marked, setMarked] = useState(bookmarks.has(item))
   const [season, setSeason] = useState(0)
@@ -192,12 +193,10 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   const [badLogo, setBadLogo] = useState('') // a logo that did not load: the title in text in its place
   const [logoUp, setLogoUp] = useState('') // the logo loaded: shown only then, whole (not text first, then the logo)
   // the title in text waits a moment for the card and its logo, so the logo does not replace it before the eyes
-  const [titleWaited, setTitleWaited] = useState(false)
-  useEffect(() => {
-    setTitleWaited(false)
-    const t = setTimeout(() => setTitleWaited(true), 1500)
-    return () => clearTimeout(t)
-  }, [item.type, item.id])
+  // (with the head, below); once it is there it stays
+  const [shown, setShown] = useState(false)
+  const [rest, setRest] = useState(false)
+  const late = useRef({ title: false, next: false }) // what the head was shown without
   const [still, setStill] = useState<{ small: string; big: string } | null>(null) // a frame full screen
   const [award, setAward] = useState<NonNullable<KPInfo['awards']>[number] | null>(null)
   const [episodes, setEpisodes] = useState<Episode[] | null>(null)
@@ -549,25 +548,33 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   const meta = [years, c.genres && c.genres.slice(0, 3).join(', '), c.runtime ? hhmm(c.runtime) : '',
     c.countries && c.countries.slice(0, 2).join(', ')].filter(Boolean)
   const logo = card && card.logo && card.logo !== badLogo ? card.logo : ''
-  const logoShown = !!logo && logoUp === logo
+  const logoShown = !!logo && logoUp === logo && !(shown && late.current.title)
   // the text: none while the card and its logo may still come (a moment), then where no logo shows
-  const titleText = !logoShown && (titleWaited || (!!card && !logo))
-  // a TV: the head's text shows once, whole — the card, its logo, the ratings and the next episode in (0.8 s at most:
-  // then what there is). Each came on its own and pushed the buttons down under the eyes. Its buttons take the
-  // remote's focus meanwhile. The rows under the head (off the screen) are drawn after it: all in one go held a TV still
-  const whole = !!card && (!logo || logoShown) && !!kp && nextKnown
-  const [shown, setShown] = useState(!isTV)
-  const [rest, setRest] = useState(!isTV)
+  const titleText = !logoShown && (shown || (!!card && !logo))
+  // the head's text shows once, whole — the card, its logo, the ratings and the next episode in (0.6 s at most: then
+  // what there is, and what comes later moves nothing: the title stays in text, the next episode goes under the
+  // buttons, the ratings' and the reactions' lines have their places held). Each came on its own and pushed the
+  // buttons down under the eyes. The buttons take the remote's focus meanwhile. The rows under the head (off the
+  // screen) are drawn after it: all in one go held a TV still
+  const rated = !!card && (ratedOf === (imdbId || '') || ratingsHere(item, imdbId || undefined))
+  const whole = !!card && (!logo || logoShown) && rated && nextKnown
+  const show = () => {
+    late.current = { title: !logoShown, next: !nextKnown }
+    setShown(true)
+  }
+  const nextLate = shown && late.current.next
+  const showRef = useRef(show)
+  showRef.current = show
   useEffect(() => {
     if (shown) return
-    const t = setTimeout(() => setShown(true), 800)
+    const t = setTimeout(() => showRef.current(), 600)
     return () => clearTimeout(t)
-  }, [])
+  }, [shown])
   useEffect(() => {
     if (shown || (!whole && !error)) return
-    const t = setTimeout(() => setShown(true), 40) // the plot's lines are fitted meanwhile
+    const t = setTimeout(() => showRef.current(), 40) // the plot's lines are fitted meanwhile
     return () => clearTimeout(t)
-  }, [whole, !!error])
+  }, [whole, !!error, shown])
   useEffect(() => {
     if (!shown || rest) return
     const t = setTimeout(() => setRest(true), 250) // the head's own fade over
@@ -636,8 +643,8 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
           {badges.map((b) => <span key={b} class="card__badge">{b}</span>)}
           {meta.length ? <span>{meta.join(' · ')}</span> : null}
         </div>
-        {nextEp ? <div class="card__next">{nextEp}</div> : null}
-        <div class="card__ratings"><RatingChips r={kp} tmdb={other ? undefined : c.rating} tmdbVotes={card ? card.votes : undefined} /></div>
+        {nextEp && !nextLate ? <div class="card__next">{nextEp}</div> : null}
+        <div class={'card__ratings' + (rated ? '' : ' card__ratings--wait')}><RatingChips r={kp} tmdb={other ? undefined : c.rating} tmdbVotes={card ? card.votes : undefined} /></div>
         <Reactions item={c} />
         {/* down from the buttons: the plot when it opens (cut), else the chosen season (a season begun: its episode to
             land on) — never an episode past them */}
@@ -652,6 +659,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
           {hasTrailer ? <Button icon="🎬" onClick={openTrailer}>Трейлер</Button> : null}
         </div>
         {/* under the buttons: they stay where the eye and the remote are, the text reads after them */}
+        {nextEp && nextLate ? <div class="card__next">{nextEp}</div> : null}
         {card && card.tagline ? <div class="card__tagline">{card.tagline}</div> : null}
         {card && card.overview && plotUnder ? (
           <p class={'card__overview' + (plotOpen ? '' : ' card__overview--clamp') + (isTV && plotCut ? ' card__overview--stop' : '')}

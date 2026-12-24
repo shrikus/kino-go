@@ -70,6 +70,13 @@ export function lumaOf(im: HTMLImageElement): number | null {
 // dimTo: a backdrop over the dark page no brighter than luma on average — its opacity lowered so (cheaper on a TV
 // box than a filter); one that cannot be read gets a fixed share
 export function dimTo(im: HTMLImageElement, luma: number) {
-  const l = lumaOf(im)
-  im.style.opacity = String(l === null ? 0.4 : l > luma ? Math.max(0.15, luma / l) : 1)
+  const src = im.src
+  const dim = () => {
+    if (im.src !== src) return // another picture meanwhile: its own load dims it
+    const l = lumaOf(im)
+    im.style.opacity = String(l === null ? 0.4 : l > luma ? Math.max(0.15, luma / l) : 1)
+  }
+  // unpacked aside first: reading its pixels (and drawing it) unpacked it at once, a TV stood still meanwhile
+  if (im.decode) im.decode().then(dim, dim)
+  else dim()
 }
