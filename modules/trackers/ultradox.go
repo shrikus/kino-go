@@ -26,7 +26,7 @@ func init() { registerDriver(func() Driver { return ultradox{} }) }
 
 func (ultradox) Info() Info {
 	return Info{ID: "ultradox", Name: "Ultradox", Site: "https://ultradox.vip/", Type: "public", Cats: udCats,
-		RefererURL: "https://www.google.com/", Rev: 1}
+		RefererURL: "https://www.google.com/", Parallel: 4, Rev: 1}
 }
 
 var udCats = []Cat{
@@ -213,21 +213,14 @@ func (d ultradox) Search(ctx context.Context, s *Session, q Query) ([]Release, e
 			news = append(news, m[2])
 		}
 	}
-	var out []Release
-	for i, id := range news {
-		if i >= udSearchPages {
-			break
-		}
-		page, err := s.Get(ctx, "index.php", "newsid="+id)
+	news = news[:min(len(news), udSearchPages)]
+	return atOnce(len(news), func(i int) ([]Release, error) {
+		page, err := s.Get(ctx, "index.php", "newsid="+news[i])
 		if err != nil {
-			if len(out) > 0 {
-				break
-			}
 			return nil, err
 		}
-		out = append(out, udPageTorrents(s, page.Body, id)...)
-	}
-	return out, nil
+		return udPageTorrents(s, page.Body, news[i]), nil
+	})
 }
 
 // List walks <section>/page/<n>/ from 2, newest first.

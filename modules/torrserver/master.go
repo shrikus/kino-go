@@ -47,7 +47,8 @@ var masterCounts struct {
 	busy bool
 }
 
-const countsFresh = 10 * time.Minute
+// countsFresh: an hour — the master counts millions of tracks for it (up to 2 s), and only an admin's page shows it
+const countsFresh = time.Hour
 
 // theMasterCounts: the master's counts (nil — no master, or not known yet)
 func theMasterCounts() *ProbeCounts {

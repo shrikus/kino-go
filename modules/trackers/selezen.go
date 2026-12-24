@@ -99,9 +99,9 @@ func (d selezen) Search(ctx context.Context, s *Session, q Query) ([]Release, er
 		}
 		return out, nil
 	}
-	var out []Release
-	// DataLife Engine's search: 10 results a page; up to three pages
-	for page := 1; page <= 3; page++ {
+	// DataLife Engine's search: 10 results a page; up to three pages, the second and the third at once (the site takes
+	// 2–3 s for each)
+	get := func(page int) ([]Release, int, error) {
 		v := url.Values{"do": {"search"}, "subaction": {"search"}, "story": {q.Text}}
 		if page > 1 {
 			v.Set("search_start", strconv.Itoa(page))
@@ -109,18 +109,23 @@ func (d selezen) Search(ctx context.Context, s *Session, q Query) ([]Release, er
 		}
 		p, err := s.Get(ctx, "index.php", v.Encode())
 		if err != nil {
-			if page > 1 {
-				break
-			}
-			return nil, err
+			return nil, 0, err
 		}
-		out = append(out, selezenCards(p.Body)...)
-		m := selezenFound.FindSubmatch(p.Body)
-		if m == nil || atoi(string(m[1])) <= page*10 {
-			break
+		found := 0
+		if m := selezenFound.FindSubmatch(p.Body); m != nil {
+			found = atoi(string(m[1]))
 		}
+		return selezenCards(p.Body), found, nil
 	}
-	return out, nil
+	out, found, err := get(1)
+	if err != nil {
+		return nil, err
+	}
+	rest, _ := atOnce(min((found+9)/10, 3)-1, func(i int) ([]Release, error) {
+		rels, _, err := get(i + 2)
+		return rels, err
+	})
+	return append(out, rest...), nil
 }
 
 // List walks <section>page/<n>/, newest first; a page with no cards ends the section.

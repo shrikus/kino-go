@@ -3,8 +3,10 @@ package trackers
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -46,6 +48,26 @@ type Info struct {
 type Query struct {
 	Text string
 	Cats []string // tracker categories to search in (only when Info.SiteCats); empty = all
+}
+
+// atOnce: a search's n pages read at once (the session's Parallel holds them to what the site is given), their releases
+// in the pages' order; a page that failed is left out, all of them — its error
+func atOnce(n int, read func(i int) ([]Release, error)) ([]Release, error) {
+	if n <= 0 {
+		return nil, nil
+	}
+	pages, errs := make([][]Release, n), make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() { pages[i], errs[i] = read(i) })
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err == nil {
+			return slices.Concat(pages...), nil
+		}
+	}
+	return nil, errs[0]
 }
 
 // Release is one search result as parsed from the tracker.
