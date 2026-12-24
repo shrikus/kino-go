@@ -131,8 +131,8 @@ class ServerScreen(private val activity: Activity, private val onOpen: (String) 
 
     val shown get() = visibility == View.VISIBLE
 
-    // ask: the form, with what went wrong. A server that did not answer: the button has the focus (OK tries again, no
-    // keyboard in the way); a first start or a slip — the field.
+    // ask: the form, with what went wrong. retry — a first start (an address stands in the field already) or a server
+    // that did not answer: the button has the focus (OK opens, no keyboard in the way); else the field.
     fun ask(address: String, wrong: String, canCancel: Boolean, retry: Boolean = false) {
         visibility = View.VISIBLE
         going.visibility = View.GONE
@@ -142,7 +142,9 @@ class ServerScreen(private val activity: Activity, private val onOpen: (String) 
         error.text = wrong
         error.visibility = if (wrong.isEmpty()) View.GONE else View.VISIBLE
         keys.setText(if (canCancel) R.string.server_back_cancel else R.string.server_back_exit)
-        (if (retry) button else field).requestFocus()
+        // once it is laid out: asked before (the app's start) the focus went to the page under this screen, and a
+        // remote's OK with it
+        post { if (shown && form.visibility == View.VISIBLE) (if (retry) button else field).requestFocus() }
     }
 
     fun checking(address: String) {

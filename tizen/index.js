@@ -7,6 +7,8 @@
   var KEY = 'kinogo_server';
   // a build for one server (tizen/build.sh <url>) opens it without asking for the address; the public build asks
   var DEFAULT = '';
+  // the first start: this address stands in the field, the button has the focus — OK opens it, another one is typed over it
+  var FIRST = 'kinom.net';
   // mark: a step, told to the server as a tiny image request (seen in its log; a TV has no console)
   function mark(step) {
     try {
@@ -63,15 +65,17 @@
     return s;
   }
 
-  function ask(msg) {
+  // typed: what was typed and did not do, left in the field to be put right
+  function ask(msg, typed) {
     frame.hidden = true;
     frame.removeAttribute('src');
     start.hidden = false;
     going.hidden = true;
     form.hidden = false;
     err.textContent = msg || '';
-    addr.value = localStorage.getItem(KEY) || DEFAULT;
-    setTimeout(function () { addr.focus(); }, 50);
+    var known = localStorage.getItem(KEY) || DEFAULT;
+    addr.value = typed || known || FIRST;
+    setTimeout(function () { (typed || known ? addr : submit).focus(); }, 50);
   }
 
   // open: the server's client in the frame; no hello from it in 25 s — the address page with a word
@@ -108,7 +112,7 @@
   function probe(list, i, unknown) {
     if (i >= list.length) {
       if (unknown) return go(list[0]);
-      return ask('KinoGo не отвечает: ' + list.join(' и '));
+      return ask('KinoGo не отвечает: ' + list.join(' и '), (addr.value || '').trim());
     }
     answers(list[i], function (ok) {
       if (ok) return go(list[i]);
@@ -125,7 +129,7 @@
     e.preventDefault();
     var typed = (addr.value || '').trim();
     var url = normalize(typed);
-    if (!url) return ask('Это не похоже на адрес сервера');
+    if (!url) return ask('Это не похоже на адрес сервера', typed);
     // no scheme typed: the guessed one, then the other (a server at home may have no https, a site no http)
     var list = /^https?:\/\//i.test(typed) ? [url] : [url, url.indexOf('https:') === 0 ? 'http:' + url.slice(6) : 'https:' + url.slice(5)];
     form.hidden = true;

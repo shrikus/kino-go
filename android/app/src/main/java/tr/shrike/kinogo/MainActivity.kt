@@ -70,7 +70,8 @@ class MainActivity : Activity() {
         web.requestFocus(View.FOCUS_DOWN)
 
         val url = serverUrl()
-        if (url.isEmpty()) askServer() else web.loadUrl(url)
+        // the first start: kinom.net stands in the field and the button has the focus — OK opens it, another is typed over it
+        if (url.isEmpty()) askServer(getString(R.string.server_example), retry = true) else web.loadUrl(url)
         web.postDelayed({ if (alive()) updater.auto() }, 5000)
     }
 

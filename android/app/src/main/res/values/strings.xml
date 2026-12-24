@@ -3,7 +3,7 @@
     <string name="server_title">Адрес сервера KinoGo</string>
     <string name="server_about">Фильмы и сериалы с ваших трекеров</string>
     <string name="server_example">kinom.net</string>
-    <string name="server_hint">Адрес сервера KinoGo, например kinom.net, а дома можно 192.168.1.20:9118. Его спросят один раз.</string>
+    <string name="server_hint">Адрес сервера KinoGo. Есть свой сервер — впишите его, дома можно 192.168.1.20:9118. Адрес спросят один раз.</string>
     <string name="server_back_exit">«Назад» — выйти</string>
     <string name="server_back_cancel">«Назад» — отмена</string>
     <string name="ok">Открыть</string>
