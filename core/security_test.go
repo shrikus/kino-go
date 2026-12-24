@@ -111,6 +111,20 @@ func TestCrossSite(t *testing.T) {
 	if c := add("a7", "Origin", "null", "X-KinoGo-Frame", "1"); c != 200 {
 		t.Errorf("our Tizen app's frame (Origin null): %d", c)
 	}
+	// an old Android box (Chrome 66) does the same: our page's own mark, which leaves its cookies Lax — that browser
+	// drops SameSite=None
+	if c := add("a9", "Origin", "null", "X-KinoGo", "1"); c != 200 {
+		t.Errorf("our page in an old WebView (Origin null): %d", c)
+	}
+	if c := add("a10", "Origin", "https://evil.example", "X-KinoGo", "1"); c != 403 {
+		t.Errorf("another origin with our mark: %d", c)
+	}
+	r := httptest.NewRequest("POST", "/api/auth/login", nil)
+	r.Header.Set("X-Forwarded-Proto", "https")
+	r.Header.Set("X-KinoGo", "1")
+	if sameSite(r) != http.SameSiteLaxMode {
+		t.Error("our mark changed the cookies")
+	}
 	if c := add("a8", "Origin", "null", "X-KinoGo-Frame", "1", "Sec-Fetch-Site", "cross-site"); c != 403 {
 		t.Errorf("Origin null from a cross-site page: %d", c)
 	}

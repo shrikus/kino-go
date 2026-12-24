@@ -489,6 +489,8 @@ const memoMax = 400
 export function clearMemo() { memo.clear() }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  // a state change says it is our page's own (the server takes an old browser's Origin null by it)
+  if (init && init.method) init = { ...init, headers: { ...(init.headers as Record<string, string>), 'X-KinoGo': '1' } }
   // in our Samsung TV app's frame: said, so the server sets its cookies for a frame (SameSite=None)
   if (framed) init = { ...init, headers: { ...(init?.headers as Record<string, string>), 'X-KinoGo-Frame': '1' } }
   const r = await fetch(url, init)

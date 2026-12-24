@@ -606,8 +606,8 @@ export function applyDevice(settings: Record<string, unknown>) {
   window.dispatchEvent(new Event('kg-tv'))
 }
 
-// a PUT's headers: JSON, and in our Samsung TV app's frame said so (the server takes Tizen 5.5's Origin null by it)
-const putHeaders = (): Record<string, string> => (framed ? { 'Content-Type': 'application/json', 'X-KinoGo-Frame': '1' } : { 'Content-Type': 'application/json' })
+// a PUT's headers: JSON, our page's own mark (api.ts, request), and in our Samsung TV app's frame that said too
+const putHeaders = (): Record<string, string> => ({ 'Content-Type': 'application/json', 'X-KinoGo': '1', ...(framed ? { 'X-KinoGo-Frame': '1' } : {}) })
 
 // deviceSaveError: why the server did not keep this device's settings («слишком много устройств»…), '' — it did;
 // Settings shows it (kg-device-error)

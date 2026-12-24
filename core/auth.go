@@ -461,9 +461,10 @@ func (a *Auth) crossSite(r *http.Request) bool {
 	u, err := url.Parse(o)
 	if err != nil || u.Hostname() == "" {
 		// "null": a sandboxed frame, a file, a redirect from elsewhere — or our Samsung TV app's frame on Tizen 5.5
-		// (2020), whose runtime sends null for it. That frame says so (X-KinoGo-Frame): a header no other site's
+		// (2020), or an old Android box's WebView (Chrome 66), whose runtimes send null for our own page. The page
+		// says it is ours (X-KinoGo; an older client in the frame only X-KinoGo-Frame): a header no other site's
 		// page can send, a custom header needs a CORS preflight and this server allows none.
-		return o != "null" || r.Header.Get("X-KinoGo-Frame") == ""
+		return o != "null" || r.Header.Get("X-KinoGo") == "" && r.Header.Get("X-KinoGo-Frame") == ""
 	}
 	ours := []string{r.Host, r.Header.Get("X-Forwarded-Host")}
 	if p, err := url.Parse(a.public); err == nil && a.public != "" {
