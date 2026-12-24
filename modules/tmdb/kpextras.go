@@ -111,7 +111,8 @@ func (m *Module) handleKPYa(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	m.kpPicture(w, r, "https://avatars.mds.yandex.net/"+p, 1<<10)
+	u := "https://avatars.mds.yandex.net/" + p
+	m.kpPicture(w, r, u, []string{u}, 1<<10)
 }
 
 func money(v int64, cur string) *Money {

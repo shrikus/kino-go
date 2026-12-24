@@ -42,9 +42,11 @@ type Policy struct {
 	Stale    time.Duration // after Fresh: serve and refresh in the background
 	Keep     time.Duration // total lifetime: fallback when the upstream fails; at least Fresh+Stale
 	Negative time.Duration // remember a failed fetch (with nothing to serve) for this long
-	Timeout  time.Duration // fetch timeout, default 30s
-	File     bool          // store as a file instead of a SQLite row (large blobs)
-	Memory   bool          // memory tier only, not persisted
+	// NegativeOf, when set, says it by the error (a missing picture for long, a source out of breath shortly); 0 — Negative
+	NegativeOf func(error) time.Duration
+	Timeout    time.Duration // fetch timeout, default 30s
+	File       bool          // store as a file instead of a SQLite row (large blobs)
+	Memory     bool          // memory tier only, not persisted
 }
 
 func (p Policy) keep() time.Duration {
@@ -323,9 +325,15 @@ func (c *Cache) start(n *Namespace, key string, p Policy, fetch FetchFunc) *call
 			}
 		} else {
 			n.st.Errors.Add(1)
-			if p.Negative > 0 {
+			neg := p.Negative
+			if p.NegativeOf != nil {
+				if d := p.NegativeOf(cl.err); d > 0 {
+					neg = d
+				}
+			}
+			if neg > 0 {
 				c.mu.Lock()
-				c.neg[k] = negative{err: cl.err, until: time.Now().Add(p.Negative)}
+				c.neg[k] = negative{err: cl.err, until: time.Now().Add(neg)}
 				c.mu.Unlock()
 			}
 		}

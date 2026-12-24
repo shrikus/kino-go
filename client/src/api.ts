@@ -475,7 +475,8 @@ export class ApiError extends Error {
 // memo: answers kept for screens that come back (a card, a row, the home page) — a while (memoLife), at most memoMax
 // of them (the oldest used go first), and dropped all when the user changes (clearMemo: what a children's profile
 // is shown is not an adult's)
-const memo = new Map<string, { p: Promise<unknown>; at: number }>()
+// v: the answer once it is in (peek: a card drawn whole at once)
+const memo = new Map<string, { p: Promise<unknown>; at: number; v?: unknown }>()
 const memoLife = 30 * 60_000
 const memoMax = 400
 
@@ -508,13 +509,20 @@ function get<T>(url: string, cache = true): Promise<T> {
   }
   const p = request<T>(url)
   if (cache) {
-    const e = { p, at: Date.now() }
+    const e: { p: Promise<unknown>; at: number; v?: unknown } = { p, at: Date.now() }
+    p.then((v) => { e.v = v }, () => {})
     memo.delete(url)
     memo.set(url, e)
     while (memo.size > memoMax) memo.delete(memo.keys().next().value as string)
     p.catch(() => { if (memo.get(url) === e) memo.delete(url) })
   }
   return p
+}
+
+// peek: an answer that is in already (undefined: not here)
+function peek<T>(url: string): T | undefined {
+  const hit = memo.get(url)
+  return hit && Date.now() - hit.at < memoLife ? hit.v as T | undefined : undefined
 }
 
 // getAhead: an answer asked before the viewer does (ahead.ts), kept for get() once it is in — a busy server refuses
@@ -524,7 +532,7 @@ async function getAhead<T>(url: string): Promise<T> {
   if (hit && Date.now() - hit.at < memoLife) return hit.p as Promise<T>
   const user = memoOf
   const r = await request<T>(url, { headers: { 'X-KinoGo-Ahead': '1' } })
-  if (user === memoOf && !memo.has(url)) memo.set(url, { p: Promise.resolve(r), at: Date.now() })
+  if (user === memoOf && !memo.has(url)) memo.set(url, { p: Promise.resolve(r), at: Date.now(), v: r })
   return r
 }
 
@@ -774,6 +782,7 @@ export const api = {
   person: (id: number) => get<PersonPage>(`/m/tmdb/person/${id}`),
   genres: () => get<Record<Kind, Genre[]>>('/m/tmdb/genres'),
   card: (type: Kind, id: ItemId) => get<Card>(cardURL(type, id)),
+  cardHere: (type: Kind, id: ItemId) => peek<Card>(cardURL(type, id)),
   cardAhead: (type: Kind, id: ItemId) => getAhead<Card>(cardURL(type, id)),
   // probeWalk: the server's tracks walk through the owner's TorrServer (an admin's): its settings and where it stands
   probeWalk: () => get<ProbeWalk>('/m/torrserver/probewalk', false),

@@ -64,7 +64,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 		Negative: 30 * time.Second, Timeout: 25 * time.Second}
 	// a TMDB picture never changes (a new one is a new name): never stale, kept while the cache has room
 	m.imgPol = cache.Policy{Fresh: 100 * 365 * 24 * time.Hour, Keep: 100 * 365 * 24 * time.Hour,
-		Negative: time.Hour, Timeout: 30 * time.Second, File: true}
+		Negative: time.Hour, NegativeOf: pictureNegative, Timeout: 30 * time.Second, File: true}
 	if dir := strings.TrimSpace(m.cfg.PicturesDir); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err

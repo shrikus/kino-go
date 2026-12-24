@@ -7,6 +7,7 @@ import { Button, Modal, Row, Spinner } from '../ui/parts'
 import { ErrorView } from '../ui/errors'
 import { go } from '../router'
 import { resumeOf } from './card'
+import { readKept, writeKept } from '../kept'
 import { caughtUp, isSeen, markSeen, seriesDone } from '../ui/seen'
 
 // Home is the home screen, or a catalog section (cat): rows of posters over the background gradient
@@ -17,7 +18,8 @@ import { caughtUp, isSeen, markSeen, seriesDone } from '../ui/seen'
 const firstPages = new Map<string, { rows: RowT[]; more: boolean; at: number }>()
 const firstPageFresh = 30 * 60 * 1000
 
-// upcomingKept: the last answer on the series finished up to an episode (their next episodes), for this run of the app
+// upcomingKept: the last answer on the series finished up to an episode (their next episodes) — of this run of the app,
+// at its start of the last one (kept.ts)
 type UpcomingMap = Record<string, { date?: string; s?: number; e?: number; ended?: boolean }>
 type UpcomingAnswer = { ids: string; v: UpcomingMap; at: number }
 let upcomingKept: UpcomingAnswer | null = null
@@ -110,25 +112,28 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
     return () => window.removeEventListener('kg-settings', again)
   }, [])
 
-  // the series finished up to an episode: their next episodes (when they air), to tell the ones caught up with. A series finished up to an episode stays out of «Продолжить просмотр» until the answer comes: drawn first and taken
-  // out a moment later, it jumped out of the row under the viewer's eyes. The answer is kept for this run of the app
-  // (upcomingKept): the home screen opened again knows at once
+  // the series watched lately: their next episodes (when they air), to tell the ones caught up with. A series finished
+  // up to an episode stays out of «Продолжить просмотр» until the answer comes: drawn first and taken out a moment
+  // later, it jumped out of the row under the viewer's eyes. So the answer is kept, between the app's runs too
+  // (upcomingKept), and asked for all of them, not the finished ones alone: an episode finished last is known already
   const past = cat ? [] : history.list().map((w) => whereIn(w)) // the episodes marked watched by hand counted in
   const old = Date.now() - 60 * 24 * 3600 * 1000 // not touched for two months: not in the row, nothing to ask
-  const doneTv = past.filter((w) => w.done && w.item.type === 'tv' && !w.hidden && w.at >= old).map((w) => w.item.id).slice(0, 60).join(',')
-  const [upc, setUpc] = useState<UpcomingAnswer | null>(upcomingKept)
+  const lateTv = past.filter((w) => w.item.type === 'tv' && !w.hidden && w.at >= old)
+  const askTv = [...lateTv.filter((w) => w.done), ...lateTv.filter((w) => !w.done)].map((w) => w.item.id).slice(0, 60).join(',')
+  const [upc, setUpc] = useState<UpcomingAnswer | null>(() => upcomingKept || (cat ? null : upcomingKept = readKept<UpcomingAnswer>('upcoming')))
   const answered = new Set(upc ? upc.ids.split(',') : []) // the series the answer covers
   const upcoming = upc ? upc.v : {}
   useEffect(() => {
-    if (!active || !doneTv) return
-    const ids = doneTv
-    const done = (v: UpcomingMap) => {
+    if (!active || !askTv) return
+    const ids = askTv
+    const done = (v: UpcomingMap, came = true) => {
       upcomingKept = { ids, v, at: Date.now() }
+      if (came) writeKept('upcoming', upcomingKept)
       setUpc(upcomingKept)
     }
     // asked again each time the screen comes back (a new episode out brings the series back), a kept answer drawn meanwhile
-    api.nextEpisodes(ids.split(',').map((x) => (/^\d+$/.test(x) ? Number(x) : x))).then(done, () => done(upc && upc.ids === ids ? upc.v : {}))
-  }, [active, doneTv])
+    api.nextEpisodes(ids.split(',').map((x) => (/^\d+$/.test(x) ? Number(x) : x))).then((v) => done(v), () => done(upc ? upc.v : {}, false))
+  }, [active, askTv])
   // the viewer's own rows only on the home screen; "continue" says where each was left. Not in it: what the viewer
   // took out or marked watched (a long OK on the poster), a film watched to the end, a series caught up with (its
   // finished episode is the last out: the next one airs later), a start that went nowhere — under 3 minutes in the

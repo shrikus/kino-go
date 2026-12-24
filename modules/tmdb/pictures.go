@@ -10,7 +10,8 @@ package tmdb
 //	GET /m/ratings/kp/cover/{id}            a title's backdrop (its address asked of the master: it is in the card)
 //
 // The mirrors are picked at random each time (the load spread over them); one that fails is skipped for 5 minutes.
-// Failing is not answering: no connection, a 5xx, or a 200 that is not a picture; a 404 is an answer.
+// Failing is not answering: no connection, a 5xx, a refusal (403, 429), or a 200 that is not a picture; a 404 is an
+// answer. A picture that is not there is asked again in an hour, one that failed in 20 seconds.
 
 import (
 	"context"
@@ -117,10 +118,20 @@ func (m *Module) fetchPicture(ctx context.Context, upstream string) ([]byte, err
 }
 
 // answered: an error that is an HTTP answer (a missing picture), not a way that does not work (no connection, a
-// 5xx, a body that is not a picture)
+// 5xx, too many asked or shut out, a body that is not a picture)
 func answered(err error) bool {
 	var ue upstreamError
-	return err == nil || (errors.As(err, &ue) && ue.status < http.StatusInternalServerError)
+	return err == nil || (errors.As(err, &ue) && ue.status < http.StatusInternalServerError &&
+		ue.status != http.StatusForbidden && ue.status != http.StatusTooManyRequests)
+}
+
+// pictureNegative: how long a picture that did not come is not asked again — one that is not there by the policy
+// (an hour), one its source failed to give shortly
+func pictureNegative(err error) time.Duration {
+	if answered(err) {
+		return 0
+	}
+	return 20 * time.Second
 }
 
 // --- Kinopoisk's
@@ -131,17 +142,29 @@ func kpID(r *http.Request) (int, bool) {
 	return n, err == nil && n > 0 && n < 1e9
 }
 
+// kpPosterWays: a poster's addresses — Kinopoisk's own, then Kinopoisk API Unofficial's (it only sends on to the same
+// picture: twice as slow, and it refuses some of a page's posters asked at once)
+func kpPosterWays(id int, small bool) []string {
+	n := strconv.Itoa(id) + ".jpg"
+	if small {
+		return []string{"https://st.kp.yandex.net/images/film_iphone/iphone360_" + n, kpUnofficial + "kp_small/" + n}
+	}
+	return []string{"https://st.kp.yandex.net/images/film_big/" + n, kpUnofficial + "kp/" + n}
+}
+
+const kpUnofficial = "https://kinopoiskapiunofficial.tech/images/posters/"
+
+// kpStub: Kinopoisk's picture for «no picture» is 2.4 KB; a real one is larger than this
+const kpStub = 4 << 10
+
 func (m *Module) handleKPPoster(w http.ResponseWriter, r *http.Request) {
 	id, ok := kpID(r)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	dir := "kp"
-	if r.URL.Query().Get("small") == "1" {
-		dir = "kp_small"
-	}
-	m.kpPicture(w, r, "https://kinopoiskapiunofficial.tech/images/posters/"+dir+"/"+strconv.Itoa(id)+".jpg", 0)
+	ways := kpPosterWays(id, r.URL.Query().Get("small") == "1")
+	m.kpPicture(w, r, ways[1], ways, kpStub) // kept under the address they were first fetched from
 }
 
 // handleKPStaff: a person's photo; Kinopoisk's stub for a person without one (its logo, 2.4 KB) is none — the card
@@ -152,7 +175,8 @@ func (m *Module) handleKPStaff(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	m.kpPicture(w, r, "https://st.kp.yandex.net/images/actor_iphone/iphone360_"+strconv.Itoa(id)+".jpg", 4<<10)
+	u := "https://st.kp.yandex.net/images/actor_iphone/iphone360_" + strconv.Itoa(id) + ".jpg"
+	m.kpPicture(w, r, u, []string{u}, kpStub)
 }
 
 // handleKPCover: a title's backdrop — its address is in the card the master holds (asked once, kept with the picture)
@@ -172,7 +196,7 @@ func (m *Module) handleKPCover(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, clientErr(err), http.StatusBadGateway)
 		return
 	}
-	m.kpPicture(w, r, u, 0)
+	m.kpPicture(w, r, u, []string{u}, 0)
 }
 
 // errNoCover: Kinopoisk has no backdrop of the title (kept as a negative answer: a minute)
@@ -207,15 +231,24 @@ func kpPictureHost(u string) bool {
 	return strings.HasSuffix(h, ".yandex.net") || h == "kinopoiskapiunofficial.tech" && strings.HasPrefix(p.Path, "/images/")
 }
 
-// kpPicture: a Kinopoisk picture through this server's cache; one smaller than least bytes is no picture
-func (m *Module) kpPicture(w http.ResponseWriter, r *http.Request, u string, least int) {
-	data, _, err := m.kpImg.Get(r.Context(), u, m.imgPol, func(ctx context.Context) ([]byte, error) {
-		data, cut, err := m.get(ctx, u, "")
+// fetchKP: a Kinopoisk picture — the first way that gives it
+func (m *Module) fetchKP(ctx context.Context, ways []string) (data []byte, err error) {
+	for _, u := range ways {
+		var cut bool
+		data, cut, err = m.get(ctx, u, "")
 		if err == nil && (cut || !strings.HasPrefix(http.DetectContentType(data), "image/")) {
 			err = fmt.Errorf("%w: not a picture", errBadBody)
 		}
-		return data, err
-	})
+		if answered(err) || ctx.Err() != nil {
+			break
+		}
+	}
+	return data, err
+}
+
+// kpPicture: a Kinopoisk picture through this server's cache (kept under key); one smaller than least bytes is none
+func (m *Module) kpPicture(w http.ResponseWriter, r *http.Request, key string, ways []string, least int) {
+	data, _, err := m.kpImg.Get(r.Context(), key, m.imgPol, func(ctx context.Context) ([]byte, error) { return m.fetchKP(ctx, ways) })
 	if err != nil {
 		var ue upstreamError
 		if errors.As(err, &ue) && ue.status == http.StatusNotFound {

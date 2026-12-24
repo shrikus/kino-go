@@ -182,7 +182,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   useEffect(() => {
     if (active) refresh((n) => n + 1)
   }, [active])
-  const [card, setCard] = useState<CardT | null>(null)
+  const [card, setCard] = useState<CardT | null>(() => api.cardHere(item.type, item.id) || null) // asked ahead: whole at once
   const imdbId = card && card.imdb
   const kp = useRatings(item, card ? imdbId || undefined : undefined) // other sites' ratings (the ratings module)
   const [error, setError] = useState('')
@@ -415,12 +415,14 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
 
   // a series' next episode (KinoDB's schedule): when it comes out, or that the series is over
   const [nextEp, setNextEp] = useState('')
+  const [nextKnown, setNextKnown] = useState(item.type !== 'tv')
   useEffect(() => {
     setNextEp('')
     if (item.type !== 'tv') return
     let alive = true
     api.nextEpisodes([item.id]).then((r) => {
       const n = r[String(item.id)]
+      if (alive) setNextKnown(true)
       if (!alive || !n) return
       if (n.ended) return setNextEp('Сериал завершён')
       if (!n.date) return
@@ -429,7 +431,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
       const ep = (n.s ? n.s + ' сезон, ' : '') + (n.e ? n.e + ' серия' : '')
       const name = n.name && !/^(Эпизод|Episode|Серия) \d+$/.test(n.name) ? ' «' + n.name + '»' : ''
       setNextEp((n.date <= today ? 'Новая серия сегодня: ' : 'Следующая серия ' + day + ': ') + ep + name)
-    }, () => {})
+    }, () => { if (alive) setNextKnown(true) })
     return () => { alive = false }
   }, [item.type, item.id])
 
@@ -550,6 +552,27 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
   const logoShown = !!logo && logoUp === logo
   // the text: none while the card and its logo may still come (a moment), then where no logo shows
   const titleText = !logoShown && (titleWaited || (!!card && !logo))
+  // a TV: the head's text shows once, whole — the card, its logo, the ratings and the next episode in (0.8 s at most:
+  // then what there is). Each came on its own and pushed the buttons down under the eyes. Its buttons take the
+  // remote's focus meanwhile. The rows under the head (off the screen) are drawn after it: all in one go held a TV still
+  const whole = !!card && (!logo || logoShown) && !!kp && nextKnown
+  const [shown, setShown] = useState(!isTV)
+  const [rest, setRest] = useState(!isTV)
+  useEffect(() => {
+    if (shown) return
+    const t = setTimeout(() => setShown(true), 800)
+    return () => clearTimeout(t)
+  }, [])
+  useEffect(() => {
+    if (shown || (!whole && !error)) return
+    const t = setTimeout(() => setShown(true), 40) // the plot's lines are fitted meanwhile
+    return () => clearTimeout(t)
+  }, [whole, !!error])
+  useEffect(() => {
+    if (!shown || rest) return
+    const t = setTimeout(() => setRest(true), 250) // the head's own fade over
+    return () => clearTimeout(t)
+  }, [shown])
   // the age ratings (MPAA's, then Russia's) go on the poster's corner; in the meta line only where no poster shows
   // (CSS: .card__top--poster)
   const ages = k ? [k.mpaa || '', k.age !== undefined && k.age >= 0 ? k.age + '+' : ''].filter(Boolean) : []
@@ -602,7 +625,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
       ) : null}
       {/* the text and, at its right, the poster (OK opens it full screen): what follows starts below the taller */}
       <div class={'card__top' + (c.poster ? ' card__top--poster' : '')} data-head ref={topRef}>
-      <div class="card__body">
+      <div class={'card__body' + (shown ? '' : ' card__body--wait')}>
         {/* a logo stands for the title: the original name under it is not repeated */}
         {logo ? <img class={'card__logo' + (logoShown ? '' : ' card__logo--loading')} src={img('w500', logo)} alt={c.title}
           onLoad={() => setLogoUp(logo)} onError={() => setBadLogo(logo)} /> : null}
@@ -655,7 +678,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
       ) : null}
       </div>
 
-      {card && card.seasons && card.seasons.length ? (
+      {rest && card && card.seasons && card.seasons.length ? (
         <div class="seasons">
           {/* the way back as the way down: the seasons, the plot (when it is a stop), «Смотреть» — the same at any season */}
           <div class="seasons__tabs" data-line data-up={plotStop ? '.card__overview[data-f]' : '.card__buttons .btn'} data-down=".episodes [data-land]" data-exact>
@@ -701,7 +724,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
       ) : null}
 
       {/* one row: TMDB's people (else Kinopoisk's), then Kinopoisk's dubbing (by Kinopoisk's id: their page there) */}
-      {card && settings.get().cardPeople !== false && (tmdbPeople.length || kpCrew.length || kpDub.length) ? (
+      {rest && card && settings.get().cardPeople !== false && (tmdbPeople.length || kpCrew.length || kpDub.length) ? (
         <Strip title={tmdbPeople.length || kpCrew.length ? 'Персоны' : 'Дубляж'} class="card__actors" listClass="card__actors-list">
           {tmdbPeople.map((g) => (
             <div key={'t:' + g.title} class="pgroup">

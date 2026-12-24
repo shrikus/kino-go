@@ -4,6 +4,7 @@
 // episode out takes the check away again.
 import { useEffect, useState } from 'preact/hooks'
 import { api, type Item } from '../api'
+import { readKept, writeKept } from '../kept'
 import { history, seenMarks, whereIn, type Watched } from '../store'
 
 type Next = { date?: string; s?: number; e?: number; ended?: boolean }
@@ -26,10 +27,24 @@ const lasts = new Map<string, { v?: [number, number]; at: number }>()
 const fresh = (x?: { at: number }) => !!x && Date.now() - x.at < HOUR
 let asking = false
 
+// at the app's start: what was known at its last run, good for two minutes (then asked again)
+let kept = 0 // when that was read
+type Known = { nexts: [string, Next | undefined][]; lasts: [string, [number, number] | undefined][] }
+function recall() {
+  if (kept) return
+  kept = Date.now() - HOUR + 2 * 60 * 1000
+  const k = readKept<Known>('series')
+  if (!k) return
+  for (const [id, v] of k.nexts || []) nexts.set(id, { v: v || undefined, at: kept })
+  for (const [id, v] of k.lasts || []) lasts.set(id, { v: v || undefined, at: kept })
+}
+const remember = () => writeKept('series', { nexts: [...nexts].map(([id, x]) => [id, x.v]), lasts: [...lasts].map(([id, x]) => [id, x.v]) })
+
 const key = (i: { type: string; id: number | string }) => i.type + ':' + i.id
 
 // seriesDone: every episode out is watched (undefined — not known yet: isSeen asks)
 export function seriesDone(w: Watched): boolean | undefined {
+  recall()
   const id = String(w.item.id)
   const n = nexts.get(id)
   if (!fresh(n)) return undefined
@@ -47,10 +62,11 @@ export function seriesDone(w: Watched): boolean | undefined {
 async function ask(list: Watched[]) {
   if (asking) return
   asking = true
+  let failed = false
   try {
     const need = list.filter((w) => !fresh(nexts.get(String(w.item.id))))
     if (need.length) {
-      const r = await api.nextEpisodes(need.map((w) => w.item.id)).catch(() => ({} as Record<string, Next>))
+      const r = await api.nextEpisodes(need.map((w) => w.item.id)).catch(() => { failed = true; return {} as Record<string, Next> })
       const at = Date.now()
       for (const w of need) nexts.set(String(w.item.id), { v: r[String(w.item.id)], at })
     }
@@ -60,11 +76,12 @@ async function ask(list: Watched[]) {
       const n = nexts.get(id)
       if (n && n.v && n.v.date && n.v.date > today) continue // decided by the schedule
       if (fresh(lasts.get(id))) continue
-      const c = await api.card('tv', w.item.id).catch(() => null)
+      const c = await api.card('tv', w.item.id).catch(() => { failed = true; return null })
       const ss = ((c && c.seasons) || []).filter((x) => x.n > 0 && x.episodes > 0)
       const last = ss.length ? ss.reduce((a, b) => (b.n > a.n ? b : a)) : null
       lasts.set(id, { v: last ? [last.n, last.episodes] : undefined, at: Date.now() })
     }
+    if (!failed) remember()
   } finally {
     asking = false
   }
@@ -91,7 +108,7 @@ function index(): Set<string> {
     else if (d === undefined) unknown.push(w)
   }
   if (unknown.length) ask(unknown) // answered: 'kg-seen' makes it again
-  else made = { from, set, at: Date.now() }
+  else made = { from, set, at: series.some((w) => (nexts.get(String(w.item.id)) || { at: 0 }).at === kept) ? kept : Date.now() } // of the last run: as long as that is good
   return set
 }
 

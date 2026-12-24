@@ -45,8 +45,8 @@ export async function askRatings(item: Pick<Item, 'type' | 'id'>, imdb?: string,
 // useRatings: a film's ratings (null: not yet, or none). lazy (the home screen's hero, passing over titles): what the
 // server keeps at once, the sources asked only when the title stays 2 s (their keys have daily limits)
 export function useRatings(item: Pick<Item, 'type' | 'id'> | null | undefined, imdb?: string, lazy = false): Ratings | null {
-  const [r, setR] = useState<Ratings | null>(null)
   const ok = !!item && !!item.id && (item.type === 'movie' || item.type === 'tv')
+  const [r, setR] = useState<Ratings | null>(() => (ok ? kept(item!) : null))
   const of = useRef('')
   useEffect(() => {
     // asked again with the IMDb id (the card is in): the same title's ratings stay on the screen meanwhile

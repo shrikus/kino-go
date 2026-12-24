@@ -1,6 +1,10 @@
 package tmdb
 
 import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -49,5 +53,39 @@ func TestKPPictureHost(t *testing.T) {
 		if kpPictureHost(u) != ok {
 			t.Errorf("%s: %v", u, !ok)
 		}
+	}
+}
+
+// TestFetchKP: a source that refuses or fails is passed by, a missing picture is an answer; and only that is kept for long
+func TestFetchKP(t *testing.T) {
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		switch r.URL.Path {
+		case "/good":
+			w.Write([]byte("\x89PNG\r\n\x1a\n"))
+		case "/busy":
+			w.WriteHeader(http.StatusTooManyRequests)
+		case "/page":
+			w.Write([]byte("<html>"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	m := &Module{hc: srv.Client()}
+	for _, bad := range []string{"/busy", "/page"} {
+		if data, err := m.fetchKP(context.Background(), []string{srv.URL + bad, srv.URL + "/good"}); err != nil || len(data) == 0 {
+			t.Errorf("%s, then a good one: %v", bad, err)
+		}
+	}
+	asked = 0
+	_, err := m.fetchKP(context.Background(), []string{srv.URL + "/none", srv.URL + "/good"})
+	if err == nil || asked != 1 || pictureNegative(err) != 0 {
+		t.Errorf("a missing one: %v, asked %d", err, asked)
+	}
+	_, err = m.fetchKP(context.Background(), []string{srv.URL + "/busy"})
+	if err == nil || pictureNegative(err) != 20*time.Second || pictureNegative(errors.New("no connection")) != 20*time.Second {
+		t.Errorf("a refusal: %v", err)
 	}
 }
