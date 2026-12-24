@@ -867,6 +867,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
             ) : null}
             <Param name="Хранить раздачи в списке TorrServer" value={onOff(ts.save_db)} descr="Иначе раздача уходит из TorrServer после просмотра"
               onClick={() => saveTs({ save_db: !ts.save_db }).then(() => torrReset())} />
+            {toAdmin('probewalk', 'Сервер сам читает дорожки раздач через мой TorrServer')}
             <div class="params__title">Запасной TorrServer</div>
             <Param name="Адрес" value={ts.backup_url || 'Нет'}
               warn={!!ts.backup_url && !!backupSt && !!backupSt.error}
@@ -914,7 +915,6 @@ export function Settings({ section, active = true }: { section?: SettingsSection
             ) : null}
             </>
           ) : null}
-          {toAdmin('probewalk', 'Сервер сам читает дорожки раздач через мой TorrServer')}
           <div class="params__title">На этом устройстве — вместо моего</div>
           <Param name="Свой TorrServer" value={dts.url || 'Нет — мой'}
             descr={dts.url ? (!own || (!own.version && !own.error) ? 'Проверяю…' : own.error ? 'Не отвечает отсюда: ' + own.error : 'Работает, ' + own.version)
