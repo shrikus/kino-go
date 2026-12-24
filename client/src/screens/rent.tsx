@@ -414,8 +414,11 @@ export function RentAdminPage({ ask, flash }: Props) {
           onClick={() => run(api.rentRollyTest().then((r) => ask({ kind: 'pick', title: 'Тестовый платёж', note: r.url, current: undefined,
             options: [{ label: 'Открыть страницу оплаты', value: true }], onPick: () => { window.open(r.url, '_blank', 'noopener') } })), 'Тестовый платёж создан')} />
       ) : null}
-      <Param name="СБП и криптовалюта — скоро" value={sale.card_soon ? 'Показывать' : 'Не показывать'} descr="Цены в рублях и пометка на странице /rent и в боте. Нужна, пока оплата в рублях не включена"
-        onClick={() => setSale({ card_soon: !sale.card_soon }, sale.card_soon ? 'Пометка убрана' : 'Пометка показана')} />
+      {/* the payments work: there is nothing to announce */}
+      {a.rolly.on && a.rolly.key && a.rolly.secret ? null : (
+        <Param name="СБП и криптовалюта — скоро" value={sale.card_soon ? 'Показывать' : 'Не показывать'} descr="Цены в рублях и пометка на странице /rent и в боте. Нужна, пока оплата в рублях не включена"
+          onClick={() => setSale({ card_soon: !sale.card_soon }, sale.card_soon ? 'Пометка убрана' : 'Пометка показана')} />
+      )}
       <Param name="Проверочное слово" value={sale.word || 'Нет'} descr="Платёжная система просит слово на сайте, чтобы убедиться, что он ваш. Видно внизу главной и страниц аренды, после проверки сотрите"
         onClick={() => ask({ kind: 'input', title: 'Проверочное слово', value: sale.word || '', hint: 'Пусто — не показывать',
           onSave: (v) => setSale({ word: v.trim() }, v.trim() ? 'Слово показано на сайте' : 'Слово убрано') })} />
