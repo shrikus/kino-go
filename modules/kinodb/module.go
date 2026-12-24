@@ -318,7 +318,7 @@ func (m *Module) handleNext(w http.ResponseWriter, r *http.Request) {
 						Date   string `json:"air_date"`
 					} `json:"data"`
 				}
-				if api.Get(ctx, "/tv/"+strconv.Itoa(t.ID.TMDB)+"/schedule", nil, api.Short, &res) == nil && len(res.Data) > 0 {
+				if api.Get(ctx, "/tv/"+strconv.Itoa(t.ID.TMDB)+"/schedule", nil, api.Schedule, &res) == nil && len(res.Data) > 0 {
 					x := res.Data[0]
 					e = nextEp{Date: x.Date, S: x.S, E: x.E, Name: first(x.NameRu, x.NameEn)}
 				}

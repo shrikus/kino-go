@@ -14,6 +14,7 @@ import (
 	"kino-go/core/cache"
 	"kino-go/core/source"
 	"kino-go/modules/kinoapi/api"
+	"kino-go/modules/kinoapi/api/apitest"
 	"kino-go/modules/rank"
 )
 
@@ -85,7 +86,7 @@ func TestKidsSearchNeedsCard(t *testing.T) {
 
 // a children's card's id beside another film's title: the card's own names are searched for; one without names: refused
 func TestKidsCardNames(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(apitest.Batch(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/tmdb/1"):
 			w.Write([]byte(`{"data":{"type":"movie","id":{"tmdb":1},"title":{"ru":"Мультик","original":"Toon"},"genres":["мультфильм"],"release":{"year":2020,"ageRating":"6+"}}}`))

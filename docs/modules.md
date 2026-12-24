@@ -98,8 +98,10 @@ The master is KinoM API, https://api.kinom.net (`kinoapi` in the code and the co
 answers are cached (the cache's `kinoapi` namespace, `api.Card` and `api.Short` policies), the trackers' releases a
 search finds go into the local index, the tracks read go into the `torrserver_*` tables.
 
-- **A key, no anonymous reads.** The server goes with its own API key (`kino_live_…`, made by an admin there and marked
-  «Сервер KinoGo»; `X-API-Key`). Settings → Администрирование → Мастер-база, or the config's `kinoapi` section.
+- **A key, no anonymous reads.** The server goes with its own API key (`kino_live_…`, made on the master's site;
+  `X-API-Key`). An ordinary key with a subscription only reads: a 403 to `submit_*` is no error, what would be handed
+  over is dropped. Its requests are limited by the second: `kinoapi/api/pace.go` learns the limit and
+  keeps to it, and the GETs of one moment go as one, `/api/v1/kinogo/batch` (`kinoapi/api/batch.go`). Settings → Администрирование → Мастер-база, or the config's `kinoapi` section.
 - **The catalog** (`kinodb`): `/titles/by/{tmdb|kinopoisk}/…` with its credits, seasons and episodes, skip markers,
   `/titles/search`, `/people`, `/releases/calendar`, `/tv/{id}/schedule` — laid into the client's shapes
   (`kinodb.Card`, `TitlePage`). A title is the client's by TMDB id, or "kp-<id>" when Kinopoisk alone knows it.
@@ -107,8 +109,8 @@ search finds go into the local index, the tracks read go into the `torrserver_*`
   `tmdb.SetMaster(api.TMDB)`).
 - **The ratings and Kinopoisk's extras** (`/m/ratings/…`, `kinoapi/ratings.go`): ratings, facts, Kinopoisk people
   and collections from the master's titles; Kinopoisk's Russian-voiced trailers streamed through this server.
-- **Releases and tracks:** the master's KinoGo calls `/api/v1/kinogo/rpc/<fn>` — `rel_search`, `rel_counts`,
-  `rel_unprobed`, `probes_get`, `probes_counts`; handed back: the tracks read here (`submit_probe`) and the live
+- **Releases and tracks:** the master's KinoGo calls `/api/v1/kinogo/rpc/<fn>` — `rel_search_many`, `rel_counts`,
+  `rel_unprobed`, `probes_get`, `probes_counts`; handed back, by a server the master allows to: the tracks read here (`submit_probe`) and the live
   seeders (`submit_seeds`).
 
 ## Background work

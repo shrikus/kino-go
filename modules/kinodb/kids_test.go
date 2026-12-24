@@ -13,11 +13,12 @@ import (
 	"kino-go/core"
 	"kino-go/core/cache"
 	"kino-go/modules/kinoapi/api"
+	"kino-go/modules/kinoapi/api/apitest"
 )
 
 // a children's profile finds children's titles only (genres, its age limit) and no people
 func TestKidsSearch(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(apitest.Batch(func(w http.ResponseWriter, r *http.Request) {
 		io := `{"data":[
 			{"type":"movie","id":{"tmdb":1},"title":{"ru":"Мультик"},"genres":["мультфильм","семейный"],"release":{"year":2020,"ageRating":"6+"}},
 			{"type":"movie","id":{"tmdb":2},"title":{"ru":"Ужастик"},"genres":["ужасы"],"release":{"year":2020,"ageRating":"18+"}},
@@ -65,7 +66,7 @@ func TestKidsSearch(t *testing.T) {
 
 // KidsOK: a title a children's profile may have, asked of the master by its id
 func TestKidsOK(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(apitest.Batch(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/tmdb/1"):
 			w.Write([]byte(`{"data":{"type":"movie","id":{"tmdb":1},"genres":["мультфильм"],"release":{"ageRating":"6+"}}}`))

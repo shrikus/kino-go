@@ -1321,10 +1321,10 @@ function MasterAsk({ ask, onClose }: { ask: Extract<Ask, { kind: 'master' }>; on
   const enter = (e: KeyboardEvent) => { if (e.key === 'Enter') save() }
   return (
     <Modal settings title="Мастер-база" onClose={onClose}>
-      <div class="muted">Адрес kinoapi и ключ API этого сервера: ключ создаётся в kinoapi, «Управление ключами».</div>
+      <div class="muted">Адрес мастер-базы и ключ API. Ключ создаётся на её сайте в личном кабинете, для api.kinom.net нужна подписка.</div>
       <Field label="Адрес мастер-базы">
       <input class="search__input settings__input" type="text" data-f data-autofocus spellcheck={false} autocomplete="off"
-        placeholder="https://kinoapi.example.com" value={url} onInput={(e) => { setUrl((e.target as HTMLInputElement).value); setError('') }} onKeyDown={enter} />
+        placeholder="https://api.kinom.net" value={url} onInput={(e) => { setUrl((e.target as HTMLInputElement).value); setError('') }} onKeyDown={enter} />
       </Field>
       <Field label="Ключ API">
       <SecretInput class="search__input settings__input" data-f value={key}
@@ -2078,15 +2078,15 @@ function MasterSettings({ flash, ask }: { flash: (s: string) => void; ask: (a: A
   return (
     <div class="params">
       <div class="uadmin__hint muted">Каталог фильмов и сериалов, рейтинги, раздачи трекеров и дорожки сервер берёт из мастер-базы
-        (kinoapi); ключей TMDB, Кинопоиска и других сайтов ему не нужно. Дорожки, которые прочитал ваш TorrServer, уходят в мастер-базу для всех.</div>
+        (api.kinom.net); ключей TMDB, Кинопоиска и других сайтов ему не нужно.</div>
       <Param name="Состояние" value={!m.on ? 'не настроена' : m.status.error ? 'ошибка' : m.status.at ? 'работает' : 'ещё не спрашивал'}
         warn={!m.on || !!m.status.error}
         descr={!m.on ? 'Нажмите, чтобы указать адрес мастер-базы и ключ API' : m.status.error ? m.status.error : m.status.at ? 'Последний ответ ' + ago(m.status.at) : ''}
         onClick={() => (m.on ? api.masterSettings().then(setM, () => {}) : edit())} />
       <Param name="Адрес мастер-базы" value={m.url ? m.url.replace(/^https?:[/][/]/, '') : 'нет'} warn={!m.url}
-        descr="https://kinoapi.example.com" onClick={edit} />
+        descr="https://api.kinom.net" onClick={edit} />
       <Param name="Ключ API" value={m.key ? 'есть' : 'нет'} warn={!m.key}
-        descr="kino_live_… — создаётся в kinoapi, «Управление ключами»" onClick={edit} />
+        descr="kino_live_… — создаётся на сайте мастер-базы, в личном кабинете" onClick={edit} />
     </div>
   )
 }

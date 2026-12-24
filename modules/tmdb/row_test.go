@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"kino-go/modules/kinoapi/api/apitest"
 )
 
 // TestRow: a section's row whole (its «Ещё»): the row's own list asked at the page given (TMDB counts from 1), with
@@ -15,7 +17,7 @@ import (
 func TestRow(t *testing.T) {
 	var mu sync.Mutex
 	asked := map[string]string{} // TMDB path -> page asked
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(apitest.Batch(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		asked[strings.TrimPrefix(r.URL.Path, "/api/v1/kinogo/tmdb/")] = r.URL.Query().Get("page")
 		mu.Unlock()

@@ -1,6 +1,6 @@
 package trackers
 
-// A release as the index hands it on (syncRow): the master hands its releases so (its rel_search),
+// A release as the index hands it on (syncRow): the master hands its releases so (its rel_search_many),
 // and a KinoGo keeps what its searches find there (Import, master.go). A row keeps the time it last
 // changed and replaces ours only when newer.
 

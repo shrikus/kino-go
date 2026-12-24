@@ -2,7 +2,7 @@
 // cards, people, seasons, skip markers, the calendar: modules/kinodb; TMDB's lists through it: modules/tmdb; other
 // sites' ratings and Kinopoisk's extras: ratings.go) and the trackers' releases and their tracks (the master's
 // /api/v1/kinogo/rpc/ calls); handed back: the tracks read here and the live seeders seen here. This server holds no
-// key of the sites: one address and the server's API key there (made in kinoapi's «Управление ключами»).
+// key of the sites: one address and the server's API key there (made on the master's site).
 //
 //	GET  /m/kinoapi/settings  (admin) {"url", "key" (set or not), "on", "status": {"at", "error"?}}
 //	POST /m/kinoapi/settings  (admin) {"url"?, "key"?} — "" clears; checked by one request
@@ -76,6 +76,7 @@ type Module struct {
 		at  time.Time
 		err string
 	}
+	searches searches  // search.go
 	readOnly time.Time // the key may not write: nothing is handed over until then (hand)
 }
 
@@ -164,6 +165,9 @@ func (m *Module) rpc(ctx context.Context, fn string, args, out any) error {
 
 // refusal: what an admin is told when the master takes the key no more ("" — it is not that)
 func refusal(err error) string {
+	if api.Banned(err) {
+		return "мастер-база на время закрыла доступ с адреса этого сервера: слишком много запросов"
+	}
 	var ae api.Error
 	if errors.As(err, &ae) {
 		switch ae.Status {
@@ -179,7 +183,7 @@ func refusal(err error) string {
 // notAllowed: the call is not for this key (the reads say whether the key itself is good)
 func notAllowed(err error) bool {
 	var ae api.Error
-	return errors.As(err, &ae) && (ae.Status == http.StatusUnauthorized || ae.Status == http.StatusPaymentRequired || ae.Status == http.StatusForbidden)
+	return errors.As(err, &ae) && !api.Banned(err) && (ae.Status == http.StatusUnauthorized || ae.Status == http.StatusPaymentRequired || ae.Status == http.StatusForbidden)
 }
 
 // hand: a call that hands something to the master. A key that only reads is no error: what it would hand over is
@@ -205,12 +209,6 @@ func (m *Module) hand(ctx context.Context, fn string, args, out any) (taken bool
 // --- trackers.Master
 
 type releases struct{ m *Module }
-
-func (r releases) Search(ctx context.Context, tracker, text string, limit int) (json.RawMessage, error) {
-	var raw json.RawMessage
-	err := r.m.rpc(ctx, "rel_search", map[string]any{"p_tracker": tracker, "p_q": text, "p_limit": limit}, &raw)
-	return raw, err
-}
 
 func (r releases) Counts(ctx context.Context) (map[string]int, error) {
 	var out map[string]int

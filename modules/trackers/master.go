@@ -126,6 +126,9 @@ func (x *Index) fromMaster(ctx context.Context, tracker, text string, tm *search
 	if r == nil || strings.TrimSpace(text) == "" || len(text) > maxText {
 		return nil
 	}
+	if n, known := counts(tracker); known && n == 0 {
+		return nil // it has none of this tracker (or the key is not told of it)
+	}
 	key := tracker + "|" + searchText(strings.TrimSpace(text))
 	asked.Lock()
 	if asked.at == nil {

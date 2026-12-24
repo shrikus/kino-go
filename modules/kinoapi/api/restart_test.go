@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// a GET waits a restart of the master out (the proxy's own 502); its own refusals and a POST are not repeated
+// a GET waits a restart of the master out (the proxy's own 502); its own refusals and a POST are not repeated (a 429: TestPace)
 func TestRestart(t *testing.T) {
 	old := restartPauses
 	restartPauses = []time.Duration{time.Millisecond, time.Millisecond}
@@ -21,7 +21,6 @@ func TestRestart(t *testing.T) {
 		{"a restart", "GET", "<html>Bad Gateway</html>", 502, 2, 3, true},
 		{"a master that is down", "GET", "", 502, 9, 3, false},
 		{"kinoapi's own 502", "GET", `{"error":{"message":"ThePornDB не ответил."}}`, 502, 9, 1, false},
-		{"a 429", "GET", "", 429, 9, 1, false},
 		{"a POST", "POST", "", 502, 9, 1, false},
 	} {
 		calls := 0

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"kino-go/core"
+	"kino-go/core/cache"
 	"kino-go/modules/kinodb"
 )
 
@@ -114,13 +115,30 @@ func (m *Module) call(ctx context.Context, path string, params url.Values, v any
 	return err
 }
 
+// policy: how long an answer is kept. TMDB counts its lists anew once a day (one of recent titles has the day in its
+// address), a person's titles change rarer still: asked every few hours they would only spend the master's limit.
+func (m *Module) policy(path string) cache.Policy {
+	p := m.apiPol
+	if m.cfg.APIFresh > 0 {
+		return p // the admin's own
+	}
+	path = strings.TrimLeft(path, "/")
+	switch {
+	case strings.HasPrefix(path, "person/"):
+		p.Fresh = max(p.Fresh, 3*24*time.Hour)
+	case strings.HasPrefix(path, "discover/"), strings.HasSuffix(path, "/top_rated"):
+		p.Fresh = max(p.Fresh, 24*time.Hour)
+	}
+	return p
+}
+
 // callAt: call, and when TMDB gave the answer (the cache's copy: when it was stored)
 func (m *Module) callAt(ctx context.Context, path string, params url.Values, v any) (time.Time, error) {
 	upstream, err := m.upstream(ctx, path, params)
 	if err != nil {
 		return time.Time{}, err
 	}
-	data, meta, err := m.api.Get(ctx, upstream, m.apiPol, func(ctx context.Context) ([]byte, error) { return m.fetch(ctx, upstream) })
+	data, meta, err := m.api.Get(ctx, upstream, m.policy(path), func(ctx context.Context) ([]byte, error) { return m.fetch(ctx, upstream) })
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -140,7 +158,7 @@ func (m *Module) peek(ctx context.Context, path string, params url.Values, v any
 	if err != nil {
 		return time.Time{}, false
 	}
-	data, meta, ok := m.api.Peek(upstream, m.apiPol)
+	data, meta, ok := m.api.Peek(upstream, m.policy(path))
 	return meta.Stored, ok && json.Unmarshal(data, v) == nil
 }
 

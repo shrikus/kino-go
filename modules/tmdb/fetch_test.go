@@ -16,6 +16,7 @@ import (
 	"kino-go/core"
 	"kino-go/core/cache"
 	"kino-go/modules/kinoapi/api"
+	"kino-go/modules/kinoapi/api/apitest"
 )
 
 // testModule: a module whose master (kinoapi) is at srv (no request leaves for TMDB itself), with the key "TOKEN"
@@ -42,7 +43,7 @@ func testModule(t *testing.T, srv string) *Module {
 // TestViaMaster: the catalog goes to the master's TMDB passthrough with the server's key, no TMDB key of ours
 func TestViaMaster(t *testing.T) {
 	var got atomic.Value
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(apitest.Batch(func(w http.ResponseWriter, r *http.Request) {
 		got.Store(r.Header.Get("X-API-Key") + " " + r.URL.String())
 		w.Write([]byte(`{"id":550}`))
 	}))
@@ -65,7 +66,7 @@ func TestViaMaster(t *testing.T) {
 func TestBadBody(t *testing.T) {
 	var html atomic.Bool
 	html.Store(true)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(apitest.Batch(func(w http.ResponseWriter, r *http.Request) {
 		if html.Load() {
 			w.Write([]byte("<html>Just a moment...</html>"))
 			return
@@ -134,7 +135,7 @@ func TestCheckBody(t *testing.T) {
 // TestAskDirect: the walk asks TMDB past the cache (its answers are kept in KinoDB, not twice), and a title TMDB has
 // not is told apart from TMDB failing
 func TestAskDirect(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(apitest.Batch(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/movie/404") {
 			w.WriteHeader(http.StatusNotFound)
 			w.Write([]byte(`{"status_code":34}`))

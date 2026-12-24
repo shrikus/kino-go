@@ -1,6 +1,6 @@
 // Package api: the master's API — a kinoapi (KinoM API, https://api.kinom.net) this KinoGo reads its catalog from (titles,
 // people, seasons, skip markers, the calendar, TMDB's lists through it) and the trackers' releases and their tracks
-// (its /api/v1/kinogo/rpc/ calls). One address and this server's API key (made in kinoapi's «Управление ключами»);
+// (its /api/v1/kinogo/rpc/ calls). One address and this server's API key (made on the master's site; an ordinary one with a subscription reads);
 // modules/kinoapi sets them. Its answers are kept in the core cache: GET for hours (stale-while-revalidate), and served
 // from there when kinoapi does not answer.
 package api
@@ -29,9 +29,11 @@ const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const maxBody = 32 << 20
 
 type way struct {
-	base string // https://kinoapi.example.com (no slash at the end)
-	key  string
-	ns   *cache.Namespace
+	base  string // https://kinoapi.example.com (no slash at the end)
+	key   string
+	ns    *cache.Namespace
+	pace  pace
+	batch batch
 }
 
 var current atomic.Pointer[way]
@@ -56,7 +58,7 @@ func Set(base, key string, ns *cache.Namespace) {
 		current.Store(nil)
 		return
 	}
-	current.Store(&way{strings.TrimRight(base, "/"), key, ns})
+	current.Store(&way{base: strings.TrimRight(base, "/"), key: key, ns: ns})
 }
 
 // On: a master is set
@@ -81,6 +83,14 @@ var (
 type Error struct {
 	Status int
 	Msg    string
+	Code   string        // kinoapi's own name of it (IP_BANNED…)
+	after  time.Duration // a 429: how long to wait
+}
+
+// Banned: the master has closed its door to this server's address for a while (too many requests)
+func Banned(err error) bool {
+	var e Error
+	return errors.As(err, &e) && e.Status == http.StatusForbidden && e.Code == "IP_BANNED"
 }
 
 func (e Error) Error() string {
@@ -96,36 +106,48 @@ var (
 	Card = cache.Policy{Fresh: 6 * time.Hour, Stale: 7 * 24 * time.Hour, Keep: 30 * 24 * time.Hour, Negative: time.Minute, Timeout: 20 * time.Second}
 	// Short: what changes within the day (markers, the next episodes, search)
 	Short = cache.Policy{Fresh: 30 * time.Minute, Stale: 24 * time.Hour, Keep: 7 * 24 * time.Hour, Negative: 30 * time.Second, Timeout: 15 * time.Second}
+	// Schedule: a series' next episode (one request a bookmarked series)
+	Schedule = cache.Policy{Fresh: 6 * time.Hour, Stale: 24 * time.Hour, Keep: 7 * 24 * time.Hour, Negative: time.Minute, Timeout: 15 * time.Second}
 )
 
 // restartPauses: a GET that met the master restarting is asked again after these
 var restartPauses = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
 
 // restarting: nobody answered at the master's address, or the proxy before it said so (a 502–504 with no message of
-// kinoapi's own) — as while it restarts, a few seconds
+// kinoapi's own), or its answer broke off — as while it restarts, a few seconds
 func restarting(err error) bool {
 	var e Error
 	if errors.As(err, &e) {
 		return e.Msg == "" && e.Status >= http.StatusBadGateway && e.Status <= http.StatusGatewayTimeout
 	}
-	return errors.Is(err, syscall.ECONNREFUSED)
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
-// Do: a request to the master (path from the root: /api/v1/…); body nil — a GET. Its errors carry no key. No pace:
-// the server's key has no limit in kinoapi (rate_limit 0). A GET waits a restart of the master out, while ctx lasts.
+// Do: a request to the master (path from the root: /api/v1/…); body nil — a GET. Its errors carry no key. It keeps to
+// the key's limit (pace.go): a 429 was not taken up, so anything refused with it is asked again. A GET waits a restart
+// of the master out. All while ctx lasts.
 func Do(ctx context.Context, method, path string, q url.Values, body any) ([]byte, error) {
-	for n := 0; ; n++ {
+	for restarts, busy := 0, 0; ; {
 		data, err := once(ctx, method, path, q, body)
-		if err == nil || method != http.MethodGet || n >= len(restartPauses) || !restarting(err) {
+		var pause time.Duration
+		var e Error
+		switch {
+		case err == nil:
+			return data, nil
+		case errors.As(err, &e) && e.Status == http.StatusTooManyRequests && busy < busyTries && e.after <= busyWait:
+			pause = e.after
+			busy++
+		case method == http.MethodGet && restarts < len(restartPauses) && restarting(err):
+			pause = restartPauses[restarts]
+			restarts++
+		default:
 			return data, err
 		}
-		if until, ok := ctx.Deadline(); ok && time.Until(until) <= restartPauses[n] {
+		if until, ok := ctx.Deadline(); ok && time.Until(until) <= pause {
 			return data, err
 		}
-		select {
-		case <-ctx.Done():
+		if sleep(ctx, pause) != nil {
 			return data, err
-		case <-time.After(restartPauses[n]):
 		}
 	}
 }
@@ -139,25 +161,77 @@ type noAnswer struct {
 func (e noAnswer) Error() string { return e.msg }
 func (e noAnswer) Unwrap() error { return e.cause }
 
-// once: one request, as Do
+// once: one request, as Do — with the others of its moment when it may (batch.go)
 func once(ctx context.Context, method, path string, q url.Values, body any) ([]byte, error) {
 	w := current.Load()
 	if w == nil {
 		return nil, ErrOff
 	}
-	u := w.base + path
+	name := path
 	if len(q) > 0 {
-		u += "?" + q.Encode()
+		path += "?" + q.Encode()
 	}
-	var rd io.Reader
+	var sent []byte
 	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
+		var err error
+		if sent, err = json.Marshal(body); err != nil {
 			return nil, err
 		}
-		rd = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u, rd)
+	var r reply
+	if method == http.MethodGet && batched(name) {
+		r = w.together(ctx, path)
+	} else {
+		r = w.alone(ctx, method, name, path, sent)
+	}
+	if r.err != nil {
+		return nil, r.err
+	}
+	if r.status == http.StatusNotFound {
+		return nil, ErrNotFound
+	}
+	if r.status != http.StatusOK {
+		var e struct {
+			Error struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		json.Unmarshal(r.data, &e)
+		return nil, Error{r.status, e.Error.Message, e.Error.Code, retryAfter(r.header)}
+	}
+	return r.data, nil
+}
+
+// alone: a request by itself, at its turn
+func (w *way) alone(ctx context.Context, method, name, path string, body []byte) reply {
+	if err := w.pace.wait(ctx); err != nil {
+		return reply{err: noAnswer{"мастер-база: очередь запросов не дошла вовремя", err}}
+	}
+	start := time.Now()
+	resp, err := w.do(ctx, method, path, body)
+	if err != nil {
+		return reply{err: err}
+	}
+	defer resp.Body.Close()
+	defer func() { core.NoteCall("kinoapi "+name, time.Since(start)) }()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if err != nil {
+		return reply{err: err}
+	}
+	if len(data) > maxBody {
+		return reply{err: errors.New("kinoapi: the answer is too long")}
+	}
+	return reply{status: resp.StatusCode, header: resp.Header, data: data}
+}
+
+// do: the HTTP request itself; its error carries no key
+func (w *way) do(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, w.base+path, rd)
 	if err != nil {
 		return nil, err
 	}
@@ -167,33 +241,12 @@ func once(ctx context.Context, method, path string, q url.Values, body any) ([]b
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	start := time.Now()
 	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, noAnswer{"kinoapi не ответил: " + strings.ReplaceAll(err.Error(), w.key, "…"), err}
 	}
-	defer resp.Body.Close()
-	defer func() { core.NoteCall("kinoapi "+strings.SplitN(path, "?", 2)[0], time.Since(start)) }()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > maxBody {
-		return nil, errors.New("kinoapi: the answer is too long")
-	}
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, ErrNotFound
-	}
-	if resp.StatusCode != http.StatusOK {
-		var e struct {
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		json.Unmarshal(data, &e)
-		return nil, Error{resp.StatusCode, e.Error.Message}
-	}
-	return data, nil
+	w.pace.learn(resp.Header)
+	return resp, nil
 }
 
 // Get: a GET of the API (path under /api/v1, its query) through the cache, the answer decoded into out (a 404:
