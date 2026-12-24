@@ -110,9 +110,11 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
     <>
       {sale.full ? <div class="uadmin__hint muted">{sale.full}</div> : (
         <Param name={me.active ? 'Продлить' : 'Купить'} value={'от ' + cost(sale.plans[0])}
-          descr={(me.active ? 'Дни прибавятся к оставшимся' : 'Заработает сразу после оплаты') + (me.card_soon ? '' : '. Оплата звёздами Telegram')}
+          descr={(me.card ? 'По СБП, криптовалютой или звёздами Telegram' : me.card_soon ? 'Звёздами Telegram, скоро — по СБП и криптовалютой' : 'Звёздами Telegram')
+            + (me.active ? '. Дни прибавятся к оставшимся' : '. Заработает сразу после оплаты')}
           onClick={() => ask({
-            kind: 'pick', title: 'На сколько', current: undefined,
+            kind: 'pick', title: me.active ? 'На сколько продлить' : 'На сколько', current: undefined,
+            note: me.card ? 'Способ оплаты — на следующем шаге: СБП, криптовалюта или звёзды Telegram' : undefined,
             options: sale.plans.map((p) => ({ label: period(p.days) + ' — ' + cost(p), value: p })),
             onPick: (p: RentPlan) => {
               setBy(undefined)
@@ -127,7 +129,7 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
       {ways ? <Ways plan={ways} onClose={() => setWays(null)} onStars={() => { setPlan(ways); setWays(null) }}
         onCard={me.card ? (x) => { setBy(x); setPlan(ways); setWays(null) } : undefined} /> : null}
       {plan ? (
-        <Pay plan={plan} rub={sale.rub} by={by} onClose={() => setPlan(null)} onPaid={async () => {
+        <Pay plan={plan} rub={me.card_soon && plan.roubles ? 0 : sale.rub} by={by} onClose={() => setPlan(null)} onPaid={async () => {
           setPlan(null)
           flash('Оплачено, спасибо')
           try { setMe(await api.rentMe()); await changed() } catch { /* seen when the page is opened again */ }
@@ -366,7 +368,7 @@ export function RentAdminPage({ ask, flash }: Props) {
         onClick={() => number('Мест на один сервер', sale.seats, '0 — без ограничения', (n) => ({ seats: Math.round(n) }))} />
       <Param name="Оплата вперёд" value={sale.ahead ? 'не больше ' + (sale.ahead === 91 ? '3 месяцев' : days(sale.ahead)) : 'Без ограничения'} descr="На сколько всего можно оплатить; продлить на весь срок можно за неделю до конца"
         onClick={() => number('Оплата вперёд, дней', sale.ahead, '91 — три месяца, 0 — без ограничения. Не меньше самого длинного тарифа', (n) => ({ ahead: Math.round(n) }))} />
-      <Param name="Рублей за звезду" value={sale.rub ? String(sale.rub).replace('.', ',') : 'Не показывать'} descr="Для подписи «около 300 ₽» рядом с ценой: сколько звезда стоит покупателю"
+      <Param name="Рублей за звезду" value={sale.rub ? String(sale.rub).replace('.', ',') : 'Не показывать'} descr="Для подписи «около 300 ₽» рядом со звёздами. У тарифов с ценой в рублях показывается она, а не эта"
         onClick={() => number('Рублей за звезду', sale.rub, '0 — рубли не показывать', (n) => ({ rub: n }))} />
       <div class="params__title">Оплаты</div>
       <div class="uadmin__hint muted">За 30 дней: {a.month} ⭐{a.month_roubles ? ' и ' + a.month_roubles + ' ₽' : ''}. {a.payments.length ? 'Нажмите на оплату, чтобы вернуть звёзды; рубли возвращаются в кабинете RollyPay' : 'Оплат пока нет'}</div>

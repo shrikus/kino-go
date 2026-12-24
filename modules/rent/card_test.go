@@ -228,6 +228,9 @@ func TestCardPage(t *testing.T) {
 	if b := do("GET", "/rent/pay?days=30", "", ann).Body.String(); !strings.Contains(b, "<form method=\"post\"") || !strings.Contains(b, "<b>ann</b>") {
 		t.Fatal(b)
 	}
+	if p := m.sale.price(Plan{Days: 30, Stars: 150, Roubles: 250}); p != "250 ₽ или 150 ⭐" { // no «около 300 ₽» beside it
+		t.Fatal(p)
+	}
 	form := url.Values{"days": {"30"}, "by": {"sbp"}}.Encode()
 	if w := do("POST", "/rent/pay", form, ann); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "https://pay.example.com/pay_1" {
 		t.Fatal(w.Code, w.Header())

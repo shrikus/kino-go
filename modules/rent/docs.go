@@ -75,7 +75,11 @@ func (s sale) roubles(stars int) string {
 	return "около " + strconv.Itoa(int(float64(stars)*s.Rub/10+0.5)*10) + " ₽"
 }
 
+// price: in both kinds of money; about what the Stars cost — only while there is no exact price in roubles beside them
 func (s sale) price(p Plan) string {
+	if r := s.card(p); s.roubled() && r > 0 {
+		return strconv.Itoa(r) + " ₽ или " + strconv.Itoa(p.Stars) + " ⭐"
+	}
 	out := strconv.Itoa(p.Stars) + " ⭐"
 	if r := s.roubles(p.Stars); r != "" {
 		out += " (" + r + ")"
@@ -99,10 +103,6 @@ func (s sale) about() []part {
 	}
 	prices := []string{}
 	for _, p := range s.Plans {
-		if r := s.card(p); s.roubled() && r > 0 {
-			prices = append(prices, "— "+period(p.Days)+": "+strconv.Itoa(r)+" ₽ или "+strconv.Itoa(p.Stars)+" ⭐")
-			continue
-		}
 		prices = append(prices, "— "+period(p.Days)+": "+s.price(p))
 	}
 	if s.cards {
