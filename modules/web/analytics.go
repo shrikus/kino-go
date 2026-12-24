@@ -66,9 +66,11 @@ const scrub = `<script>(function(){try{var q=new URLSearchParams(location.search
 	`window.KG_PAIR=q.get('pair');q.delete('pair');var s=q.toString();` +
 	`history.replaceState(history.state,'',location.pathname+(s?'?'+s:'')+location.hash)}catch(e){}})();</script>`
 
-// afterLoad: a function called 2 s after the page has loaded — the counters' own scripts come then, not in the way of
-// the first screen (a third of its time on a TV); what is counted before waits in their queues
-const afterLoad = `(function(f){var g=function(){setTimeout(f,2000)};` +
+// afterLoad: a function called once the page has loaded and no key was pressed for 4 s — the counters' own scripts come
+// then, not in the way of the first screen (a third of its time on a TV) nor of the remote (running them held a TV for
+// a third of a second, right as the viewer walked the rows); what is counted before waits in their queues
+const afterLoad = `(function(f){var t=0,h=function(){clearTimeout(t);t=setTimeout(function(){removeEventListener('keydown',h,true);f()},4000)},` +
+	`g=function(){addEventListener('keydown',h,true);h()};` +
 	`if(document.readyState==='complete')g();else addEventListener('load',g)})`
 
 // snippet: the code put before </head> ("" — nothing)

@@ -1,4 +1,5 @@
 import { useAmbient } from '../ui/ambient'
+import type { VNode } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, type Item, type Row as RowT } from '../api'
 import { bookmarks, history, settings, timecodes, episodes, whereIn } from '../store'
@@ -42,6 +43,16 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
   const [, refresh] = useState(0)
   // the focused title's frame behind the rows (ui/ambient.ts)
   const glow = useAmbient(active)
+  // a row drawn already whose titles are the same is not gone through again: each answer of the app's start (a dozen of
+  // them) redrew every poster of every row, right as the viewer began to walk them
+  const drawn = useRef(new Map<string, { items: Item[]; el: VNode }>())
+  const same = (id: string, items: Item[], make: () => VNode): VNode => {
+    const d = drawn.current.get(id)
+    if (d && d.items === items) return d.el
+    const el = make()
+    drawn.current.set(id, { items, el })
+    return el
+  }
 
   // the home screen in the user's order: «Подборки» hidden — no more pages once the fixed rows are in
   const s = settings.get()
@@ -107,7 +118,10 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
   }, [])
   // the rows rearranged in Settings: redraw
   useEffect(() => {
-    const again = () => refresh((n) => n + 1)
+    const again = () => {
+      drawn.current.clear() // the posters' size, their ratings
+      refresh((n) => n + 1)
+    }
     window.addEventListener('kg-settings', again)
     return () => window.removeEventListener('kg-settings', again)
   }, [])
@@ -186,9 +200,12 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
     if (cat || !active || soon.length) return
     api.calendar(45).then((l) => setSoon(l.slice(0, 40)), () => {})
   }, [active])
-  const soonNotes: Record<string, { text: string }> = {}
-  for (const i of soon) {
-    soonNotes[i.type + ':' + i.id] = { text: new Date(i.date + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '') }
+  const soonNotes = () => {
+    const out: Record<string, { text: string }> = {}
+    for (const i of soon) {
+      out[i.type + ':' + i.id] = { text: new Date(i.date + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '') }
+    }
+    return out
   }
 
   // moreOf: a row's «Ещё» — a person's row opens the person's page (all their works), the others the row whole
@@ -218,14 +235,14 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
       <div class="rows">
         {(layout || ['continue', 'bookmarks', 'mix']).map((id) => {
           if (waiting) return null
-          const server = (r: RowT) => <Row key={r.id} title={r.title} items={r.items} onFocus={glow} icon={r.icon} photo={r.photo} wide={r.wide}
-            onMore={moreOf(r)} />
+          const server = (r: RowT) => same(r.id, r.items, () => <Row key={r.id} title={r.title} items={r.items} onFocus={glow} icon={r.icon} photo={r.photo} wide={r.wide}
+            onMore={moreOf(r)} />)
           if (id === 'continue') return <Row key={id} title="Продолжить просмотр" items={cont} onFocus={glow} notes={contNotes} onMenu={setMenuOf} />
           if (id === 'bookmarks') return <Row key={id} title="Закладки" items={marks} onFocus={glow} />
-          if (id === 'calendar') return <Row key={id} title="Скоро выйдет" items={soon} onFocus={glow} notes={soonNotes} />
+          if (id === 'calendar') return same(id, soon, () => <Row key={id} title="Скоро выйдет" items={soon} onFocus={glow} notes={soonNotes()} />)
           if (id.startsWith('kp:')) {
             const def = homeRows.find((x) => x.id === id)
-            return kpRows[id] ? <Row key={id} title={def ? def.title : id} items={kpRows[id]} onFocus={glow} /> : null
+            return kpRows[id] ? same(id, kpRows[id], () => <Row key={id} title={def ? def.title : id} items={kpRows[id]} onFocus={glow} />) : null
           }
           // a section (cat) has no layout: all its rows; the home screen — the rest after the fixed ones
           if (id === 'mix') return rows ? rows.filter((r) => !layout || !fixedIds.has(r.id)).map(server) : null

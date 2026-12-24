@@ -625,6 +625,8 @@ export function installNav() {
       if (document.querySelector('.player') && !document.querySelector('.modal, .player [data-nav]')) return
       e.preventDefault()
       if (lastMove && performance.now() - lastMove < 100) return
+      // a held key's repeat that waited out a frame held up: one press moved two posters on after it
+      if (e.repeat && performance.now() - e.timeStamp > 150) return
       stepping = true // a key's step: the background may take the title's frame
       try {
         move(keys[e.key])

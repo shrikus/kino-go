@@ -2,9 +2,10 @@
 // played to the end, and what the viewer marked watched by hand. A series' last episode out: its next one airs later
 // (KinoDB's schedule), else — no date known, or the series is over — the last one of its card's last season. A new
 // episode out takes the check away again.
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, type Item } from '../api'
 import { readKept, writeKept } from '../kept'
+import { quiet } from '../quiet'
 import { history, seenMarks, whereIn, type Watched } from '../store'
 
 type Next = { date?: string; s?: number; e?: number; ended?: boolean }
@@ -20,25 +21,27 @@ export function caughtUp(w: { season?: number; episode?: number }, next?: Next):
   return false
 }
 
-// what was asked of the series, kept for an hour: the next episode, the card's last episode
+// what was asked of the series: the next episode, kept for an hour; the card's last episode, for a day (a card is a
+// large answer, and a series with a date ahead is told by the date)
 const HOUR = 3600 * 1000
+const DAY = 24 * HOUR
 const nexts = new Map<string, { v?: Next; at: number }>()
 const lasts = new Map<string, { v?: [number, number]; at: number }>()
-const fresh = (x?: { at: number }) => !!x && Date.now() - x.at < HOUR
+const fresh = (x?: { at: number }, life = HOUR) => !!x && Date.now() - x.at < life
 let asking = false
 
 // at the app's start: what was known at its last run, good for two minutes (then asked again)
 let kept = 0 // when that was read
-type Known = { nexts: [string, Next | undefined][]; lasts: [string, [number, number] | undefined][] }
+type Known = { nexts: [string, Next | undefined][]; lasts: [string, [number, number] | undefined, number?][] }
 function recall() {
   if (kept) return
   kept = Date.now() - HOUR + 2 * 60 * 1000
   const k = readKept<Known>('series')
   if (!k) return
   for (const [id, v] of k.nexts || []) nexts.set(id, { v: v || undefined, at: kept })
-  for (const [id, v] of k.lasts || []) lasts.set(id, { v: v || undefined, at: kept })
+  for (const [id, v, at] of k.lasts || []) lasts.set(id, { v: v || undefined, at: at || Date.now() - DAY + 2 * 60 * 1000 })
 }
-const remember = () => writeKept('series', { nexts: [...nexts].map(([id, x]) => [id, x.v]), lasts: [...lasts].map(([id, x]) => [id, x.v]) })
+const remember = () => writeKept('series', { nexts: [...nexts].map(([id, x]) => [id, x.v]), lasts: [...lasts].map(([id, x]) => [id, x.v, x.at]) })
 
 const key = (i: { type: string; id: number | string }) => i.type + ':' + i.id
 
@@ -52,7 +55,7 @@ export function seriesDone(w: Watched): boolean | undefined {
   const today = new Date().toISOString().slice(0, 10)
   if (n!.v && n!.v.date && n!.v.date > today) return false // the next one airs later and this is not the one before
   const l = lasts.get(id)
-  if (!fresh(l)) return undefined
+  if (!fresh(l, DAY)) return undefined
   if (!l!.v || !w.episode) return false
   const s = w.season || 1
   return s > l!.v[0] || (s === l!.v[0] && w.episode >= l!.v[1])
@@ -75,7 +78,8 @@ async function ask(list: Watched[]) {
       const id = String(w.item.id)
       const n = nexts.get(id)
       if (n && n.v && n.v.date && n.v.date > today) continue // decided by the schedule
-      if (fresh(lasts.get(id))) continue
+      if (fresh(lasts.get(id), DAY)) continue
+      await quiet()
       const c = await api.card('tv', w.item.id).catch(() => { failed = true; return null })
       const ss = ((c && c.seasons) || []).filter((x) => x.n > 0 && x.episodes > 0)
       const last = ss.length ? ss.reduce((a, b) => (b.n > a.n ? b : a)) : null
@@ -142,10 +146,13 @@ export function markSeen(i: Item, on: boolean) {
 // useSeen: whether a poster's title is marked watched; redrawn when the series' answers come
 export function useSeen(i: Item): boolean {
   const [, redraw] = useState(0)
+  const seen = isSeen(i)
+  const was = useRef(seen)
+  was.current = seen
   useEffect(() => {
-    const f = () => redraw((n) => n + 1)
+    const f = () => { if (isSeen(i) !== was.current) redraw((n) => n + 1) } // the ones it changes alone: hundreds on the home screen
     window.addEventListener('kg-seen', f)
     return () => window.removeEventListener('kg-seen', f)
-  }, [])
-  return isSeen(i)
+  }, [i])
+  return seen
 }
