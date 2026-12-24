@@ -147,6 +147,24 @@ func (s *Session) encodeString(x string) string {
 	return out
 }
 
+// shows: a page has the search text on it — its words the site's charset has («Eşref Tek» in cp1251: «Tek»); none of
+// them is not known: false
+func (s *Session) shows(body, text string) bool {
+	any := false
+	for _, w := range strings.Fields(text) {
+		if s.enc != nil {
+			if _, err := s.enc.NewEncoder().String(w); err != nil {
+				continue
+			}
+		}
+		if !strings.Contains(body, w) {
+			return false
+		}
+		any = true
+	}
+	return any
+}
+
 // Get fetches an HTML page; query is appended as-is (use Encode).
 func (s *Session) Get(ctx context.Context, path, query string) (*Page, error) {
 	u := s.URL(path)

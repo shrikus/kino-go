@@ -55,7 +55,7 @@ func (d megapeer) Search(ctx context.Context, s *Session, q Query) ([]Release, e
 	query := s.Encode(map[string][]string{"search": {q.Text}, "stype": {"0"}, "sort": {"3"}, "ascdesc": {"0"}})
 	p, err := s.Get(ctx, "browse.php", query)
 	// nothing found is a 404 there — its own search page, the query on it, no rows
-	if err != nil && p != nil && p.Status == 404 && strings.Contains(string(p.Body), q.Text) {
+	if err != nil && p != nil && p.Status == 404 && s.shows(string(p.Body), q.Text) {
 		return nil, nil
 	}
 	if err != nil {

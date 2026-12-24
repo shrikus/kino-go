@@ -33,3 +33,24 @@ func TestMegapeerSizeAfterComments(t *testing.T) {
 		t.Errorf("without: size %d", got)
 	}
 }
+
+// nothing found for a title with a letter cp1251 has not: the page shows the rest of it, and it is no failure
+func TestSessionShows(t *testing.T) {
+	s := testSession(t, megapeer{}, func(*http.Request) []byte { return nil })
+	if s.enc == nil {
+		t.Fatal("no charset")
+	}
+	for _, c := range []struct {
+		body, text string
+		want       bool
+	}{
+		{"поиск: E?ref Tek", "Eşref Tek", true},
+		{"поиск: Матрица 2", "Матрица 2", true},
+		{"404 Not Found", "Eşref Tek", false},
+		{"404 Not Found", "şş", false},
+	} {
+		if got := s.shows(c.body, c.text); got != c.want {
+			t.Errorf("%q on %q: %v", c.text, c.body, got)
+		}
+	}
+}
