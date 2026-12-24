@@ -1,6 +1,7 @@
 import { ratingsHere, useRatings, votes, type Ratings } from '../ratings'
 import { PersonTile } from './lists'
 import { Reactions } from '../ui/reactions'
+import type { ComponentChildren, RefObject } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { api, backdropSize, catalogOf, fillCard, img, posterSize, rowPoster, type Card as CardT, type Episode, type Fact, type Item, type KPInfo, type Money, type Release, type Season, type WatchResult } from '../api'
 import { enterScreen, focus, focused } from '../nav'
@@ -442,33 +443,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
     api.season(item.id, season).then((s) => setEpisodes(s.episodes), () => setEpisodes([]))
   }, [season, card && card.seasons])
 
-  // below the card's head (the seasons, the people, the related): the frame behind dimmed — a busy still behind rows
-  // of faces and posters read badly
-  // dimmed too as soon as the focus goes past the head — not only once the head is scrolled away
-  const topRef = useRef<HTMLDivElement>(null)
-  const [scrolled, setScrolled] = useState(false)
-  const [focusDeep, setFocusDeep] = useState(false)
-  const deep = scrolled || focusDeep
-  deepRef.current = deep
-  useEffect(() => {
-    const el = topRef.current
-    if (!el || typeof IntersectionObserver !== 'function') return
-    const io = new IntersectionObserver(([e]) => setScrolled(e.intersectionRatio < 0.5), { threshold: [0, 0.5, 1] })
-    io.observe(el)
-    return () => io.disconnect()
-  }, [])
-  useEffect(() => {
-    const top = topRef.current
-    const card = top && top.closest('.card')
-    if (!top || !card) return
-    const on = (e: FocusEvent) => {
-      const el = e.target as HTMLElement
-      if (!card.contains(el)) return
-      setFocusDeep(!top.contains(el))
-    }
-    document.addEventListener('focusin', on)
-    return () => document.removeEventListener('focusin', on)
-  }, [])
+  const topRef = useRef<HTMLDivElement>(null) // the card's head: Shade
 
   // the poster the card was opened with stays: a list from KinoDB (a person's filmography, the calendar) may carry
   // another of TMDB's pictures than the card's own Russian one, and the poster changed before the viewer's eyes once
@@ -603,7 +578,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
         {backdrop ? <img class="card__bg" src={img(backdropSize(), backdrop)} alt=""
           onLoad={(e) => dimTo(e.currentTarget, 1 - 0.8 * cardDim())} /> : null}
         {trailer ? <TrailerBg id={trailer} tall={trailerTall} show={trailerShow} sound={!!settings.get().cardTrailerSound} onPlay={() => setTrailerPlays(true)} /> : null}
-        <div class={'card__shade' + (deep ? ' card__shade--deep' : '')} />
+        <Shade head={topRef} below={deepRef} />
       </Behind>
       {plotWindow && card && card.overview ? (
         <Modal title={c.title} wide onClose={() => setPlotWindow(false)}>
@@ -701,7 +676,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
               On a TV the tabs' last row stays in sight over a focused episode (data-lead: nav.ts leadOf) */}
           <div class="episodes__clip" data-up={oneSeason ? (plotStop ? '.card__overview[data-f]' : '.card__buttons .btn') : '.seasons__tabs .tab--on'} data-exact data-lead=".seasons__tabs > :last-child">
           <div class="episodes" key={season} ref={episodesRef} data-line data-track>
-            {episodes === null ? <Spinner /> : (settings.get().episodesNewFirst ? [...episodes].reverse() : episodes).map((e) => {
+            {episodes === null ? <Spinner /> : <Near key={season} list={settings.get().episodesNewFirst ? [...episodes].reverse() : episodes} at={(e) => e.n === landOn} draw={(e) => {
               const seen = last && last.season === season && last.episode === e.n
               // down from the seasons (one season: from the buttons) lands here — never the one that happens to stand
               // under the season's tab
@@ -725,7 +700,7 @@ export function Card({ item, active }: { item: Item; active: boolean }) {
                   {e.overview ? <div class="episode__plot">{e.overview}</div> : null}
                 </div>
               )
-            })}
+            }} />}
           </div>
           </div>
         </div>
@@ -920,3 +895,71 @@ export function RatingChips({ r: all, tmdb: tmdbAll, tmdbVotes }: { r: Ratings |
 // cardPosterSize: the poster at the right of a card, as tall as it shows on this screen
 const cardPosterSize = () => posterSize(Math.min(window.innerHeight * 0.64, 42 * parseFloat(getComputedStyle(document.documentElement).fontSize)))
 
+// Shade: the shade over the card's frame. Below the card's head (the seasons, the people, the related) it is deep — a
+// busy still behind rows of faces and posters read badly — and so as soon as the focus goes past the head, not only
+// once the head is scrolled away. On its own: as the card's state it made the whole card again at that very step, all
+// its episodes and people. below: told to the card (no trailer starts there)
+function Shade({ head, below }: { head: RefObject<HTMLDivElement | null>; below: { current: boolean } }) {
+  const [scrolled, setScrolled] = useState(false)
+  const [focusDeep, setFocusDeep] = useState(false)
+  const deep = scrolled || focusDeep
+  below.current = deep
+  useEffect(() => {
+    const el = head.current
+    if (!el || typeof IntersectionObserver !== 'function') return
+    const io = new IntersectionObserver(([e]) => setScrolled(e.intersectionRatio < 0.5), { threshold: [0, 0.5, 1] })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [])
+  useEffect(() => {
+    const top = head.current
+    const card = top && top.closest('.card')
+    if (!top || !card) return
+    const on = (e: FocusEvent) => {
+      const el = e.target as HTMLElement
+      if (card.contains(el)) setFocusDeep(!top.contains(el))
+    }
+    document.addEventListener('focusin', on)
+    return () => document.removeEventListener('focusin', on)
+  }, [])
+  return <div class={'card__shade' + (deep ? ' card__shade--deep' : '')} />
+}
+
+// Near: a season's episodes on a TV — the ones near the focus only (at: where it comes down to), the room of the others
+// held at both ends: a season of 500 (an anime's) held a TV still as the card opened, and slowed every step on it
+const nearBy = 16
+function Near({ list, at, draw }: { list: Episode[]; at: (e: Episode) => boolean; draw: (e: Episode) => ComponentChildren }) {
+  const land = Math.max(0, list.findIndex(at))
+  const [mid, setMid] = useState(land)
+  const start = useRef<HTMLDivElement>(null)
+  const all = !isTV || list.length <= 3 * nearBy
+  const from = all ? 0 : Math.max(0, Math.min(mid, list.length - 1) - nearBy)
+  const to = all ? list.length : Math.min(list.length, mid + nearBy + 1)
+  useEffect(() => { // the history came in, an episode was marked: elsewhere to land, unless the viewer is among them
+    const line = start.current && start.current.parentElement
+    if (line && !line.contains(document.activeElement)) setMid(land)
+  }, [land])
+  useEffect(() => {
+    const line = start.current && start.current.parentElement
+    if (!line || all) return
+    const on = (e: FocusEvent) => {
+      const el = (e.target as HTMLElement).closest('.episode')
+      const n = el ? [...line.querySelectorAll('.episode')].indexOf(el) : -1
+      if (n < 0) return
+      if ((from > 0 && n < 8) || (to < list.length && to - from - n <= 8)) setMid(from + n)
+    }
+    line.addEventListener('focusin', on)
+    return () => line.removeEventListener('focusin', on)
+  }, [all, from, to, list.length])
+  if (all) return <>{list.map(draw)}</>
+  // an episode's width and the gap after it (style.css .episode, .episodes)
+  const room = (n: number) => ({ flex: 'none', width: `calc(${n} * 18.2rem - 1.2rem)`, display: n ? undefined : 'none' })
+  return (
+    <>
+      <div ref={start} key="start" style={room(from)} />
+      {list.slice(from, to).map(draw)}
+      {/* none at the end: the line ends with its last episode (nav.ts slide measures the last child) */}
+      {to < list.length ? <div key="end" style={room(list.length - to)} /> : null}
+    </>
+  )
+}
