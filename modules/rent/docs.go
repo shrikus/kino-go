@@ -93,18 +93,24 @@ func (s sale) card(p Plan) int {
 
 // about: the product, whole: what it is, what is in it, what it costs, how and when it is given, for how long
 func (s sale) about() []part {
+	stars, bill := "Оплата звёздами Telegram. ", "3. Оплатите счёт в Telegram. Счёт действует час."
+	if s.cards {
+		stars, bill = "", "3. Выберите способ: СБП, криптовалюта или звёзды Telegram, и оплатите счёт."
+	}
 	prices := []string{}
 	for _, p := range s.Plans {
-		if r := s.card(p); s.CardSoon && r > 0 {
+		if r := s.card(p); s.roubled() && r > 0 {
 			prices = append(prices, "— "+period(p.Days)+": "+strconv.Itoa(r)+" ₽ или "+strconv.Itoa(p.Stars)+" ⭐")
 			continue
 		}
 		prices = append(prices, "— "+period(p.Days)+": "+s.price(p))
 	}
-	if s.CardSoon {
+	if s.cards {
+		prices = append(prices, "Цена в рублях — для оплаты на сайте по СБП и криптовалютой, цена в звёздах — для оплаты в Telegram.")
+	} else if s.CardSoon {
 		prices = append(prices, "Цена в рублях — для оплаты на сайте по СБП и криптовалютой. Этот способ скоро появится, сейчас можно оплатить звёздами Telegram.")
 	}
-	prices = append(prices, "Оплата звёздами Telegram. Точную сумму вы видите в счёте до оплаты. Подписка сама не продлевается, деньги без вас не спишутся.")
+	prices = append(prices, stars+"Точную сумму вы видите в счёте до оплаты. Подписка сама не продлевается, деньги без вас не спишутся.")
 	if s.TryDays > 0 {
 		prices = append(prices, "Перед покупкой можно попробовать бесплатно: "+period(s.TryDays)+", один раз. Нужен аккаунт с привязанным Telegram.")
 	}
@@ -122,7 +128,7 @@ func (s sale) about() []part {
 		{"Как купить", []string{
 			"1. Войдите на сайт: через Telegram или по имени и паролю.",
 			"2. Откройте «Настройки» → «TorrServer» → «Аренда TorrServer» и нажмите «Купить». Или выберите срок в нашем боте в Telegram, команда /rent.",
-			"3. Оплатите счёт в Telegram. Счёт действует час."}},
+			bill}},
 		{"Когда заработает", []string{
 			"Сразу после оплаты, обычно в течение минуты, без участия администратора. Если связь прервалась в момент оплаты, доступ включится сам за несколько минут.",
 			"Срок считается с момента оплаты. При продлении дни прибавляются к оставшимся. За 3 дня и за день до конца бот напомнит."}},

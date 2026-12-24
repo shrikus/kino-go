@@ -128,7 +128,10 @@ type Module struct {
 	sale      sale
 	certs     map[int64]cert
 	downSince map[int64]down
-	refunding map[string]bool // payments whose Stars are going back now (handleRefund)
+	rolly     rollySettings
+	cashier   func(key string) cashier // the payment service (a fake in tests)
+	askedOld  time.Time                // askOpen's: the older orders
+	refunding map[string]bool          // payments whose Stars are going back now (handleRefund)
 }
 
 func (m *Module) Manifest() core.Manifest {
@@ -170,9 +173,16 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	r.HandleRootFunc("GET /api/rent/offer", m.handleOffer)
 	r.HandleRootFunc("GET /rent", m.handlePage)
 	r.HandleRootFunc("GET /rent/pay", m.handlePage)
+	r.HandleRootFunc("POST /rent/pay", m.handlePay)
+	r.HandleRootFunc("GET /rent/success", m.handleAfter)
+	r.HandleRootFunc("GET /rent/fail", m.handleAfter)
+	r.HandleRootFunc("POST /api/rent/rollypay", m.handleRolly)
+	r.HandleFunc("POST /rolly", admin(m.handleSetRolly))
+	r.HandleFunc("POST /rolly/test", admin(m.handleTestRolly))
 	r.HandleRootFunc("GET /rent/terms", m.handlePage)
 	r.HandleRootFunc("GET /rent/privacy", m.handlePage)
 	h.Jobs().Every("rent-payments", 5*time.Minute, time.Minute, m.reconcile)
+	h.Jobs().Every("rent-cards", 2*time.Minute, time.Minute, m.askOpen)
 	h.Jobs().Every("rent-reminders", 10*time.Minute, 2*time.Minute, m.remind)
 	h.Jobs().Every("rent-certs", time.Minute, 10*time.Second, m.watchCerts)
 	h.Jobs().Every("rent-servers", time.Minute, 2*time.Minute, m.watchServers)
@@ -182,6 +192,9 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 func (m *Module) open(ctx context.Context, store *core.Store, log *slog.Logger) error {
 	db := store.DB
 	m.db, m.store, m.log, m.started = db, store, log, time.Now()
+	if m.cashier == nil {
+		m.cashier = func(key string) cashier { return rolly{key, rollyBase} }
+	}
 	m.certs, m.downSince, m.refunding = map[int64]cert{}, map[int64]down{}, map[string]bool{}
 	m.servers, m.terms, m.seen = map[int64]server{}, map[string]term{}, map[int64]seen{}
 	m.known = map[int64]map[string]string{}
@@ -196,11 +209,16 @@ func (m *Module) open(ctx context.Context, store *core.Store, log *slog.Logger) 
 				return err
 			}
 			return guessPeriods(ctx, q)
+		}},
+		{Version: 4, Name: "payments in roubles", Up: func(ctx context.Context, q core.Execer) error {
+			_, err := q.ExecContext(ctx, cardSchema)
+			return err
 		}}}, log)
 	if err != nil {
 		return err
 	}
 	m.loadSale(ctx)
+	m.loadRolly(ctx)
 	rows, err := db.QueryContext(ctx, `SELECT id, name, url, key, is_on FROM rent_servers`)
 	if err != nil {
 		return err
@@ -554,11 +572,12 @@ func (m *Module) addSale(ctx context.Context, out map[string]any, user string) {
 		return
 	}
 	list, why := m.plans(user)
-	if m.sale.CardSoon {
+	if m.sale.roubled() {
 		for i := range list { // a copy: the plans set keep theirs
 			list[i].Roubles = m.sale.card(list[i])
 		}
 		out["card_soon"] = true
+		out["card"] = m.sale.cards // paid by them now, not some day
 	}
 	x := map[string]any{"plans": list, "rub": m.sale.Rub, "full": why}
 	if m.sale.TryDays > 0 && !m.tried(ctx, user, idOf(user)) {
@@ -616,7 +635,7 @@ func (m *Module) handleSetMe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Module) handleAdmin(w http.ResponseWriter, r *http.Request) {
-	pays, month, err := m.payments(r.Context())
+	pays, month, roubles, err := m.payments(r.Context())
 	if err != nil {
 		broken(w, err)
 		return
@@ -648,7 +667,7 @@ func (m *Module) handleAdmin(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(servers, func(i, j int) bool { return servers[i].ID < servers[j].ID })
 	sort.Slice(terms, func(i, j int) bool { return terms[i].User < terms[j].User })
 	w.Header().Set("Cache-Control", "no-store")
-	core.WriteJSON(w, 200, map[string]any{"servers": servers, "terms": terms, "sale": m.sale, "payments": pays, "month": month,
+	core.WriteJSON(w, 200, map[string]any{"servers": servers, "terms": terms, "sale": m.sale, "payments": pays, "month": month, "month_roubles": roubles, "rolly": m.rollyShown(),
 		"bot": telegram.On()})
 }
 

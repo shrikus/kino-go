@@ -91,7 +91,7 @@ func TestSale(t *testing.T) {
 	if err := m.missed(bg, pay); err != nil || left(m, "ann") != 60 {
 		t.Fatal("found late", err, left(m, "ann"))
 	}
-	if list, month, err := m.payments(bg); err != nil || len(list) != 2 || month != 300 {
+	if list, month, _, err := m.payments(bg); err != nil || len(list) != 2 || month != 300 {
 		t.Fatal(list, month, err)
 	}
 	m.refund = func(context.Context, int64, string) error { return errors.New("no") }
@@ -509,7 +509,7 @@ func TestLostPayment(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if list, _, err := m.payments(bg); err != nil || len(list) != 1 || list[0].Charge != "x" {
+	if list, _, _, err := m.payments(bg); err != nil || len(list) != 1 || list[0].Charge != "x" {
 		t.Fatal(list, err)
 	}
 	call(t, m.handleRefund, boss, nil, `{"charge":"x"}`, "", 200)

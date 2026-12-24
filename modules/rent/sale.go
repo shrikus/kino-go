@@ -4,7 +4,7 @@ package rent
 // a link to pay in Telegram (an order), the days added when the money comes, reminders, refunds.
 //
 //	POST /m/rent/try                 the asker's free try -> as GET /me
-//	POST /m/rent/orders              {"days"} -> {"id", "url", "stars"}  a link to pay a plan, good for an hour
+//	POST /m/rent/orders              {"days", "by"?} -> {"id", "url", "stars"}  a link to pay a plan, good for an hour; by "sbp", "crypto" — in roubles (card.go)
 //	GET  /m/rent/orders/{id}         {"paid"}  the asker's own
 //	GET  /api/rent/offer             {"on", "price", "try", "plans", "bot", "word"}  open to all: the login page and the guide at /apps name it while it is sold ("bot", the support, stays when it is not)
 //	POST /m/rent/sale                (admin) {"on"?, "plans"?, "try_days"?, "seats"?, "rub"?, "ahead"?}
@@ -127,7 +127,11 @@ type sale struct {
 	CardSoon bool    `json:"card_soon,omitempty"` // the pages name the prices in roubles: SBP and crypto are to come
 	Word     string  `json:"word,omitempty"`      // a word a payment service asked to put on the site for its check: at the foot of the open pages
 	Ahead    int     `json:"ahead"`               // days a user may have paid for ahead at most (0 — no limit)
+	cards    bool    // SBP and crypto work (card.go)
 }
+
+// roubled: the prices in roubles are shown — paid by SBP and crypto, now or soon
+func (s sale) roubled() bool { return s.CardSoon || s.cards }
 
 // defSale: 150 Stars a month, three months at most and no cheaper — some 300 ₽ to the buyer, about half of it to the
 // seller; some 27 users make twice a 2000 ₽ server
@@ -408,18 +412,21 @@ type order struct {
 	ID, User    string
 	Days, Stars int
 	At, Paid    int64
+	Roubles     int // paid by Way, not by Stars
+	Way         string
+	PID, URL    string // at the payment service
 }
 
 func (m *Module) order(ctx context.Context, id string) (o order, err error) {
-	err = m.db.QueryRowContext(ctx, `SELECT id, user, days, stars, at, paid FROM rent_orders WHERE id = ?`, id).
-		Scan(&o.ID, &o.User, &o.Days, &o.Stars, &o.At, &o.Paid)
+	err = m.db.QueryRowContext(ctx, `SELECT id, user, days, stars, at, paid, roubles, way, pid, url FROM rent_orders WHERE id = ?`, id).
+		Scan(&o.ID, &o.User, &o.Days, &o.Stars, &o.At, &o.Paid, &o.Roubles, &o.Way, &o.PID, &o.URL)
 	return o, err
 }
 
 const payload = "rent:" // before the order's id
 
-// newOrder: a link to pay a plan for a user
-func (m *Module) newOrder(ctx context.Context, user string, days int) (order, string, error) {
+// mayBuy: the plan, when the user may take it now
+func (m *Module) mayBuy(ctx context.Context, user string, days int) (Plan, error) {
 	m.mu.Lock()
 	p, ok := m.sale.plan(days)
 	why := ""
@@ -435,18 +442,28 @@ func (m *Module) newOrder(ctx context.Context, user string, days int) (order, st
 	}
 	m.mu.Unlock()
 	if why != "" {
-		return order{}, "", errors.New(why)
+		return p, errors.New(why)
 	}
-	o := order{ID: random(20), User: user, Days: p.Days, Stars: p.Stars, At: time.Now().Unix()}
-	// unpaid orders a day old are of no use to anybody
-	m.db.ExecContext(ctx, `DELETE FROM rent_orders WHERE paid = 0 AND at < ?`, o.At-86400)
+	now := time.Now().Unix()
+	// unpaid orders a day old are of no use to anybody; money by a bank or a blockchain may come late
+	m.db.ExecContext(ctx, `DELETE FROM rent_orders WHERE paid = 0 AND (at < ? AND way = '' OR at < ?)`, now-86400, now-90*86400)
 	n := 0
-	if err := m.db.QueryRowContext(ctx, `SELECT count(*) FROM rent_orders WHERE user = ? AND paid = 0 AND at > ?`, user, o.At-3600).Scan(&n); err != nil {
-		return o, "", err
+	if err := m.db.QueryRowContext(ctx, `SELECT count(*) FROM rent_orders WHERE user = ? AND paid = 0 AND at > ?`, user, now-3600).Scan(&n); err != nil {
+		return p, err
 	}
 	if n >= 30 {
-		return o, "", errors.New("слишком много счетов за час, подождите")
+		return p, errors.New("слишком много счетов за час, подождите")
 	}
+	return p, nil
+}
+
+// newOrder: a link to pay a plan for a user
+func (m *Module) newOrder(ctx context.Context, user string, days int) (order, string, error) {
+	p, err := m.mayBuy(ctx, user, days)
+	if err != nil {
+		return order{}, "", err
+	}
+	o := order{ID: random(20), User: user, Days: p.Days, Stars: p.Stars, At: time.Now().Unix()}
 	if _, err := m.db.ExecContext(ctx, `INSERT INTO rent_orders (id, user, days, stars, at) VALUES (?,?,?,?,?)`, o.ID, user, o.Days, o.Stars, o.At); err != nil {
 		return o, "", err
 	}
@@ -461,9 +478,19 @@ func (m *Module) handleOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Days int `json:"days"`
+		Days int    `json:"days"`
+		By   string `json:"by"`
 	}
 	if !read(w, r, &req) {
+		return
+	}
+	if req.By != "" {
+		o, err := m.newCardOrder(r.Context(), v.Name, req.Days, req.By, core.BaseURL(m.public, r))
+		if err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		core.WriteJSON(w, 200, map[string]any{"id": o.ID, "url": o.URL, "roubles": o.Roubles})
 		return
 	}
 	o, link, err := m.newOrder(r.Context(), v.Name, req.Days)
@@ -495,7 +522,7 @@ func (s seller) Check(ctx context.Context, pay string, stars int) string {
 	id, ok := strings.CutPrefix(pay, payload)
 	o, err := s.m.order(ctx, id)
 	switch {
-	case !ok || err != nil:
+	case !ok || err != nil || o.Way != "":
 		return "Счёт не найден. Откройте новый в KinoGo."
 	case o.Paid > 0:
 		return "Этот счёт уже оплачен."
@@ -544,27 +571,31 @@ func (s seller) Paid(ctx context.Context, p telegram.Payment) (string, error) {
 		if !m.exists(o.User) {
 			return "", fmt.Errorf("%w: пользователя %s больше нет", errNobody, o.User)
 		}
-		err := m.tx(ctx, func(tx *sql.Tx) (term, error) {
-			t, err := m.give(ctx, tx, o.User, o.Days)
-			if err != nil {
-				return t, err
-			}
-			// OR REPLACE: noted as lost before
-			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO rent_payments (charge, ord, user, days, stars, payer, name, at, since, till) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-				p.Charge, o.ID, o.User, o.Days, p.Stars, p.Payer.ID, p.Payer.Name, p.At, t.Until-int64(o.Days)*86400, t.Until); err != nil {
-				return term{}, err
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE rent_orders SET paid = ? WHERE id = ?`, p.At, o.ID); err != nil {
-				return term{}, err
-			}
-			return t, nil
-		})
-		if err != nil {
+		if err := m.credit(ctx, o, p.Charge, p.Stars, p.Payer, p.At); err != nil {
 			return "", err
 		}
 		m.log.Info("paid", "user", o.User, "days", o.Days, "stars", p.Stars, "charge", p.Charge)
 	}
 	return "Оплачено: " + period(o.Days) + " для " + o.User + ". TorrServer работает до " + day(m.terms[o.User].Until) + ". KinoGo подключит его сам.", nil
+}
+
+// credit (m.mu held): the days of a paid order are given and the payment noted, both or neither
+func (m *Module) credit(ctx context.Context, o order, charge string, stars int, by telegram.Payer, at int64) error {
+	return m.tx(ctx, func(tx *sql.Tx) (term, error) {
+		t, err := m.give(ctx, tx, o.User, o.Days)
+		if err != nil {
+			return t, err
+		}
+		// OR REPLACE: noted as lost before
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO rent_payments (charge, ord, user, days, stars, payer, name, at, since, till, roubles) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+			charge, o.ID, o.User, o.Days, stars, by.ID, by.Name, at, t.Until-int64(o.Days)*86400, t.Until, o.Roubles); err != nil {
+			return term{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE rent_orders SET paid = ? WHERE id = ?`, at, o.ID); err != nil {
+			return term{}, err
+		}
+		return t, nil
+	})
 }
 
 func day(at int64) string { return time.Unix(at, 0).In(moscow).Format("02.01.2006 15:04") + " мск" }
@@ -913,32 +944,33 @@ type payment struct {
 	User     string `json:"user"`
 	Days     int    `json:"days"`
 	Stars    int    `json:"stars"`
+	Roubles  int    `json:"roubles,omitempty"` // instead of Stars
 	Name     string `json:"name"`
 	At       int64  `json:"at"`
 	Refunded int64  `json:"refunded,omitempty"`
 }
 
-// payments: the last ones, and the Stars of the last 30 days without what was given back
-func (m *Module) payments(ctx context.Context) (list []payment, month int, err error) {
+// payments: the last ones, and the Stars and the roubles of the last 30 days without what was given back
+func (m *Module) payments(ctx context.Context) (list []payment, month, roubles int, err error) {
 	list = []payment{}
-	rows, err := m.db.QueryContext(ctx, `SELECT charge, user, days, stars, name, at, refunded FROM rent_payments ORDER BY max(at, refunded) DESC LIMIT 50`)
+	rows, err := m.db.QueryContext(ctx, `SELECT charge, user, days, stars, roubles, name, at, refunded FROM rent_payments ORDER BY max(at, refunded) DESC LIMIT 50`)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var p payment
-		if err := rows.Scan(&p.Charge, &p.User, &p.Days, &p.Stars, &p.Name, &p.At, &p.Refunded); err != nil {
-			return nil, 0, err
+		if err := rows.Scan(&p.Charge, &p.User, &p.Days, &p.Stars, &p.Roubles, &p.Name, &p.At, &p.Refunded); err != nil {
+			return nil, 0, 0, err
 		}
 		list = append(list, p)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
-	err = m.db.QueryRowContext(ctx, `SELECT coalesce(sum(stars), 0) FROM rent_payments WHERE refunded = 0 AND at > ?`,
-		time.Now().Unix()-30*86400).Scan(&month)
-	return list, month, err
+	err = m.db.QueryRowContext(ctx, `SELECT coalesce(sum(stars), 0), coalesce(sum(roubles), 0) FROM rent_payments WHERE refunded = 0 AND at > ?`,
+		time.Now().Unix()-30*86400).Scan(&month, &roubles)
+	return list, month, roubles, err
 }
 
 func (m *Module) handleRefund(w http.ResponseWriter, r *http.Request) {
@@ -946,6 +978,10 @@ func (m *Module) handleRefund(w http.ResponseWriter, r *http.Request) {
 		Charge string `json:"charge"`
 	}
 	if !read(w, r, &req) {
+		return
+	}
+	if strings.HasPrefix(req.Charge, rollyCharge) { // it has no way to ask for it
+		fail(w, http.StatusBadRequest, "верните деньги в кабинете RollyPay: дни снимутся сами")
 		return
 	}
 	ctx := r.Context()

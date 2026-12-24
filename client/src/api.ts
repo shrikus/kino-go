@@ -449,6 +449,7 @@ export interface RentMe {
   login?: string
   password?: string
   card_soon?: boolean // the prices in roubles are shown (RentPlan.roubles), SBP and crypto are to come
+  card?: boolean // they work already
   sale?: { plans: RentPlan[]; try_days?: number; rub: number; full: string } // while it is sold; full: why not now
 }
 export interface RentPlan { days: number; stars: number; roubles?: number }
@@ -460,11 +461,15 @@ export interface RentServer {
 export interface RentSale { on: boolean; plans: RentPlan[]; try_days: number; seats: number; rub: number; ahead: number; card_soon?: boolean; word?: string }
 // what anybody may see of the rental (the login page)
 export interface RentOffer { on: boolean; plans?: { days: number; period: string; price: string; streams: number; ips: number }[]; try?: string; bot?: string; word?: string }
-export interface RentPayment { charge: string; user: string; days: number; stars: number; name: string; at: number; refunded?: number }
+export interface RentPayment { charge: string; user: string; days: number; stars: number; roubles?: number; name: string; at: number; refunded?: number }
 export interface RentTerm { user: string; until: number; streams: number; ips: number; use: boolean; server: number; trial?: boolean }
+// RollyPay (SBP, crypto): the keys are never shown again, only whether there are any
+export interface RentRolly { on: boolean; key: boolean; secret: boolean; tested: number }
 export interface RentAdmin {
   servers: RentServer[]; terms: RentTerm[]; sale: RentSale; payments: RentPayment[]
   month: number // Stars of the last 30 days
+  month_roubles: number
+  rolly: RentRolly
   bot: boolean // the server's bot works: without it nothing is sold
 }
 
@@ -897,10 +902,12 @@ export const api = {
   rentMe: () => get<RentMe>('/m/rent/me', false),
   setRentMe: (body: { use?: boolean; server?: number; new_password?: boolean }) => post<RentMe>('/m/rent/me', body),
   rentTry: () => post<RentMe>('/m/rent/try', {}),
-  rentOrder: (days: number) => post<{ id: string; url: string; stars: number }>('/m/rent/orders', { days }),
+  rentOrder: (days: number, by?: 'sbp' | 'crypto') => post<{ id: string; url: string; stars?: number; roubles?: number }>('/m/rent/orders', by ? { days, by } : { days }),
   rentOrderState: (id: string) => get<{ paid: boolean }>('/m/rent/orders/' + encodeURIComponent(id), false),
   rentSale: (body: Partial<RentSale>) => post<RentSale>('/m/rent/sale', body),
   rentRefund: (charge: string) => post<{}>('/m/rent/payments/refund', { charge }),
+  rentRolly: (body: { key?: string; secret?: string; on?: boolean }) => post<RentRolly>('/m/rent/rolly', body),
+  rentRollyTest: () => post<{ url: string }>('/m/rent/rolly/test', {}),
   rentAdmin: () => get<RentAdmin>('/m/rent/admin', false),
   rentAddServer: (body: { name?: string; url: string }) => post<{ id: number; key: string }>('/m/rent/servers', body),
   rentSetServer: (id: number, body: { name?: string; url?: string; on?: boolean; new_key?: boolean }) => post<{ key?: string }>('/m/rent/servers/' + id, body),
