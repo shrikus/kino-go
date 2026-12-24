@@ -76,7 +76,11 @@ type Module struct {
 		at  time.Time
 		err string
 	}
+	readOnly time.Time // the key may not write: nothing is handed over until then (hand)
 }
+
+// readOnlyFor: how long a key the master took nothing from hands nothing over
+const readOnlyFor = time.Hour
 
 func (m *Module) Manifest() core.Manifest {
 	return core.Manifest{ID: "kinoapi", Name: "Мастер-база", Version: "1"}
@@ -111,6 +115,7 @@ func (m *Module) settings(ctx context.Context) Config {
 func (m *Module) apply(c Config) {
 	m.mu.Lock()
 	m.set = c
+	m.readOnly = time.Time{} // another key may write
 	m.mu.Unlock()
 	if !c.on() {
 		api.Set("", "", nil)
@@ -146,12 +151,55 @@ func (m *Module) note(err error) {
 func (m *Module) rpc(ctx context.Context, fn string, args, out any) error {
 	err := api.RPC(ctx, fn, args, out)
 	var ae api.Error
-	if err == nil || errors.As(err, &ae) && ae.Status < 500 {
+	switch {
+	case refusal(err) != "":
+		m.note(errors.New(refusal(err)))
+	case err == nil || errors.As(err, &ae) && ae.Status < 500:
 		m.note(nil) // it answered
-	} else {
+	default:
 		m.note(err)
 	}
 	return err
+}
+
+// refusal: what an admin is told when the master takes the key no more ("" — it is not that)
+func refusal(err error) string {
+	var ae api.Error
+	if errors.As(err, &ae) {
+		switch ae.Status {
+		case http.StatusUnauthorized:
+			return "ключ не подошёл"
+		case http.StatusPaymentRequired:
+			return "у ключа нет действующей подписки: оформите или продлите её на сайте мастер-базы"
+		}
+	}
+	return ""
+}
+
+// notAllowed: the call is not for this key (the reads say whether the key itself is good)
+func notAllowed(err error) bool {
+	var ae api.Error
+	return errors.As(err, &ae) && (ae.Status == http.StatusUnauthorized || ae.Status == http.StatusPaymentRequired || ae.Status == http.StatusForbidden)
+}
+
+// hand: a call that hands something to the master. A key that only reads is no error: what it would hand over is
+// dropped, and nothing is sent for readOnlyFor. taken: the master was asked and answered
+func (m *Module) hand(ctx context.Context, fn string, args, out any) (taken bool, err error) {
+	m.mu.RLock()
+	off := time.Now().Before(m.readOnly)
+	m.mu.RUnlock()
+	if off {
+		return false, nil
+	}
+	err = api.RPC(ctx, fn, args, out)
+	if notAllowed(err) {
+		m.mu.Lock()
+		m.readOnly = time.Now().Add(readOnlyFor)
+		m.mu.Unlock()
+		m.log.Info("kinoapi: the key only reads, nothing is handed to the master")
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // --- trackers.Master
@@ -172,31 +220,31 @@ func (r releases) Counts(ctx context.Context) (map[string]int, error) {
 
 func (r releases) Seeds(ctx context.Context, rows []trackers.SeedRow) (int, error) {
 	var n int
-	err := r.m.rpc(ctx, "submit_seeds", map[string]any{"p_rows": rows}, &n)
+	_, err := r.m.hand(ctx, "submit_seeds", map[string]any{"p_rows": rows}, &n)
 	return n, err
 }
 
 func (r releases) Releases(ctx context.Context, rows []trackers.ReleaseRow) (int, error) {
 	var n int
-	err := r.m.rpc(ctx, "submit_releases", map[string]any{"p_rows": rows}, &n)
+	_, err := r.m.hand(ctx, "submit_releases", map[string]any{"p_rows": rows}, &n)
 	return n, err
 }
 
 func (r releases) Codes(ctx context.Context) ([]trackers.CodeAsked, error) {
 	var out []trackers.CodeAsked
-	err := r.m.rpc(ctx, "tracker_codes", map[string]any{}, &out)
+	err := api.RPC(ctx, "tracker_codes", map[string]any{}, &out)
 	return out, noCall(err)
 }
 
 func (r releases) CodeTyped(ctx context.Context, tracker string) (bool, error) {
 	var ok bool
-	err := r.m.rpc(ctx, "tracker_code_typed", map[string]any{"p_tracker": tracker}, &ok)
+	err := api.RPC(ctx, "tracker_code_typed", map[string]any{"p_tracker": tracker}, &ok)
 	return ok, noCall(err)
 }
 
-// noCall: a 404 is an older master without the call
+// noCall: a 404 is an older master without the call, a refusal — a call for the master's own server only
 func noCall(err error) error {
-	if errors.Is(err, api.ErrNotFound) {
+	if errors.Is(err, api.ErrNotFound) || notAllowed(err) {
 		return trackers.ErrNoCall
 	}
 	return err
@@ -221,8 +269,8 @@ func (m *Module) Probes(ctx context.Context, hashes, refs []string) (map[string]
 
 func (m *Module) Submit(ctx context.Context, body json.RawMessage) error {
 	var ok bool
-	err := m.rpc(ctx, "submit_probe", map[string]any{"p_body": body}, &ok)
-	if err == nil && !ok {
+	taken, err := m.hand(ctx, "submit_probe", map[string]any{"p_body": body}, &ok)
+	if taken && !ok {
 		err = errors.New("the master refused the tracks")
 	}
 	if err != nil {
@@ -323,9 +371,8 @@ func (m *Module) handleSetSettings(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			m.apply(prev)
 			msg := "мастер-база не ответила: " + err.Error()
-			var ae api.Error
-			if errors.As(err, &ae) && ae.Status == http.StatusUnauthorized {
-				msg = "ключ не подошёл"
+			if why := refusal(err); why != "" {
+				msg = why
 			}
 			core.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": msg})
 			return
