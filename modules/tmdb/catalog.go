@@ -277,13 +277,21 @@ func (m *Module) handleCard(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	tid, _ := strconv.Atoi(id)
+	// the people from KinoDB, asked together with the card itself: one after the other a card opened twice as long
+	var actors, makers []kinodb.Person
+	var known bool
+	people := make(chan struct{})
+	go func() {
+		defer close(people)
+		actors, makers, known = kinodb.People(ctx, kind, tid, 0, "")
+	}()
 	c, code, err := m.card(ctx, kind, id, tid, r.URL.Query().Get("src") == "tmdb")
 	if err != nil {
 		core.WriteJSON(w, code, map[string]string{"error": err.Error()})
 		return
 	}
-	// the people from KinoDB when it has the title's credits (Russian names and roles); else TMDB's, as they came
-	if actors, makers, ok := kinodb.People(ctx, kind, tid, 0, c.IMDB); ok {
+	// KinoDB's people when it has the title's credits (Russian names and roles); else TMDB's, as they came
+	if <-people; known {
 		c.withKinoDBPeople(actors, makers)
 	}
 	core.WriteJSON(w, 200, c)

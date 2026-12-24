@@ -539,8 +539,28 @@ func PageKP(ctx context.Context, kp int) (TitlePage, bool) {
 	return page(ctx, ref{kp: kp})
 }
 
+// page: the title, the titles after it and a series' seasons — by TMDB's id all asked at once (they go to the master
+// together: api/batch.go), by Kinopoisk's the rest waits for the title, which says what it is
 func page(ctx context.Context, r ref) (TitlePage, bool) {
+	var recs []Related
+	var parts []Season
+	var wg sync.WaitGroup
+	rest := func(kind string, tmdb int) {
+		if tmdb > 0 {
+			wg.Go(func() { recs = related(ctx, kind, tmdb) })
+		}
+		if kind == "tv" {
+			wg.Go(func() { parts = seasons(ctx, r) })
+		}
+	}
+	if r.tmdb > 0 {
+		rest(r.kind, r.tmdb)
+	}
 	t, ok := title(ctx, r)
+	if ok && r.tmdb <= 0 {
+		rest(t.Type, t.ID.TMDB)
+	}
+	wg.Wait()
 	if !ok {
 		return TitlePage{}, false
 	}
@@ -549,11 +569,9 @@ func page(ctx context.Context, r ref) (TitlePage, bool) {
 	if p.ListPoster == "" && t.ID.Kinopoisk > 0 {
 		p.ListPoster = "/m/ratings/kp/poster/" + strconv.Itoa(t.ID.Kinopoisk)
 	}
-	if t.ID.TMDB > 0 {
-		p.Related = related(ctx, t.Type, t.ID.TMDB)
-	}
+	p.Related = recs
 	if t.Type == "tv" {
-		p.Seasons = seasons(ctx, r)
+		p.Seasons = parts
 		if len(p.Seasons) == 0 {
 			return TitlePage{}, false
 		}
