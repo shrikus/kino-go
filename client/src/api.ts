@@ -442,7 +442,7 @@ export interface RentMe {
   streams?: number
   ips?: number
   use?: boolean
-  servers?: { id: number; name: string; up: boolean; mbps: number }[]
+  servers?: { id: number; name: string; up: boolean; url?: string }[] // url: to measure the way to it (not for a child)
   server?: number // the one they are on
   auto?: boolean // chosen by the server
   url?: string // for other programs

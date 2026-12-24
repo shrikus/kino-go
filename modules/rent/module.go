@@ -543,15 +543,19 @@ func (m *Module) handleMe(w http.ResponseWriter, r *http.Request) {
 	s, _ := m.place(r.Context(), t)
 	t = m.terms[v.Name]
 	type choice struct {
-		ID   int64   `json:"id"`
-		Name string  `json:"name"`
-		Up   bool    `json:"up"`
-		Mbps float64 `json:"mbps"`
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+		Up   bool   `json:"up"`
+		URL  string `json:"url,omitempty"` // the viewer's device measures its way to each
 	}
 	list := []choice{}
 	for id, x := range m.servers {
 		if x.On {
-			list = append(list, choice{id, x.Name, m.alive(id), m.seen[id].rep.Mbps})
+			c := choice{ID: id, Name: x.Name, Up: m.alive(id)}
+			if !v.Kids {
+				c.URL = x.URL
+			}
+			list = append(list, c)
 		}
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })

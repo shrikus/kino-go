@@ -1,14 +1,14 @@
 // The TorrServers lent to users (modules/rent): MyRent — the viewer's own, in Настройки → TorrServer, with the free try
 // and the plans while it is sold (nothing at all when it is not and they have none); RentAdminPage — the servers, the
 // sale, the payments and the users' terms, in Администрирование.
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, type RentAdmin, type RentMe, type RentPayment, type RentPlan, type RentSale, type RentServer, type RentTerm } from '../api'
 import { copyText } from '../external'
 import { Button, Modal, Spinner } from '../ui/parts'
 import { QR } from '../ui/qr'
 import { noOpen } from '../ui/telegram'
 import { inBrowser } from '../platform'
-import { Param, type Ask } from './settings'
+import { measureLink, Param, SpeedBadges, type Ask } from './settings'
 
 type Props = { ask: (a: Ask) => void; flash: (s: string) => void }
 
@@ -111,6 +111,7 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
   const [plan, setPlan] = useState<RentPlan | null>(null) // being paid
   const [by, setBy] = useState<Way | undefined>(undefined) // not by Stars
   const [ways, setWays] = useState<RentPlan | null>(null) // chosen, how to pay is not yet
+  const [picking, setPicking] = useState(false) // the server's window
   useEffect(() => { api.rentMe().then(setMe, () => {}) }, []) // the module off: nothing to show
   const sale = me && me.sale
   if (!me || (!me.until && !sale)) return null
@@ -190,13 +191,9 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
       {buy}
       {servers.length > 1 ? (
         <Param name="Сервер" value={(on ? on.name : '—') + (me.auto ? ' (выбран сам)' : '')} descr="Если выбранный не отвечает, берётся другой"
-          onClick={() => ask({
-            kind: 'pick', title: 'Сервер', current: me.auto ? 0 : me.server,
-            options: [{ label: 'Выбирать автоматически', value: 0 },
-              ...servers.map((x) => ({ label: x.name + (x.up ? ' · загрузка ' + speed(x.mbps) : ' · не отвечает'), value: x.id }))],
-            onPick: (id: number) => save({ server: id }, 'Сервер выбран'),
-          })} />
+          onClick={() => setPicking(true)} />
       ) : null}
+      {picking ? <ServerPick me={me} onClose={() => setPicking(false)} onPick={(id) => { setPicking(false); save({ server: id }, 'Сервер выбран') }} /> : null}
       {me.login && me.password && me.url ? (
         <>
           <Param name="Для других программ" value={me.url} descr="Адрес для Lampa и других программ с TorrServer. Не играют только раздачи с пометкой «приватная»"
@@ -212,6 +209,53 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
         </>
       ) : null}
     </>
+  )
+}
+
+// ServerPick: which rented server to watch through; each one's speed is measured from this device, along the video's way
+function ServerPick({ me, onPick, onClose }: { me: RentMe; onPick: (id: number) => void; onClose: () => void }) {
+  const servers = me.servers || []
+  const [got, setGot] = useState<Record<number, number | string>>({})
+  const [now, setNow] = useState(0) // the one being measured
+  const stop = useRef<AbortController | null>(null)
+  const gone = useRef(false)
+  useEffect(() => () => { gone.current = true; stop.current?.abort() }, [])
+  const can = !!me.login && !!me.password && servers.some((x) => x.up && x.url)
+  const measure = async () => {
+    if (now) return
+    setGot({})
+    // one after another: together they would share this device's link
+    for (const x of servers) {
+      if (!x.up || !x.url) continue
+      setNow(x.id)
+      stop.current = new AbortController()
+      const v = await measureLink(x.url, 'Basic ' + btoa(me.login + ':' + me.password), stop.current)
+      if (gone.current) return
+      setGot((g) => ({ ...g, [x.id]: v }))
+    }
+    setNow(0)
+  }
+  const current = me.auto ? 0 : me.server
+  const note = (x: { id: number; up: boolean }) => {
+    const v = got[x.id]
+    return !x.up ? ' · не отвечает' : now === x.id ? ' · замеряю…' : typeof v === 'number' ? ' · ' + (v < 10 ? v.toFixed(1).replace('.', ',') + ' Мбит/с' : speed(v)) : v ? ' · ' + v : ''
+  }
+  return (
+    <Modal settings title="Сервер" onClose={onClose}>
+      <Button primary={!current} autofocus={!current} onClick={() => onPick(0)}>Выбирать автоматически</Button>
+      {servers.map((x) => (
+        <div key={x.id} class="rent-server">
+          <Button primary={x.id === current} autofocus={x.id === current} onClick={() => onPick(x.id)}>{x.name + note(x)}</Button>
+          {typeof got[x.id] === 'number' ? <SpeedBadges mbps={got[x.id] as number} /> : null}
+        </div>
+      ))}
+      {can ? (
+        <>
+          <div class="muted">Скорость от сервера до этого устройства. Замер идёт несколько секунд на каждый сервер; видео на это время лучше остановить</div>
+          <Button onClick={measure}>{now ? 'Замеряю…' : Object.keys(got).length ? 'Замерить ещё раз' : 'Замерить скорость'}</Button>
+        </>
+      ) : null}
+    </Modal>
   )
 }
 

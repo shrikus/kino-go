@@ -76,9 +76,9 @@ const trailerDelays: Option<number>[] = [
   { label: 'Через 30 секунд', value: 30 }, { label: 'Не показывать', value: 0 },
 ]
 
-// measureLink reads TorrServer's test data (/download) from this device for a few seconds: Mbit/s, or why not
-async function measureLink(base: string, auth?: string): Promise<number | string> {
-  const stop = new AbortController()
+// measureLink reads TorrServer's test data (/download) from this device for a few seconds: Mbit/s, or why not.
+// stop: aborted by the caller when nobody waits for it any more
+export async function measureLink(base: string, auth?: string, stop = new AbortController()): Promise<number | string> {
   const timer = setTimeout(() => stop.abort(), 9000)
   try {
     const resp = await fetch(base + '/download/1000', { headers: auth ? { Authorization: auth } : {}, signal: stop.signal, cache: 'no-store', ...local(base) } as RequestInit)
@@ -107,7 +107,7 @@ async function measureLink(base: string, auth?: string): Promise<number | string
 const qualities: [string, number][] = [['8K', 250], ['4K', 120], ['1080p', 40], ['720p', 10]]
 const mbit = (v: number | string | undefined) => (typeof v === 'number' ? Math.round(v) + ' Мбит/с' : v || '—')
 
-function SpeedBadges({ mbps }: { mbps: number }) {
+export function SpeedBadges({ mbps }: { mbps: number }) {
   return (
     <span class="badges speed-badges">
       {qualities.map(([q, need]) => <span key={q} class={'badge ' + (mbps >= need ? 'badge--4k' : 'speed-badge--no')}>{q}</span>)}
