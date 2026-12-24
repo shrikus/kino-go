@@ -35,7 +35,7 @@ const chans = (n?: number) => (!n ? '' : n === 1 ? '1.0' : n === 2 ? '2.0' : n =
 // audioParts: one track of a file as a two-part shield — what it is («RUS · Jaskier»: the language and the studio
 // its title names, else its title cut short; an English track just «ENG») and how it sounds («DTS-HD MA 5.1»), with
 // a tone for the format
-function audioParts(t: Track): { k: string; v: string; tone: string } {
+function audioParts(t: Track): { k: string; v: string; rate: string; tone: string } {
   const lang = (t.lang || '').toUpperCase()
   let name = lang === 'ENG' && !t.voice ? '' : (t.voice || t.title || '').replace(/\s+/g, ' ').trim()
   if (name.length > 24) name = name.slice(0, 23) + '…'
@@ -46,7 +46,7 @@ function audioParts(t: Track): { k: string; v: string; tone: string } {
   const tone = /atmos|truehd|dts:x/i.test(codec) ? 'gold' : /dts/i.test(codec) ? 'violet' : 'blue'
   const rate = !t.kbps ? '' : t.kbps >= 1000 ? (t.kbps / 1000).toFixed(1).replace('.', ',') + ' Мбит' : t.kbps + ' кбит'
   // no language and no name known (a Blu-ray's .m2ts keeps them in its playlists, not in the stream): the format alone
-  return { k: [lang, name].filter(Boolean).join(' · '), v: [codec, chans(t.channels), rate ? '· ' + rate : ''].filter(Boolean).join(' '), tone }
+  return { k: [lang, name].filter(Boolean).join(' · '), v: [codec, chans(t.channels)].filter(Boolean).join(' '), rate, tone }
 }
 
 const plural = (n: number, one: string, few: string, many: string) =>
@@ -79,11 +79,11 @@ function subsLangs(list: Track[]): string {
 }
 
 // Shield: a two-part sticker — a key on the left (with an icon), a value on the right in its tone
-function Shield({ icon, k, v, tone }: { icon: preact.ComponentChildren; k: string; v: string; tone?: string }) {
+function Shield({ icon, k, v, rate, tone, extra }: { icon: preact.ComponentChildren; k: string; v: string; rate?: string; tone?: string; extra?: boolean }) {
   return (
-    <span class="shield">
+    <span class={'shield' + (extra ? ' shield--extra' : '')}>
       <span class={'shield__k' + (k ? '' : ' shield__k--bare')}>{icon}{k}</span>
-      {v ? <span class={'shield__v shield__v--' + (tone || 'blue')}>{v}</span> : null}
+      {v || rate ? <span class={'shield__v shield__v--' + (tone || 'blue')}>{v}{rate ? <span class="shield__rate">{(v ? ' · ' : '') + rate}</span> : null}</span> : null}
     </span>
   )
 }
@@ -673,8 +673,10 @@ function ReleaseTracks({ r, probe, state }: { r: Release; probe?: Probe; state?:
     return (
       <div class="release__tracks release__tracks--file">
         {probe.video ? <Shield icon={<Film />} k="Видео" v={probe.video.replace(/\s+(\d+×\d+)/, ' · $1')} tone="grey" /> : null}
-        {audio.slice(0, 8).map((a, i) => <Shield key={i} icon={<Mic />} k={a.k} v={a.v} tone={a.tone} />)}
-        {audio.length > 8 ? <span class="muted">ещё {audio.length - 8}</span> : null}
+        {/* a phone shows the first four and counts the rest (style.css: --extra, --phone) */}
+        {audio.slice(0, 8).map((a, i) => <Shield key={i} icon={<Mic />} k={a.k} v={a.v} rate={a.rate} tone={a.tone} extra={i >= 4} />)}
+        {audio.length > 8 ? <span class="muted release__rest">ещё {audio.length - 8}</span> : null}
+        {audio.length > 4 ? <span class="muted release__rest--phone">ещё {audio.length - 4}</span> : null}
         {probe.subs.length ? <Shield icon={<Subs />} k="Субтитры" v={subsLangs(probe.subs)} tone="grey" /> : null}
       </div>
     )

@@ -508,6 +508,7 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .shield__v--blue { background: #1f6fb2; }
 .shield__v--gold { background: #b8860b; }
 .shield__v--violet { background: #6d4bb5; }
+.release__rest--phone { display: none; }
 .shield__v--grey { background: #555c66; font-weight: 500; }
 
 
@@ -999,6 +1000,49 @@ html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-s
   .mode-desktop .launch__logo-stack img { max-height: 8rem; max-width: 90vw; }
   .mode-desktop .launch__logo-title { font-size: 2.4rem; }
   .mode-desktop .launch__steps, .mode-desktop .launch__spark { min-width: 0; width: 90vw; }
+  /* the card: closer to the top, what it says in quiet lines, not a stack of plates (the light theme keeps them: light
+     text on a light frame); every rating and reaction in sight */
+  .mode-desktop .card__body { padding-top: 5.2rem; }
+  .mode-desktop .card__logo { max-width: 70%; max-height: 6.5rem; }
+  .mode-desktop .card__meta { margin-top: 1rem; }
+  .mode-desktop:not(.theme-light) .card__meta > span:not(.card__badge) { padding: 0; background: none; line-height: 1.45; text-shadow: 0 0 0.5rem rgba(0, 0, 0, 0.9), 0 1px 2px rgba(0, 0, 0, 0.8); }
+  .mode-desktop .card__ratings { flex-wrap: wrap; overflow: visible; gap: 0.35rem; }
+  .mode-desktop .card__ratings .rating { padding: 0.2rem 0.5rem; }
+  .mode-desktop .card__ratings .rating i { display: none; }
+  .mode-desktop .reactions { gap: 0.3rem; }
+  .mode-desktop .reaction { padding: 0.2rem 0.5rem; gap: 0.25rem; font-size: 0.85rem; }
+  .mode-desktop .reaction__icon { font-size: 1rem; }
+  .mode-desktop .card__buttons { gap: 0.6rem; margin-top: 1.2rem; }
+  .mode-desktop .card__more .btn, .mode-desktop .card__more .btn:hover { padding: 0.3rem 0; background: none; box-shadow: none; color: var(--accent-text); }
+  .mode-desktop:not(.theme-light) .card__next { padding: 0; background: none; text-shadow: 0 0 0.5rem rgba(0, 0, 0, 0.9), 0 1px 2px rgba(0, 0, 0, 0.8); }
+  /* the releases: the head small, the filters wrap instead of running off the screen */
+  .mode-desktop .watch { padding-top: 4.8rem; }
+  .mode-desktop .watch__head { gap: 1rem; align-items: center; margin-bottom: 1rem; }
+  .mode-desktop .watch__poster { width: 4.6rem; }
+  .mode-desktop .watch__title { font-size: 1.45rem; line-height: 1.2; }
+  .mode-desktop .watch__sub { font-size: 1rem; }
+  .mode-desktop .watch__stat { font-size: 0.9rem; }
+  .mode-desktop .watch__filters { flex-wrap: wrap; overflow: visible; }
+  .mode-desktop .watch__filters .tab { padding: 0.45rem 0.85rem; font-size: 0.95rem; }
+  /* a release over the whole width: quality, size and seeds in a line; what it is; the trackers and the date in a small
+     line under it (the numbers' box gives its parts to the release's own lines) */
+  .mode-desktop .releases .release { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 0.7rem; padding: 0.85rem 1rem; }
+  .mode-desktop .release__num { display: contents; }
+  .mode-desktop .release__num > * { position: relative; z-index: 1; order: 3; }
+  .mode-desktop .releases .release .release__q { order: 1; display: flex; align-items: baseline; gap: 0.4rem; padding: 0; border: 0; align-self: auto; }
+  .mode-desktop .release__num > .release__size, .mode-desktop .release__num > .release__peers { order: 1; }
+  .mode-desktop .release__peers { font-size: 0.9rem; }
+  .mode-desktop .releases .release .release__main { order: 2; flex: 0 0 100%; }
+  .mode-desktop .release__seen { width: 2rem; height: 2rem; margin: 0; align-self: center; }
+  .mode-desktop .release__num > .release__tracker, .mode-desktop .release__num > .release__trackers { display: flex; flex-wrap: wrap; gap: 0 0.6rem; margin-top: 0; }
+  .mode-desktop .release__num > .release__date { font-size: 0.8rem; }
+  .mode-desktop .release__num > .release__tracks-mark { margin-top: 0; }
+  .mode-desktop .release__tracks { gap: 0.3rem; }
+  .mode-desktop .shield { max-width: 100%; font-size: 0.78rem; }
+  .mode-desktop .shield__k { flex: none; }
+  .mode-desktop .shield__v { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .mode-desktop .shield--extra, .mode-desktop .release__rest, .mode-desktop .shield__rate { display: none; }
+  .mode-desktop .release__rest--phone { display: inline; }
 }
 
 /* TV: horizontal lines slide with a transform inside a clip instead of scrolling (see nav.ts, tracks) */
