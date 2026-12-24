@@ -359,6 +359,9 @@ func (t *Tracker) turn(ctx context.Context) error {
 
 // fetch searches the site as side a
 func (t *Tracker) fetch(ctx context.Context, a *acct, q Query, shared bool) ([]Release, error) {
+	if q.Text != "" && a.s.enc != nil && len(a.s.known(q.Text)) == 0 {
+		return nil, nil // a title in letters the site's charset has not (Japanese in cp1251): only «????» would be asked
+	}
 	if t.health.resting() {
 		return nil, errCaptcha
 	}

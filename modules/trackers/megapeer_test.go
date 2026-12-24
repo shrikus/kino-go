@@ -48,9 +48,21 @@ func TestSessionShows(t *testing.T) {
 		{"поиск: Матрица 2", "Матрица 2", true},
 		{"404 Not Found", "Eşref Tek", false},
 		{"404 Not Found", "şş", false},
+		{"поиск: ?ahin", "Şahin", true},
+		{"404 Not Found", "Şahin", false},
 	} {
 		if got := s.shows(c.body, c.text); got != c.want {
 			t.Errorf("%q on %q: %v", c.text, c.body, got)
+		}
+	}
+}
+
+// a title none of whose letters the site's charset has is not asked of it
+func TestSessionKnown(t *testing.T) {
+	s := testSession(t, megapeer{}, func(*http.Request) []byte { return nil })
+	for text, n := range map[string]int{"ホタルの嫁入り": 0, "ホタル 2026": 1, "Свадьба светлячков": 2, "Şahin": 1, "…": 0} {
+		if got := s.known(text); len(got) != n {
+			t.Errorf("%q: %q", text, got)
 		}
 	}
 }

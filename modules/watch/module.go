@@ -27,6 +27,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"kino-go/core"
 	"kino-go/core/source"
@@ -130,7 +131,8 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if adultMode {
 		cats = []int{6000}
 	}
-	// the Russian and the original title are separate searches: trackers name releases differently
+	// the Russian and the original title are separate searches: trackers name releases differently (an original one in
+	// hieroglyphs is changed for the English below: searchTexts)
 	var texts []string
 	seen := map[string]bool{}
 	for _, t := range card.Titles {
@@ -140,7 +142,8 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// KinoDB's names of the card: a release named by one of them is the card's too (not searched for: the ones the
-	// client gave are, as before), its year when the client gave none
+	// client gave are, but for hieroglyphs), its year when the client gave none
+	english := ""
 	q := r.URL.Query()
 	tmdb, _ := strconv.Atoi(q.Get("tmdb"))
 	kp, _ := strconv.Atoi(q.Get("kp"))
@@ -158,6 +161,10 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 		if card.Year == 0 {
 			card.Year = n.Year
 		}
+		english = n.En
+	}
+	if !adultMode {
+		texts = searchTexts(texts, english)
 	}
 	indexFirst := q.Get("from") != "live" // from=index: the index's answer alone, no live search after it
 	var sources []source.Source
@@ -282,6 +289,40 @@ func (m *Module) handleSearch(w http.ResponseWriter, r *http.Request) {
 		"card": card, "prefs": prefs, "took_ms": time.Since(start).Milliseconds(), "live": live,
 		"found": len(out), "sources": ss, "items": fit(out),
 	})
+}
+
+// searchTexts: what the trackers are asked for — a title in letters they do not name releases by (Japanese, Korean,
+// Chinese…: neither Cyrillic nor Latin ones, no digits) is changed for the English one, or left out when there is
+// none or it is there already; the only title there is stays
+func searchTexts(texts []string, english string) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(t string) {
+		if n := rank.Normalize(t); n != "" && !seen[n] {
+			seen[n] = true
+			out = append(out, t)
+		}
+	}
+	foreign := false
+	for _, t := range texts {
+		if readable(t) {
+			add(t)
+		} else {
+			foreign = true
+		}
+	}
+	if foreign && readable(english) {
+		add(english)
+	}
+	if len(out) == 0 {
+		return texts
+	}
+	return out
+}
+
+// readable: a title with a Cyrillic or a Latin letter, or a digit («1917»)
+func readable(t string) bool {
+	return strings.ContainsFunc(t, func(r rune) bool { return unicode.In(r, unicode.Cyrillic, unicode.Latin) || unicode.IsDigit(r) })
 }
 
 // kidsCard: a children's profile searches for a children's card only (one it was shown), never a title typed by hand —

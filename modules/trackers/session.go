@@ -19,6 +19,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/PuerkitoBio/goquery"
 	"golang.org/x/net/html/charset"
@@ -147,15 +149,27 @@ func (s *Session) encodeString(x string) string {
 	return out
 }
 
-// shows: a page has the search text on it — its words the site's charset has («Eşref Tek» in cp1251: «Tek»); none of
-// them is not known: false
+// known: the parts of a text the site's charset has, letters and digits («Eşref Tek» in cp1251: «E», «ref», «Tek»)
+func (s *Session) known(text string) []string {
+	return strings.FieldsFunc(text, func(r rune) bool {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return true
+		}
+		if s.enc == nil {
+			return false
+		}
+		_, err := s.enc.NewEncoder().String(string(r))
+		return err != nil
+	})
+}
+
+// shows: a page has the search text on it — the parts of it the site's charset has, a letter alone not counted; none
+// of them is not known: false
 func (s *Session) shows(body, text string) bool {
 	any := false
-	for _, w := range strings.Fields(text) {
-		if s.enc != nil {
-			if _, err := s.enc.NewEncoder().String(w); err != nil {
-				continue
-			}
+	for _, w := range s.known(text) {
+		if utf8.RuneCountInString(w) < 2 {
+			continue
 		}
 		if !strings.Contains(body, w) {
 			return false
