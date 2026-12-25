@@ -167,6 +167,9 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
   background: var(--surface2); font-size: 1.15rem; font-weight: 600; text-decoration: none; color: var(--text);
   transition: background 0.12s, color 0.12s, transform 0.12s;
 }
+/* a TV: the focus at once — each step of the fade painted the strip of the page around it again (a card's poster and
+   its shadow too) while the page slid up to the button */
+.mode-tv .btn, .mode-tv .tab { transition: none; }
 .btn--primary { background: rgba(242, 194, 48, 0.18); color: var(--accent-text); }
 .btn.focused { background: var(--text); color: var(--on-focus); transform: scale(1.04); }
 .btn--primary.focused { background: var(--accent); }
@@ -209,7 +212,8 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .card__shade::after { content: ''; position: absolute; inset: 0; background: rgba(var(--bg-rgb), 0.8); opacity: 0; transition: opacity 0.5s ease; }
 .card__shade--deep::after { opacity: 1; }
 /* a TV: once the page has slid (0.3s) — the whole screen mixed again at each frame of both at once was too much for it */
-.mode-tv .card__shade::after { transition: opacity 0.2s ease 0.3s; }
+/* and a layer of its own all along: made one only for the change, it had the shades redrawn whole amid the slide */
+.mode-tv .card__shade::after { transition: opacity 0.2s ease 0.3s; will-change: opacity; }
 .card__body { position: relative; padding: 8rem 3rem 1rem; max-width: 52rem; }
 /* the card's top: the text and the poster at its right, side by side; what follows starts below the taller */
 .card__top { position: relative; display: flex; align-items: flex-start; }

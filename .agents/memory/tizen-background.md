@@ -24,3 +24,8 @@ all the graphics time of each frame of a vertical slide (Chrome on SwiftShader, 
 it, 0.1–0.2 without), while the main thread was idle. Now a strip in the background's colour over the view's top
 (`[data-slid]`), and the background's change waits while a page slides (`pressed`). When the TV jerks and the scripts
 are light, measure the graphics, not the main thread.
+
+**Nothing repaints while the page slides (2026-12-25):** going up from the episodes straight to «Смотреть» jerked on a
+card whose plot fits (the focus skips it): the button's colour fade painted the head's tiles at every frame, and the
+deep shade, made a layer only for its change, had the whole shades redrawn. On a TV: no transitions on buttons and
+tabs, `will-change: opacity` on the shade. Count the raster tasks per remote step: 32 before, 3 after.
