@@ -36,6 +36,7 @@ import {
   IconAnime, IconArrowBack, IconBookmark, IconCartoon, IconCatalog, IconFull, IconHistory, IconHome, IconLaptop, IconMenu, IconMovie, IconPerson,
   IconAdult, IconLive, IconPulse, IconRadio, IconRelease, IconSearch, IconSettings, IconTorrent, IconTv,
 } from './ui/icons'
+import { pressed } from './quiet'
 import './style.css'
 import { Radio, RadioBar } from './screens/radio'
 import { AdultCardScreen, AdultHome, AdultList, AdultSearch } from './screens/adult'
@@ -537,8 +538,14 @@ function Ambient() {
     const fade = 700
     const warmup = 80
     const screen = () => [Math.max(1, window.innerWidth), Math.max(1, window.innerHeight)]
+    let at = 0 // the step before
     const step = () => {
-      const el = Date.now() - start
+      const now = Date.now()
+      // the page slides after a key: the change waits — two whole canvases drawn at each frame of the slide held it
+      if (pressed(350)) start += now - at
+      at = now
+      if (pressed(350)) { raf = requestAnimationFrame(step); return }
+      const el = now - start
       const w = out.width, h = out.height
       if (el < warmup) { // the warm-up: both drawn unseen, so the first visible step does not stall
         ctx.globalAlpha = 0
@@ -570,7 +577,7 @@ function Ambient() {
       if (out.width === w && out.height === h) fx.drawImage(out, 0, 0)
       else { out.width = w; out.height = h } // the window's shape changed: from the ground
       to = next
-      start = Date.now()
+      start = at = Date.now()
       cancelAnimationFrame(raf)
       raf = requestAnimationFrame(() => { raf = requestAnimationFrame(step) })
     }

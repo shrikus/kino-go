@@ -107,6 +107,9 @@ function slideTo(p: Element, body: HTMLElement, target: number) {
   if ((slid.get(body) || 0) === target) return
   slid.set(body, target)
   body.style.transform = target ? `translate3d(0, ${-target}px, 0)` : ''
+  // the strip under the top bar (style.css): only over a page that has slid
+  if (target) body.parentElement?.setAttribute('data-slid', '')
+  else body.parentElement?.removeAttribute('data-slid')
 }
 
 // a mouse's wheel over a sliding screen (the TV view in a browser)
@@ -267,7 +270,7 @@ function reveal(el: HTMLElement) {
   }
 }
 
-// barClear: where the top bar's fade ends (style.css, the sliding screen's mask: opaque from 6.5rem), in rem
+// barClear: where the strip under the top bar ends (style.css, the sliding screen's view: 6.5rem), in rem
 const barClear = 6.6
 
 // leadOf: what heads the element's line and must stay in sight above it — its row's title, or what the line names

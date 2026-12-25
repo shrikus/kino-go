@@ -18,3 +18,9 @@ the graphics card's. Lampa (lampa.mx, app.min.js: `fadeTo`, `background__fade`) 
 
 **How to apply:** for anything animated on the TV, check how Lampa does it first; test on the Tizen TV itself, and
 tell the user to restart the TV app after a deploy (it does not reload a new client by itself).
+
+**No mask over what slides (2026-12-25):** the sliding screen's `mask-image` (the fade under the top bar) took nearly
+all the graphics time of each frame of a vertical slide (Chrome on SwiftShader, tracing `viz`/`gpu`: 5.7 ms a frame with
+it, 0.1–0.2 without), while the main thread was idle. Now a strip in the background's colour over the view's top
+(`[data-slid]`), and the background's change waits while a page slides (`pressed`). When the TV jerks and the scripts
+are light, measure the graphics, not the main thread.

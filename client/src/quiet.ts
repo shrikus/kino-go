@@ -3,6 +3,9 @@
 let last = 0
 window.addEventListener('keydown', () => { last = performance.now() }, true)
 
+// pressed: a key came within the last ms (a page still slides after it)
+export const pressed = (ms: number) => !!last && performance.now() - last < ms
+
 export function quiet(ms = 1500): Promise<void> {
   return new Promise((ok) => {
     const look = () => {
