@@ -38,6 +38,7 @@
   <nav class="tabs" aria-label="Разделы"><div class="wrap">
     <a href="#android">Android TV</a>
     <a href="#samsung">Samsung</a>
+    <a href="#iphone">iPhone и iPad</a>
     <a href="#phone">Телефон и компьютер</a>
     <a href="#torrserver">TorrServer</a>
   </div></nav>
@@ -158,16 +159,67 @@
     </ol>
   </section>
 
+  <section class="wrap guide" id="iphone">
+    <h2>iPhone и iPad</h2>
+    <p class="need">В App Store приложения KinoGo нет, и оно не нужно: сайт ставится значком на экран «Домой» и работает как приложение. Понадобится Safari.</p>
+    <ol class="steps">
+      <li class="plain"><div>
+        <h3>Откройте <span data-host>kinom.net</span> в Safari</h3>
+        <p>Именно в Safari, а не внутри Telegram или другого приложения: там нужного пункта может не быть.</p>
+      </div></li>
+      <li>
+        <div>
+          <h3>Нажмите «Поделиться»</h3>
+          <p><b>iPhone:</b> нажмите значок с полосками слева от адреса внизу экрана, затем «Поделиться».</p>
+          <p><b>iPad:</b> нажмите квадрат со стрелкой вверх справа от адреса.</p>
+          <p class="note">На iPhone с более старой iOS квадрат со стрелкой может быть прямо внизу экрана или за кнопкой с тремя точками «•••».</p>
+        </div>
+        <figure>
+          <div class="sketch" role="img" aria-label="Схема: слева от адреса сайта значок с полосками, в его меню пункт «Поделиться» с квадратом и стрелкой вверх">
+            <div class="sketch__row"><span class="sketch__title">Поделиться</span><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M8 10H5v11h14V10h-3" /></svg></div>
+            <div class="sketch__row"><span class="share"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /></svg></span><span data-host>kinom.net</span></div>
+          </div>
+          <figcaption>Схема. Расположение кнопок зависит от версии iOS.</figcaption>
+        </figure>
+      </li>
+      <li>
+        <div>
+          <h3>Выберите «Добавить на экран „Домой“»</h3>
+          <p>Нажмите «Показать больше», в открывшемся списке «Добавить на экран „Домой“», затем синюю кнопку «Добавить» вверху.</p>
+          <p class="note">Переключатель «Открыть как веб-приложение» оставьте включённым: без него сайт откроется обычной вкладкой. В более старой iOS пункт называется «На экран „Домой“», до него нужно прокрутить список.</p>
+        </div>
+        <figure>
+          <div class="sketch" role="img" aria-label="Схема: нажмите «Показать больше», затем «Добавить на экран „Домой“»">
+            <div class="sketch__row"><span>Показать больше</span><code>⌄</code></div>
+            <div class="sketch__row"><span class="sketch__title">Добавить на экран «Домой»</span><code>+</code></div>
+          </div>
+        </figure>
+      </li>
+      <li class="plain"><div>
+        <h3>Откройте с нового значка и войдите</h3>
+        <p>Приложение на экране «Домой» может попросить войти ещё раз, даже если в Safari вы уже вошли.</p>
+      </div></li>
+      <li class="plain"><div>
+        <h3>Подключите TorrServer</h3>
+        <p>Через него идёт видео. <a href="#torrserver">Как поставить TorrServer</a> и <a href="#connect">как его подключить</a>.</p>
+        <p data-if="rent" hidden>Не хотите ставить? <a href="#rent">Арендуйте TorrServer</a>, тогда адрес вводить не нужно.</p>
+      </div></li>
+      <li class="plain"><div>
+        <h3>Выберите плеер</h3>
+        <p>Многие раздачи Safari сам не покажет или покажет без звука. Поставьте из App Store <b>Infuse</b> или <b>VLC</b> и выберите его в KinoGo: «Настройки» → «Плеер» → «Внешний плеер».</p>
+      </div></li>
+    </ol>
+  </section>
+
   <section class="wrap guide" id="phone">
-    <h2>Телефон, планшет и компьютер</h2>
+    <h2>Телефон с Android и компьютер</h2>
     <ol class="steps">
       <li class="plain"><div>
         <h3>Откройте сайт в браузере</h3>
         <p>Ставить ничего не нужно: откройте <a href="/" data-host>kinom.net</a> и войдите.</p>
       </div></li>
       <li class="plain"><div>
-        <h3>Добавьте значок на экран</h3>
-        <p><b>iPhone и iPad:</b> в Safari нажмите «Поделиться» → «На экран „Домой“». Тогда видео будет открываться на весь экран.</p>
+        <h3>Поставьте приложение на телефон</h3>
         <p><b>Android:</b> поставьте то же приложение, что и для приставки.</p>
         <p><a class="btn" href="/apk">Скачать для Android</a></p>
       </div></li>
