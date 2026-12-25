@@ -670,7 +670,8 @@ func SeasonEpisodes(ctx context.Context, tmdb, kp, n int) (name string, eps []Ep
 			Rating  float64 `json:"rating_tmdb"`
 		} `json:"data"`
 	}
-	if api.Get(ctx, seriesPath(r)+"/seasons/"+strconv.Itoa(n)+"/episodes", nil, api.Card, &out) != nil || len(out.Data) == 0 {
+	// kept briefly: the master fills in the plots and frames of fresh episodes every 3 hours
+	if api.Get(ctx, seriesPath(r)+"/seasons/"+strconv.Itoa(n)+"/episodes", nil, api.Short, &out) != nil || len(out.Data) == 0 {
 		return "", nil, false
 	}
 	for _, e := range out.Data {
