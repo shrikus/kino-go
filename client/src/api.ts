@@ -420,6 +420,8 @@ export interface TsSettings {
   has_password?: boolean
   save_db: boolean
   rented?: string // the rented server in use instead of the address above (its name)
+  rented_trial?: boolean // a free try, not a rental
+  rented_until?: number
   error?: string
 }
 
@@ -622,6 +624,8 @@ export interface UserEntry {
   name: string
   admin: boolean
   created: number
+  seen?: number // last seen on any of their devices (none: never, or the devices are unlinked)
+  no_pass?: boolean // made by the bot, no password set yet
   me: boolean
   owner?: boolean // the oldest admin: the server's own tracker accounts, the config's TorrServer and the home pass act as them
   avatar?: string

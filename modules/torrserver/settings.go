@@ -197,6 +197,7 @@ func (m *Module) settingsView(ctx context.Context) map[string]any {
 	}
 	if x := rentedOf(ctx, name); x != nil {
 		out["rented"] = x.Name // in use instead of the address above
+		out["rented_trial"], out["rented_until"] = x.Trial, x.Until
 	}
 	return out
 }

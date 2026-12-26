@@ -50,6 +50,9 @@ func TestSale(t *testing.T) {
 	if call(t, m.handleTry, ann, nil, "", "", 200)["active"] != true || left(m, "ann") != 1 {
 		t.Fatal("the try")
 	}
+	if x := m.rented(bg, "ann"); x == nil || !x.Trial || x.Until != m.terms["ann"].Until {
+		t.Fatalf("the admins' list does not know a try: %+v", x)
+	}
 	if call(t, m.handleMe, ann, nil, "", "", 200)["trial"] != true {
 		t.Fatal("the try is not named so")
 	}

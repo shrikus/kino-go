@@ -7,6 +7,8 @@ import (
 
 // Rented: a TorrServer the server's owner lends a user (modules/rent), used in place of their own
 type Rented struct {
+	Trial               bool   // a free try, not a rental paid for or given
+	Until               int64  // when it ends, Unix seconds
 	Name                string // the server's, for the viewer
 	URL, User, Password string
 	Backup              *Rented // another of them, for when this one does not answer

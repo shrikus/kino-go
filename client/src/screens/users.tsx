@@ -1,15 +1,22 @@
 // Settings → Пользователи (admins): every user as a card — the role, a new name or password, removal — and which
 // private trackers are open to them (public ones are open to everybody; admins have all). Below: the guest login
 // and the home network's pass.
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { api, type AuthState, type DeviceInfo, type TgAdmin, type TrackerAccess, type TsSettings, type UserEntry } from '../api'
+import { focus } from '../nav'
 import { roleName } from '../role'
 import type { Watched } from '../store'
 import { Button, Field, Modal, SecretInput, Spinner, SwitchMark, Toggle } from '../ui/parts'
 import { Avatar, AvatarPicker } from '../ui/avatar'
-import { Devices, tsOf as tsOfDevice } from './devices'
+import { filterNames, pages, passes, perPage, pick, sortNames, type Filter, type Known, type Sort } from '../userlist'
+import { ago, Devices, tsOf as tsOfDevice } from './devices'
 
 type Edit = { kind: 'add' | 'pin' | 'hosts' } | { kind: 'rename' | 'password' | 'remove' | 'role' | 'kids'; user: UserEntry }
+
+// rentWord: a user's rental in words — a free try (short: to the minute) or a rental, and until when
+const rentWord = (t: { rented_trial?: boolean; rented_until?: number }) => (t.rented_trial ? 'бесплатный тест' : 'аренда')
+  + (t.rented_until ? ' до ' + new Date(t.rented_until * 1000).toLocaleString('ru-RU', t.rented_trial
+    ? { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'long', year: 'numeric' }) : '')
 
 export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: () => void; flash: (s: string) => void }) {
   const [list, setList] = useState<{ guest: boolean; signup?: boolean; pin: boolean; users: UserEntry[] } | null>(null)
@@ -29,33 +36,43 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
   const [open, setOpen] = useState('')
   const [tg, setTg] = useState<TgAdmin | null>(null) // null: the Telegram module is off (or not loaded yet)
   const [tgEdit, setTgEdit] = useState<UserEntry | null>(null)
+  // the list as asked for: words of a name, filters (all at once), the order, the page
+  const [text, setText] = useState('')
+  const [filters, setFilters] = useState<Filter[]>([])
+  const [order, setOrder] = useState<{ sort: Sort; desc: boolean }>({ sort: 'seen', desc: true })
+  const [page, setPage] = useState(1)
+  const rows = useRef<HTMLDivElement>(null)
+  const turned = useRef(false) // a page was turned: its first row takes the focus
+  useLayoutEffect(() => {
+    if (!turned.current) return
+    turned.current = false
+    focus(rows.current?.querySelector<HTMLElement>('[data-f]') || null)
+  }, [page])
   const fail = (e: unknown) => flash(String((e as Error).message || e))
 
   const load = async () => {
     const l = await api.users().catch(() => null)
     setList(l)
     if (!l) return
-    const all: Record<string, TrackerAccess[]> = {}
     const lent: Record<string, boolean> = {}
-    const tv: Record<string, boolean> = {}
-    const radio: Record<string, boolean> = {}
     const ts: Record<string, TsSettings> = {}
     await Promise.all([...l.users.map(async (u) => {
       const t = await api.tsSettings(u.me ? undefined : u.name).catch(() => null)
       if (t) ts[u.name] = t
-      all[u.name] = await api.trackerAccess(u.name).catch(() => [])
       if (!u.admin && !u.kids) lent[u.name] = (await api.trackerLend(u.name).catch(() => ({ on: false }))).on
-      if (!u.admin) {
-        tv[u.name] = (await api.tvShare(u.name).catch(() => ({ on: false }))).on
-        radio[u.name] = (await api.radioShare(u.name).catch(() => ({ on: true }))).on
-      }
-    }), api.devices(true).then(setDevs, () => {}), api.radioShare('guest').then((r) => { radio.guest = r.on }, () => { radio.guest = true })])
-    setAccess(all)
+    }), api.devices(true).then(setDevs, () => {}), api.radioShare('guest').then((r) => setRadioTo((x) => ({ ...x, guest: r.on })), () => {})])
     setLend(lent)
-    setTvTo(tv)
-    setRadioTo(radio)
     setTsOf(ts)
   }
+  // what only a user's window shows is asked when it opens (and again when the list is), not for everybody at once
+  useEffect(() => {
+    const u = list?.users.find((x) => x.name === open)
+    if (!u) return
+    api.trackerAccess(u.name).then((r) => setAccess((x) => ({ ...x, [u.name]: r })), () => {})
+    if (u.admin) return
+    api.tvShare(u.name).then((r) => setTvTo((x) => ({ ...x, [u.name]: r.on })), () => {})
+    api.radioShare(u.name).then((r) => setRadioTo((x) => ({ ...x, [u.name]: r.on })), () => {})
+  }, [open, list])
 
   // lending the server's accounts switches the user's private trackers on (their defaults): their chips change too
   const toggleLend = async (u: UserEntry) => {
@@ -94,6 +111,17 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
   if (!list) return <Spinner />
   // there is always an admin: the last one can be neither made plain nor removed (the server refuses too)
   const admins = list.users.filter((u) => u.admin).length
+  const known = (name: string): Known & { tgName?: string } => {
+    const t = tsOf[name], g = tgOf(name)
+    return { ts: !t ? undefined : t.rented ? (t.rented_trial ? 'trial' : 'rent') : t.url || ownTs(name) ? 'own' : 'none', tg: g ? !!g.text : undefined, tgName: g?.text }
+  }
+  const now = Date.now() / 1000
+  const found = pick(list.users, { text, filters, ...order, now }, known)
+  const last = Math.max(1, Math.ceil(found.length / perPage))
+  const at = Math.min(page, last) // fewer users than when the page was turned
+  const shown = found.slice((at - 1) * perPage, at * perPage)
+  const turn = (p: number) => { turned.current = p !== at; setPage(p) }
+  const filterBy = (f: Filter[]) => { setFilters(f); setPage(1) }
   // the user opened from the list (by name: it follows the list as it loads again)
   const openUser = list.users.find((u) => u.name === open)
   // card: everything about a user — their window from the list
@@ -138,12 +166,12 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
         ) : null}
         <div class="ucard__label">TorrServer</div>
         <button class={'ucard__ts' + (tsOf[u.name] && !tsOf[u.name].url && !tsOf[u.name].rented && !ownTs(u.name) ? ' ucard__ts--none' : '')} data-f tabIndex={-1} onClick={() => setTsEdit(u)}>
-          <span class="ucard__lend-title">{!tsOf[u.name] ? 'Загрузка…' : tsOf[u.name].rented ? 'Арендован: ' + tsOf[u.name].rented : tsOf[u.name].url
+          <span class="ucard__lend-title">{!tsOf[u.name] ? 'Загрузка…' : tsOf[u.name].rented ? rentWord(tsOf[u.name]).replace(/^./, (c) => c.toUpperCase()) + ' · ' + tsOf[u.name].rented : tsOf[u.name].url
             ? tsOf[u.name].url + (u.owner && tsOf[u.name].url === tsOf[u.name].default_url ? ' (из конфига)' : '')
             : ownTs(u.name) ? ownTs(u.name)[0].toUpperCase() + ownTs(u.name).slice(1) : 'Не задан'}</span>
           <span class="ucard__lend-note">
             {tsOf[u.name]?.rented
-              ? (tsOf[u.name].url ? 'Его собственный: ' + tsOf[u.name].url : 'Своего нет, нажмите, чтобы задать') + '. Срок: Администрирование → Аренда TorrServer'
+              ? (tsOf[u.name].url ? 'Его собственный: ' + tsOf[u.name].url : 'Своего нет, нажмите, чтобы задать') + '. Изменить срок: Администрирование → Аренда TorrServer'
               : tsOf[u.name]?.url
               ? 'На всех его устройствах, где не задан свой' + (tsOf[u.name].backup_url ? ' · запасной: ' + tsOf[u.name].backup_url : '')
               : ownTs(u.name) ? 'Общий для всех его устройств не задан: где нет своего, «Смотреть» не работает. Нажмите, чтобы задать'
@@ -230,27 +258,65 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
         вписывает свой логин; отмеченные — с общим кешем и индексом, неотмеченные — только живой поиск его аккаунтом.
         Администраторам открыто всё, гостю — только публичные.
       </div>
-      <div class="urows">
-        {list.users.map((u) => {
+      <div class="ufind">
+        <input class="search__input settings__input ufind__text" data-f spellcheck={false} placeholder="Имя или Telegram"
+          value={text} onInput={(e) => { setText((e.target as HTMLInputElement).value); setPage(1) }} />
+        <div class="ufind__chips">
+          <button class={'chip' + (!filters.length ? ' chip--on' : '')} data-f tabIndex={-1} aria-pressed={!filters.length} onClick={() => filterBy([])}>Все<span class="ufind__n">{list.users.length}</span></button>
+          {filterNames.map(([f, name]) => {
+            const on = filters.includes(f)
+            const n = list.users.filter((u) => passes(f, u, known(u.name), now)).length
+            return n || on ? (
+              <button key={f} class={'chip' + (on ? ' chip--on' : '')} data-f tabIndex={-1} aria-pressed={on}
+                onClick={() => filterBy(on ? filters.filter((x) => x !== f) : [...filters, f])}>{name}<span class="ufind__n">{n}</span></button>
+            ) : null
+          })}
+        </div>
+        <div class="ufind__chips">
+          <span class="muted">Сортировка:</span>
+          {sortNames.map(([s, name]) => {
+            const on = order.sort === s
+            return (
+              <button key={s} class={'chip' + (on ? ' chip--on' : '')} data-f tabIndex={-1} aria-pressed={on}
+                onClick={() => { setOrder({ sort: s, desc: on ? !order.desc : s !== 'name' }); setPage(1) }}>
+                {name}{on ? (s === 'name' ? (order.desc ? ' Я–А' : ' А–Я') : order.desc ? ' · сначала недавние' : ' · сначала давние') : ''}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+      <div class="muted">{!found.length ? 'Никого не нашлось' : (found.length < list.users.length ? `Найдено ${found.length} из ${list.users.length}` : `Всего ${found.length}`)
+        + (last > 1 ? ` · показаны ${(at - 1) * perPage + 1}–${(at - 1) * perPage + shown.length}` : '')}</div>
+      <div class="urows" ref={rows}>
+        {shown.map((u) => {
           const t = tsOf[u.name]
           const meta = [
-            'TorrServer: ' + (!t ? '…' : t.rented ? 'арендован (' + t.rented + ')' : t.url || ownTs(u.name) || 'не задан'),
+            'TorrServer: ' + (!t ? '…' : t.rented ? rentWord(t) + ' (' + t.rented + ')' : t.url || ownTs(u.name) || 'не задан'),
             u.kids ? 'до ' + (u.age ?? 12) + '+' : '',
             lend[u.name] ? 'делится аккаунтами' : '',
             tgOf(u.name)?.text ? 'Telegram: ' + tgOf(u.name)!.text : '',
           ].filter(Boolean).join(' · ')
+          const visits = [u.me ? 'сейчас здесь' : u.seen ? 'вход ' + ago(u.seen) : 'входов не видно', 'регистрация ' + new Date(u.created * 1000).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: '2-digit' })].join(' · ')
           return (
             <button key={u.name} class="dev urow" data-f tabIndex={-1} onClick={() => setOpen(u.name)}>
               <Avatar spec={u.avatar} name={u.name} size={2.2} />
               <span class="dev__text">
                 <span class="dev__name">{u.name}{u.me ? <span class="dev__this">вы</span> : null}</span>
                 <span class={'dev__meta' + (t && !t.url && !t.rented && !ownTs(u.name) ? ' urow__warn' : '')}>{meta}</span>
+                <span class="dev__meta">{visits}</span>
               </span>
               <span class="dev__tags"><span class={'dev__tag urow__role--' + (u.admin ? 'admin' : u.kids ? 'kids' : 'user')}>{roleName(u)}</span></span>
             </button>
           )
         })}
       </div>
+      {last > 1 ? (
+        <div class="ufind__chips upages">
+          {pages(last, at).map((p, i) => p ? (
+            <button key={p} class={'chip' + (p === at ? ' chip--on' : '')} data-f tabIndex={-1} aria-label={'Страница ' + p} aria-current={p === at ? 'page' : undefined} onClick={() => turn(p)}>{p}</button>
+          ) : <span key={'gap' + i} class="muted">…</span>)}
+        </div>
+      ) : null}
       {openUser ? (
         <Modal settings wide onClose={() => setOpen('')}>
           {card(openUser)}

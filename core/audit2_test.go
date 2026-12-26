@@ -398,3 +398,22 @@ func TestComposePorts(t *testing.T) {
 		t.Error("9118 is published without an IPv4 address")
 	}
 }
+
+// The users' list tells when each was last seen: the latest of their devices, nothing for one never seen.
+func TestUsersSeen(t *testing.T) {
+	a, h := testAuth(t)
+	boss := setupBoss(t, h)
+	for _, n := range []string{"anna", "vera"} {
+		boss.doVia(h, "POST", "/api/users", `{"name":"`+n+`","password":"pass-1234"}`, tNginx, tHome)
+	}
+	for id, at := range map[string]int64{"ab": 100, "cd": 300, "ef": 200} {
+		a.changeDevice(context.Background(), strings.Repeat(id, 16), func(d *Device) { d.Users = map[string]int64{"anna": at} })
+	}
+	seen := a.lastSeen()
+	if seen["anna"] != 300 || seen["vera"] != 0 {
+		t.Fatalf("seen: %v", seen)
+	}
+	if _, out := boss.doVia(h, "GET", "/api/users", "", tNginx, tHome); !strings.Contains(out, `"seen":300`) {
+		t.Fatalf("the list: %s", out)
+	}
+}

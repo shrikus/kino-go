@@ -13,7 +13,7 @@ import { Button, Field, Modal, PinAsk, SecretInput, Spinner } from '../ui/parts'
 import { PairConfirm } from '../ui/pair'
 import { TvSettings } from './settings'
 
-function ago(t: number) {
+export function ago(t: number) {
   const s = Date.now() / 1000 - t
   if (s < 300) return 'сейчас'
   if (s < 3600) return Math.round(s / 60) + ' мин назад'

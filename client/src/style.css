@@ -1590,6 +1590,12 @@ html.theme-light {
 .uadmin__hint { max-width: 60rem; }
 /* the users as rows (the devices' look); a row opens the user's window, where the card is drawn without its own box */
 .urows { display: flex; flex-direction: column; gap: 0.35rem; max-width: 60rem; }
+/* over the list: the words of a name, the filters, the order; under it the pages */
+.ufind { display: flex; flex-direction: column; gap: 0.6rem; max-width: 60rem; }
+.ufind__text { min-width: 0; max-width: 28rem; margin: 0; padding: 0.6rem 1.1rem; font-size: 1.05rem; }
+.ufind__chips { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.ufind__n { opacity: 0.65; margin-left: 0.35rem; font-weight: 500; }
+.upages .chip { min-width: 2.6rem; text-align: center; }
 .urow .dev__meta.urow__warn { color: var(--bad); }
 .urow.focused .dev__meta.urow__warn { color: var(--on-focus-soft); }
 .dev__tag.urow__role--admin { background: var(--accent); color: var(--on-focus); }
@@ -1619,6 +1625,9 @@ html.theme-light {
 .dev__this { font-size: 0.7rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; padding: 0.05rem 0.45rem; border-radius: 0.3rem; background: var(--accent); color: #0e1014; }
 .dev__meta { font-size: 0.85rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dev.focused .dev__meta { color: var(--on-focus-soft); }
+/* the focus a mouse left: the row keeps its own colours, its small text too */
+.mode-desktop:not(.kbd) .dev.focused .dev__meta { color: var(--muted); }
+.mode-desktop:not(.kbd) .dev.focused .dev__meta.urow__warn { color: var(--bad); }
 .dev__tags { flex: none; display: flex; gap: 0.35rem; flex-wrap: wrap; justify-content: flex-end; max-width: 50%; }
 .dev__tag { font-size: 0.75rem; font-weight: 700; padding: 0.15rem 0.5rem; border-radius: 0.35rem; background: var(--surface2); color: var(--muted); white-space: nowrap; }
 .dev__tag--off { background: rgba(242, 194, 48, 0.18); color: var(--accent-text); }

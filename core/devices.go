@@ -437,6 +437,19 @@ func (a *Auth) devicesOf(user string, all bool) []Device {
 	return out
 }
 
+// lastSeen: when each user was last seen, on whichever device
+func (a *Auth) lastSeen() map[string]int64 {
+	a.dev.mu.Lock()
+	defer a.dev.mu.Unlock()
+	out := map[string]int64{}
+	for _, d := range a.dev.list {
+		for u, at := range d.Users {
+			out[u] = max(out[u], at)
+		}
+	}
+	return out
+}
+
 // deviceUserRemoved / deviceUserRenamed: the devices follow the users
 func (a *Auth) deviceUserRemoved(ctx context.Context, user string) {
 	for _, d := range a.devicesOf(user, false) {

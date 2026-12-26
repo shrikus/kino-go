@@ -476,7 +476,7 @@ func (m *Module) rented(ctx context.Context, user string) *torrserver.Rented {
 	if s == nil {
 		return nil
 	}
-	out := &torrserver.Rented{Name: s.Name, URL: s.URL, User: t.login, Password: t.password}
+	out := &torrserver.Rented{Name: s.Name, URL: s.URL, User: t.login, Password: t.password, Trial: t.trial(), Until: t.Until}
 	if b != nil {
 		out.Backup = &torrserver.Rented{Name: b.Name, URL: b.URL, User: t.login, Password: t.password}
 	}
