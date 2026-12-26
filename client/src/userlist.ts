@@ -9,18 +9,19 @@ export const perPage = 20
 // Known: what the page knows of a user beyond the server's entry. ts undefined: not loaded yet — neither filter of
 // TorrServer takes them
 export interface Known { ts?: 'none' | 'own' | 'rent' | 'trial'; tg?: boolean }
-export type Filter = 'away' | 'new' | 'nots' | 'rent' | 'trial' | 'notg' | 'nopass' | 'admin' | 'kids'
+export type Filter = 'never' | 'away' | 'new' | 'nots' | 'rent' | 'trial' | 'notg' | 'nopass' | 'admin' | 'kids'
 export type Sort = 'seen' | 'created' | 'name'
 
 export const filterNames: [Filter, string][] = [
-  ['away', `Не заходили ${awayDays} дней`], ['new', `Новые за ${newDays} дней`], ['nots', 'Без TorrServer'], ['rent', 'Аренда'],
+  ['never', 'Не входили'],   ['away', `Не заходили ${awayDays} дней`], ['new', `Новые за ${newDays} дней`], ['nots', 'Без TorrServer'], ['rent', 'Аренда'],
   ['trial', 'Бесплатный тест'], ['notg', 'Без Telegram'], ['nopass', 'Без пароля'], ['admin', 'Администраторы'], ['kids', 'Детские'],
 ]
-export const sortNames: [Sort, string][] = [['seen', 'Последний вход'], ['created', 'Регистрация'], ['name', 'Имя']]
+export const sortNames: [Sort, string][] = [['seen', 'По входу'], ['created', 'По регистрации'], ['name', 'По имени']]
 
-// passes: the user is one of the filter's. Never seen (or their devices are unlinked): away counts from the registration
+// passes: the user is one of the filter's. Never seen (or logged out everywhere): away counts from the registration
 export function passes(f: Filter, u: UserEntry, k: Known, now: number): boolean {
   switch (f) {
+    case 'never': return !u.me && !u.seen
     case 'away': return !u.me && (u.seen || u.created) < now - awayDays * day
     case 'new': return u.created > now - newDays * day
     case 'nots': return k.ts === 'none'

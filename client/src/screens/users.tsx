@@ -34,6 +34,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
   const [tsEdit, setTsEdit] = useState<UserEntry | null>(null)
   const [historyOf, setHistoryOf] = useState<UserEntry | null>(null)
   const [open, setOpen] = useState('')
+  const [entry, setEntry] = useState(false) // the window «Вход и доступ»: who gets in, and how
   const [tg, setTg] = useState<TgAdmin | null>(null) // null: the Telegram module is off (or not loaded yet)
   const [tgEdit, setTgEdit] = useState<UserEntry | null>(null)
   // the list as asked for: words of a name, filters (all at once), the order, the page
@@ -147,7 +148,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
             <Button onClick={() => setEdit({ kind: 'role', user: u })}>{u.admin ? 'Сделать обычным' : 'Сделать админом'}</Button>
           ) : null}
           {!u.admin ? <Button onClick={() => setEdit({ kind: 'kids', user: u })}>{u.kids ? 'Сделать взрослым' : 'Сделать детским'}</Button> : null}
-          {!u.me && (!u.admin || admins > 1) ? <Button onClick={() => setEdit({ kind: 'remove', user: u })}>Удалить</Button> : null}
+          {!u.me && (!u.admin || admins > 1) ? <span class="ucard__remove"><Button onClick={() => setEdit({ kind: 'remove', user: u })}>Удалить</Button></span> : null}
         </div>
         {/* two columns: the window fits the screen without scrolling */}
         <div class="ucard__cols">
@@ -183,7 +184,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
             <div class="ucard__label">Telegram</div>
             <button class="ucard__lend" data-f tabIndex={-1} onClick={() => setTgEdit(u)}>
               <span class="ucard__lend-title">{tgOf(u.name)?.text || 'Не привязан'}</span>
-              <span class="ucard__lend-note">Числовой id или @username: тогда он входит через бота без заявки. Нажмите, чтобы задать</span>
+              <span class="ucard__lend-note">Нажмите, чтобы задать id или @username: войдёт через бота без заявки</span>
             </button>
           </>
         ) : null}
@@ -191,17 +192,17 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
         {!u.admin ? (
           <>
             <div class="ucard__label">ТВ и радио</div>
-            <button class={'ucard__lend' + (tvTo[u.name] ? ' ucard__lend--on' : '')} data-f tabIndex={-1} onClick={() => toggleTv(u.name)}>
+            <button class="ucard__lend" data-f tabIndex={-1} onClick={() => toggleTv(u.name)}>
               <span class="ucard__lend-title"><SwitchMark on={!!tvTo[u.name]} /> Делиться плейлистами ТВ</span>
               <span class="ucard__lend-note">
                 {tvTo[u.name]
-                  ? 'Общие плейлисты (Администрирование → Общие плейлисты ТВ) есть на всех его устройствах. Ссылка на подписку ему не видна: каналы идут через сервер'
-                  : 'Включите — общие плейлисты появятся на всех его устройствах, а ссылка на подписку останется скрытой'}
+                  ? 'Общие плейлисты есть на всех его устройствах, ссылка на подписку ему не видна'
+                  : 'Общие плейлисты появятся на всех его устройствах, ссылка на подписку останется скрытой'}
               </span>
             </button>
-            <button class={'ucard__lend' + (radioTo[u.name] !== false ? ' ucard__lend--on' : '')} data-f tabIndex={-1} onClick={() => toggleRadio(u.name)}>
+            <button class="ucard__lend" data-f tabIndex={-1} onClick={() => toggleRadio(u.name)}>
               <span class="ucard__lend-title"><SwitchMark on={radioTo[u.name] !== false} /> Радио</span>
-              <span class="ucard__lend-note">Станции сервера (Администрирование → Радио сервера)</span>
+              <span class="ucard__lend-note">Станции сервера</span>
             </button>
           </>
         ) : null}
@@ -210,12 +211,12 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
         <div class="ucard__col">
         <div class="ucard__label">Приватные трекеры</div>
         {!u.kids && !u.admin ? (
-          <button class={'ucard__lend' + (lend[u.name] ? ' ucard__lend--on' : '')} data-f tabIndex={-1} onClick={() => toggleLend(u)}>
+          <button class={'ucard__lend' + (lend[u.name] ? ' ucard__lend--risk' : '')} data-f tabIndex={-1} onClick={() => toggleLend(u)}>
             <span class="ucard__lend-title"><SwitchMark on={!!lend[u.name]} /> Делиться аккаунтами сервера</span>
             <span class="ucard__lend-note">
               {lend[u.name]
-                ? 'Отмеченные приватные трекеры работают у него через ваши логины, пока он не впишет свой: его скачивания идут с вашего аккаунта и на ваш рейтинг'
-                : 'Без своего логина отмеченные приватные трекеры у него выключены. Включите — будут работать через ваши логины, а его скачивания пойдут на ваш рейтинг'}
+                ? 'Отмеченные ниже работают у него через ваши логины: его скачивания идут на ваш рейтинг'
+                : 'Отмеченные ниже заработают у него через ваши логины, а скачивания пойдут на ваш рейтинг'}
             </span>
           </button>
         ) : null}
@@ -230,6 +231,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
             {pub.map((t) => <Chip key={t.id} t={t} onClick={() => toggleTracker(u, t)} />)}
           </div>
         )}
+        {!u.admin && !u.kids ? <div class="muted">Отмеченные открыты. Неотмеченный приватный он может включить со своим логином, но только для живого поиска</div> : null}
         </div>
         </div>
       </div>
@@ -237,75 +239,63 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
   }
   return (
     <div class="uadmin">
-      <div class="uadmin__bar">
-        <Button primary onClick={() => setEdit({ kind: 'add' })}>Добавить пользователя</Button>
-        <Button onClick={() => api.setGuest(!list.guest).then(load, fail)}><SwitchMark on={!!list.guest} /> Гостевой вход</Button>
-        <Button onClick={() => api.setSignup(!list.signup).then(load, fail)}><SwitchMark on={!!list.signup} /> Регистрация по паролю</Button>
-        {list.guest ? <Button onClick={() => toggleRadio('guest')}><SwitchMark on={radioTo.guest !== false} /> Радио гостям</Button> : null}
-        <Button onClick={() => setEdit({ kind: 'pin' })}>Родительский PIN: {list.pin ? 'задан' : 'нет'}</Button>
-        <Button onClick={() => setDevicesOf({ name: '*' } as UserEntry)}>Все устройства</Button>
-        <Button onClick={() => api.authLan(!auth.lan_trusted).then(onAuth, fail)}><SwitchMark on={!!auth.lan_trusted} /> Без пароля дома</Button>
-        {auth.lan_trusted ? <Button onClick={() => setEdit({ kind: 'hosts' })}>Адреса сервера{auth.hosts && auth.hosts.length ? ': ' + auth.hosts.length : ''}</Button> : null}
-      </div>
       {auth.lan_trusted && auth.lan_foreign_host ? (
         <div class="uadmin__hint error">
           Вы дома, но открыли сервер по имени {auth.host}, которое не считается его адресом: по нему без пароля не
-          пускает. Если это ваше имя сервера — добавьте его в «Адреса сервера».
+          пускает. Если это ваше имя сервера — добавьте его: «Вход и доступ» → «Адреса сервера».
         </div>
       ) : null}
-      <div class="uadmin__hint muted">
-        Отмеченные трекеры открыты пользователю: публичные — все, пока не снимете отметку. Приватные он включает сам и
-        вписывает свой логин; отмеченные — с общим кешем и индексом, неотмеченные — только живой поиск его аккаунтом.
-        Администраторам открыто всё, гостю — только публичные.
-      </div>
-      <div class="ufind">
-        <input class="search__input settings__input ufind__text" data-f spellcheck={false} placeholder="Имя или Telegram"
+      <div class="ubar">
+        <input class="search__input settings__input ubar__text" data-f spellcheck={false} placeholder="Найти по имени или Telegram"
           value={text} onInput={(e) => { setText((e.target as HTMLInputElement).value); setPage(1) }} />
-        <div class="ufind__chips">
-          <button class={'chip' + (!filters.length ? ' chip--on' : '')} data-f tabIndex={-1} aria-pressed={!filters.length} onClick={() => filterBy([])}>Все<span class="ufind__n">{list.users.length}</span></button>
-          {filterNames.map(([f, name]) => {
-            const on = filters.includes(f)
-            const n = list.users.filter((u) => passes(f, u, known(u.name), now)).length
-            return n || on ? (
-              <button key={f} class={'chip' + (on ? ' chip--on' : '')} data-f tabIndex={-1} aria-pressed={on}
-                onClick={() => filterBy(on ? filters.filter((x) => x !== f) : [...filters, f])}>{name}<span class="ufind__n">{n}</span></button>
-            ) : null
-          })}
-        </div>
-        <div class="ufind__chips">
-          <span class="muted">Сортировка:</span>
-          {sortNames.map(([s, name]) => {
-            const on = order.sort === s
-            return (
-              <button key={s} class={'chip' + (on ? ' chip--on' : '')} data-f tabIndex={-1} aria-pressed={on}
-                onClick={() => { setOrder({ sort: s, desc: on ? !order.desc : s !== 'name' }); setPage(1) }}>
-                {name}{on ? (s === 'name' ? (order.desc ? ' Я–А' : ' А–Я') : order.desc ? ' · сначала недавние' : ' · сначала давние') : ''}
-              </button>
-            )
-          })}
-        </div>
+        <Button primary autofocus onClick={() => setEdit({ kind: 'add' })}>Добавить</Button>
+        <Button onClick={() => { setEntry(true); api.tgAdmin().then(setTg, () => {}) }}>Вход и доступ</Button>
+        <Button onClick={() => setDevicesOf({ name: '*' } as UserEntry)}>Все устройства</Button>
       </div>
-      <div class="muted">{!found.length ? 'Никого не нашлось' : (found.length < list.users.length ? `Найдено ${found.length} из ${list.users.length}` : `Всего ${found.length}`)
-        + (last > 1 ? ` · показаны ${(at - 1) * perPage + 1}–${(at - 1) * perPage + shown.length}` : '')}</div>
+      <div class="ufind__chips">
+        <button class={'chip' + (!filters.length ? ' chip--on' : '')} data-f tabIndex={-1} aria-pressed={!filters.length} onClick={() => filterBy([])}>Все<span class="ufind__n">{list.users.length}</span></button>
+        {filterNames.map(([f, name]) => {
+          const on = filters.includes(f)
+          const n = list.users.filter((u) => passes(f, u, known(u.name), now)).length
+          return n || on ? (
+            <button key={f} class={'chip' + (on ? ' chip--on' : '')} data-f tabIndex={-1} aria-pressed={on}
+              onClick={() => filterBy(on ? filters.filter((x) => x !== f) : [...filters, f])}>{name}<span class="ufind__n">{n}</span></button>
+          ) : null
+        })}
+      </div>
+      {/* over the rows, as a table's head: how many on the left, the order on the right */}
+      <div class="uhead">
+        <span class="uhead__n">{!found.length ? 'Никого не нашлось' : last > 1 ? `${(at - 1) * perPage + 1}–${(at - 1) * perPage + shown.length} из ${found.length}` : `Найдено: ${found.length}`}</span>
+        {sortNames.map(([s, name]) => {
+          const on = order.sort === s
+          return (
+            <button key={s} class={'uhead__sort' + (on ? ' uhead__sort--on' : '')} data-f tabIndex={-1} aria-pressed={on}
+              title={on ? (s === 'name' ? (order.desc ? 'От Я до А' : 'От А до Я') : order.desc ? 'Сначала недавние' : 'Сначала давние') : undefined}
+              onClick={() => { setOrder({ sort: s, desc: on ? !order.desc : s !== 'name' }); setPage(1) }}>
+              {name}<span class="uhead__arrow">{on ? (order.desc ? '↓' : '↑') : ''}</span>
+            </button>
+          )
+        })}
+      </div>
       <div class="urows" ref={rows}>
         {shown.map((u) => {
           const t = tsOf[u.name]
           const meta = [
-            'TorrServer: ' + (!t ? '…' : t.rented ? rentWord(t) + ' (' + t.rented + ')' : t.url || ownTs(u.name) || 'не задан'),
             u.kids ? 'до ' + (u.age ?? 12) + '+' : '',
             lend[u.name] ? 'делится аккаунтами' : '',
             tgOf(u.name)?.text ? 'Telegram: ' + tgOf(u.name)!.text : '',
           ].filter(Boolean).join(' · ')
+          const server = 'TorrServer: ' + (!t ? '…' : t.rented ? rentWord(t) + ' (' + t.rented + ')' : t.url || ownTs(u.name) || 'не задан')
           const visits = [u.me ? 'сейчас здесь' : u.seen ? 'вход ' + ago(u.seen) : 'входов не видно', 'регистрация ' + new Date(u.created * 1000).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: '2-digit' })].join(' · ')
           return (
             <button key={u.name} class="dev urow" data-f tabIndex={-1} onClick={() => setOpen(u.name)}>
               <Avatar spec={u.avatar} name={u.name} size={2.2} />
               <span class="dev__text">
                 <span class="dev__name">{u.name}{u.me ? <span class="dev__this">вы</span> : null}</span>
-                <span class={'dev__meta' + (t && !t.url && !t.rented && !ownTs(u.name) ? ' urow__warn' : '')}>{meta}</span>
+                <span class="dev__meta"><span class={known(u.name).ts === 'none' ? 'urow__warn' : ''}>{server}</span>{meta ? ' · ' + meta : ''}</span>
                 <span class="dev__meta">{visits}</span>
               </span>
-              <span class="dev__tags"><span class={'dev__tag urow__role--' + (u.admin ? 'admin' : u.kids ? 'kids' : 'user')}>{roleName(u)}</span></span>
+              {u.admin || u.kids ? <span class="dev__tags"><span class={'dev__tag urow__role--' + (u.admin ? 'admin' : 'kids')}>{roleName(u)}</span></span> : null}
             </button>
           )
         })}
@@ -316,6 +306,37 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
             <button key={p} class={'chip' + (p === at ? ' chip--on' : '')} data-f tabIndex={-1} aria-label={'Страница ' + p} aria-current={p === at ? 'page' : undefined} onClick={() => turn(p)}>{p}</button>
           ) : <span key={'gap' + i} class="muted">…</span>)}
         </div>
+      ) : null}
+      {entry ? (
+        <Modal settings title="Вход и доступ" onClose={() => setEntry(false)}>
+          <div class="params__title">Новые пользователи</div>
+          <Toggle name="Регистрация по паролю" descr="Кнопка «Создать аккаунт» на экране входа" on={!!list.signup}
+            onClick={() => api.setSignup(!list.signup).then(load, fail)} />
+          {tg?.enabled ? (
+            <Toggle name="Одобрять новых автоматически" on={tg.auto}
+              descr={tg.auto ? 'Пришедший через Telegram получает аккаунт сразу, бот напишет вам о нём. Больше 30 новых за час — остальные ждут вас' : 'Каждого, кто пришёл через Telegram, пускаете вы'}
+              onClick={() => api.tgSetAdmin({ auto: !tg.auto }).then(setTg, fail)} />
+          ) : null}
+          <div class="params__title">Без аккаунта</div>
+          <Toggle name="Гостевой вход" descr="Без пароля, только публичные трекеры" on={!!list.guest} onClick={() => api.setGuest(!list.guest).then(load, fail)} />
+          {list.guest ? <Toggle name="Радио гостям" descr="Станции сервера" on={radioTo.guest !== false} onClick={() => toggleRadio('guest')} /> : null}
+          <Toggle name="Без пароля дома" descr="Устройства домашней сети входят сами, как владелец" on={!!auth.lan_trusted}
+            onClick={() => api.authLan(!auth.lan_trusted).then(onAuth, fail)} />
+          {auth.lan_trusted ? <More name="Адреса сервера" descr="Имена, по которым дома пускает без пароля" value={auth.hosts && auth.hosts.length ? String(auth.hosts.length) : 'нет'} onClick={() => setEdit({ kind: 'hosts' })} /> : null}
+          <div class="params__title">Дети</div>
+          <More name="Родительский PIN" descr="Без него из детского профиля не выйти" value={list.pin ? 'задан' : 'не задан'} onClick={() => setEdit({ kind: 'pin' })} />
+          {tg?.rejected.length ? (
+            <>
+              <div class="params__title">Отклонённые заявки</div>
+              {tg.rejected.map((q) => (
+                <More key={q.id} name={q.username ? '@' + q.username : q.name || 'id ' + q.id} value="Забыть"
+                  descr={'Отклонил ' + (q.by || 'администратор') + ', ' + new Date(q.at * 1000).toLocaleDateString('ru-RU') + '. «Забыть» — сможет подать заявку снова'}
+                  onClick={() => api.tgDecide(q.id, 'clear').then(setTg, fail)} />
+              ))}
+            </>
+          ) : null}
+          <div class="settings__buttons"><Button onClick={() => setEntry(false)}>Готово</Button></div>
+        </Modal>
       ) : null}
       {openUser ? (
         <Modal settings wide onClose={() => setOpen('')}>
@@ -368,6 +389,16 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
         flash(edit.kind === 'add' ? 'Пользователь добавлен' : edit.kind === 'remove' ? 'Пользователь удалён' : edit.kind === 'pin' ? 'PIN задан' : 'Сохранено')
       }} /> : null}
     </div>
+  )
+}
+
+// More: a row of a window that opens something or does it, its value on the right (Toggle's look, no switch)
+function More({ name, descr, value, onClick }: { name: string; descr: string; value: string; onClick: () => void }) {
+  return (
+    <button class="toggle" data-f tabIndex={-1} onClick={onClick}>
+      <span class="toggle__text"><span class="toggle__name">{name}</span><span class="toggle__descr">{descr}</span></span>
+      <span class="toggle__value">{value}</span>
+    </button>
   )
 }
 

@@ -273,7 +273,7 @@ func (a *Auth) userRoutes(mux *http.ServeMux) {
 			Name    string `json:"name"`
 			Admin   bool   `json:"admin"`
 			Created int64  `json:"created"`
-			Seen    int64  `json:"seen,omitempty"`    // on any of their devices; 0: never, or the devices are unlinked
+			Seen    int64  `json:"seen,omitempty"`    // on any of their devices, or logged in; 0: never, or logged out everywhere
 			NoPass  bool   `json:"no_pass,omitempty"` // made by the bot, no password set yet
 			Me      bool   `json:"me"`
 			Avatar  string `json:"avatar,omitempty"`
@@ -282,7 +282,7 @@ func (a *Auth) userRoutes(mux *http.ServeMux) {
 			Owner   bool   `json:"owner,omitempty"`
 		}
 		owner := Owner()
-		seen := a.lastSeen()
+		seen := a.lastSeen(r.Context())
 		list := []item{}
 		for _, u := range a.usersSorted() {
 			list = append(list, item{u.Name, u.Admin, u.Created, seen[u.Name], u.NoPass, u.Name == v.Name, u.Avatar, u.Kids, viewer(&u).Age, u.Name == owner})

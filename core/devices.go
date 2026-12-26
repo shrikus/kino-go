@@ -36,6 +36,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -437,11 +438,25 @@ func (a *Auth) devicesOf(user string, all bool) []Device {
 	return out
 }
 
-// lastSeen: when each user was last seen, on whichever device
-func (a *Auth) lastSeen() map[string]int64 {
+// lastSeen: when each user was last seen, on whichever device — or logged in, by their sessions: a device used for
+// a moment is forgotten in a day (oneOff), its session is not
+func (a *Auth) lastSeen(ctx context.Context) map[string]int64 {
+	out := map[string]int64{}
+	all, err := a.store.KVPrefix(ctx, "session/")
+	if err != nil {
+		a.log.Warn("users: sessions not read", "err", err)
+	}
+	now := time.Now()
+	for _, v := range all {
+		exp, rest, _ := strings.Cut(string(v), "|")
+		user, _, _ := strings.Cut(rest, "|")
+		n, _ := strconv.ParseInt(exp, 10, 64)
+		if at := time.Unix(n, 0).Add(-sessionLife); n > 0 && user != GuestName && at.Unix() > 0 && !at.After(now) {
+			out[user] = max(out[user], at.Unix())
+		}
+	}
 	a.dev.mu.Lock()
 	defer a.dev.mu.Unlock()
-	out := map[string]int64{}
 	for _, d := range a.dev.list {
 		for u, at := range d.Users {
 			out[u] = max(out[u], at)

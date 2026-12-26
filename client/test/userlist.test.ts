@@ -16,6 +16,7 @@ const names = (filters: Filter[], text = '', sort: Sort = 'name', desc = false) 
 
 test('the filters of the users, one and several at once', () => {
   assert.deepEqual(names(['away']).sort(), ['Vera', 'Анна']) // never seen: by the registration
+  assert.deepEqual(names(['never']).sort(), ['Vera', 'gleb'])
   assert.deepEqual(names(['new']).sort(), ['gleb', 'борис'])
   assert.deepEqual(names(['nots']).sort(), ['Vera', 'Анна']) // not loaded yet (gleb) is not "none"
   assert.deepEqual(names(['trial']), ['борис'])

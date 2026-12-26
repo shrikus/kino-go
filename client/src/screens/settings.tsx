@@ -59,18 +59,16 @@ function Switch({ on, title, onClick }: { on: boolean; title: string; onClick: (
 // is wrong is inside: the gear's red dot leads here)
 type Tone = 'ok' | 'mid' | 'high' | 'full'
 
-export function Param({ name, value, descr, warn, tone, alert, sub, onClick, children }: { name: string; value?: string; descr?: ComponentChildren; warn?: boolean; tone?: Tone; alert?: boolean; sub?: boolean; onClick: () => void; children?: ComponentChildren }) {
+export function Param({ name, value, descr, warn, tone, alert, sub, onClick, children }: { name: string; value?: string | boolean /* yes or no: a switch */; descr?: ComponentChildren; warn?: boolean; tone?: Tone; alert?: boolean; sub?: boolean; onClick: () => void; children?: ComponentChildren }) {
   return (
     <button class={'param' + (sub ? ' param--sub' : '')} data-f tabIndex={-1} onClick={onClick}>
       <span class="param__name">{name}{alert ? <span class="param__alert" /> : null}</span>
-      {value !== undefined ? <span class={'param__value' + (warn ? ' param__value--warn' : tone ? ' param__value--' + tone : '')}>{value}</span> : null}
+      {typeof value === 'boolean' ? <span class="param__switch"><SwitchMark on={value} /></span> : value !== undefined ? <span class={'param__value' + (warn ? ' param__value--warn' : tone ? ' param__value--' + tone : '')}>{value}</span> : null}
       {descr ? <span class="param__descr">{descr}</span> : null}
       {children ? <span class="param__extra">{children}</span> : null}
     </button>
   )
 }
-
-const onOff = (v: boolean) => (v ? 'Да' : 'Нет')
 
 // the trailer behind a card: after how many seconds left alone, or never
 const trailerDelays: Option<number>[] = [
@@ -667,28 +665,28 @@ export function Settings({ section, active = true }: { section?: SettingsSection
         <Param name="Затемнение в карточке" value={(s.cardDim ?? 100) + '%'}
           descr="Насколько притемнять кадр и трейлер за карточкой фильма или сериала: 100% — как задумано, меньше — ярче. Текст ниже шапки остаётся на тёмном · на этом устройстве"
           onClick={() => pick('Затемнение в карточке', dims, s.cardDim ?? 100, (v) => set({ cardDim: v }))} />
-        <Param name="Красота" value={onOff(s.beauty !== false)}
+        <Param name="Красота" value={s.beauty !== false}
           descr="Градиенты и полупрозрачность: фон под верхней панелью, полупрозрачные кнопки, градиент главной. Выключить — проще и легче для слабой приставки · на этом устройстве"
           onClick={() => set({ beauty: s.beauty === false })} />
-        <Param name="Анимация" value={onOff(s.animation)} descr="Выключить на слабой приставке · на этом устройстве" onClick={() => set({ animation: !s.animation })} />
+        <Param name="Анимация" value={s.animation} descr="Выключить на слабой приставке · на этом устройстве" onClick={() => set({ animation: !s.animation })} />
         <div class="params__title">Карточка фильма</div>
-        <Param name="Фоновые картинки" value={onOff(s.backdrops)} descr="Кадр из фильма за карточкой (и за заставкой) · на этом устройстве" onClick={() => set({ backdrops: !s.backdrops })} />
+        <Param name="Фоновые картинки" value={s.backdrops} descr="Кадр из фильма за карточкой (и за заставкой) · на этом устройстве" onClick={() => set({ backdrops: !s.backdrops })} />
         <Param name="Описание" value={s.cardPlot === 'button' ? 'Кнопкой' : s.cardPlot === false ? 'Выкл' : 'Под кнопками'}
           descr="Описание фильма на карточке: под кнопками, кнопкой «Описание» рядом с закладками (откроется окном) или не показывать"
           onClick={() => pick('Описание', [{ label: 'Под кнопками', value: 'under' }, { label: 'Кнопкой', value: 'button' }, { label: 'Не показывать', value: 'off' }],
             s.cardPlot === 'button' ? 'button' : s.cardPlot === false ? 'off' : 'under',
             (v) => set({ cardPlot: v === 'button' ? 'button' : v !== 'off' }))} />
-        <Param name="Персоны" value={onOff(s.cardPeople !== false)} descr="Режиссёры и актёры ниже на карточке"
+        <Param name="Персоны" value={s.cardPeople !== false} descr="Режиссёры и актёры ниже на карточке"
           onClick={() => set({ cardPeople: s.cardPeople === false })} />
-        <Param name="Знаете ли вы, что…" value={onOff(s.cardFacts !== false)} descr="Факты и ошибки в фильме с Кинопоиска на карточке, факты об актёрах и режиссёрах на их странице"
+        <Param name="Знаете ли вы, что…" value={s.cardFacts !== false} descr="Факты и ошибки в фильме с Кинопоиска на карточке, факты об актёрах и режиссёрах на их странице"
           onClick={() => set({ cardFacts: s.cardFacts === false })} />
-        <Param name="Похожие" value={onOff(s.cardRelated !== false)} descr="Ряды похожих фильмов, сиквелов и приквелов внизу карточки"
+        <Param name="Похожие" value={s.cardRelated !== false} descr="Ряды похожих фильмов, сиквелов и приквелов внизу карточки"
           onClick={() => set({ cardRelated: s.cardRelated === false })} />
-        <Param name="Кадры" value={onOff(s.cardStills !== false)} descr="Кадры из фильма с Кинопоиска на карточке"
+        <Param name="Кадры" value={s.cardStills !== false} descr="Кадры из фильма с Кинопоиска на карточке"
           onClick={() => set({ cardStills: s.cardStills === false })} />
-        <Param name="Награды" value={onOff(s.cardAwards !== false)} descr="Награды и номинации фильма с Кинопоиска"
+        <Param name="Награды" value={s.cardAwards !== false} descr="Награды и номинации фильма с Кинопоиска"
           onClick={() => set({ cardAwards: s.cardAwards === false })} />
-        <Param name="Подробности" value={onOff(s.cardDetails !== false)} descr="Бюджет и сборы, премьеры и дистрибьюторы, оценки критиков и рецензии с Кинопоиска"
+        <Param name="Подробности" value={s.cardDetails !== false} descr="Бюджет и сборы, премьеры и дистрибьюторы, оценки критиков и рецензии с Кинопоиска"
           onClick={() => set({ cardDetails: s.cardDetails === false })} />
         <Param name="Порядок серий" value={s.episodesNewFirst ? 'Сначала новые' : 'С первой'}
           descr="Серии сезона на карточке сериала: с первой или с новых (сразу видно, когда выйдет следующая)"
@@ -696,7 +694,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
         <Param name="Порядок сезонов" value={s.seasonsNewFirst ? 'Сначала новые' : 'С первого'}
           descr="Сезоны на карточке сериала: с первого или с нового. Сначала новые — карточка открывается на последнем сезоне, если вы ещё ничего не смотрели"
           onClick={() => set({ seasonsNewFirst: !s.seasonsNewFirst })} />
-        <Param name="Постер на карточке" value={onOff(s.cardPoster !== false)} descr="Постер слева на карточке фильма — с «Смотреть» влево и OK, на весь экран · на этом устройстве (на слабой приставке можно выключить)"
+        <Param name="Постер на карточке" value={s.cardPoster !== false} descr="Постер слева на карточке фильма — с «Смотреть» влево и OK, на весь экран · на этом устройстве (на слабой приставке можно выключить)"
           onClick={() => set({ cardPoster: s.cardPoster === false })} />
         <Param name="Рейтинги" value={(s.ratingsHidden || []).length ? ratingSites.filter((x) => !(s.ratingsHidden || []).includes(x.id)).map((x) => x.short).join(', ') || 'никаких' : 'все'}
           descr="Какие рейтинги показывать в карточке фильма · на этом устройстве"
@@ -716,7 +714,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
             onClick={() => set({ cardTrailerVoice: s.cardTrailerVoice === 'orig' ? 'ru' : 'orig' })} />
         ) : null}
         {trailerDelay(s) ? (
-          <Param name="Скрывать постер" value={onOff(!!s.cardTrailerHidePoster)}
+          <Param name="Скрывать постер" value={!!s.cardTrailerHidePoster}
             descr="Пока идёт трейлер, постер слева на карточке плавно исчезает; иначе остаётся на месте · на этом устройстве"
             onClick={() => set({ cardTrailerHidePoster: !s.cardTrailerHidePoster })} />
         ) : null}
@@ -752,9 +750,9 @@ export function Settings({ section, active = true }: { section?: SettingsSection
           </>
         ) : null}
         {/* the client waits for TorrServer's preload; how much it preloads is TorrServer's own setting (Settings → TorrServer) */}
-        <Param name="Ждать буфер перед стартом" value={onOff(s.preload)} descr="Перед стартом TorrServer набирает буфер, пока заливается логотип — потом без подтормаживаний"
+        <Param name="Ждать буфер перед стартом" value={s.preload} descr="Перед стартом TorrServer набирает буфер, пока заливается логотип — потом без подтормаживаний"
           onClick={() => set({ preload: !s.preload })} />
-        <Param name="Продолжать с места" value={onOff(s.resume)} descr="Встроенный плеер помнит, где остановились" onClick={() => set({ resume: !s.resume })} />
+        <Param name="Продолжать с места" value={s.resume} descr="Встроенный плеер помнит, где остановились" onClick={() => set({ resume: !s.resume })} />
         <Param name="После серии" value={label(afterEpisodes, s.afterEpisode || 'next')}
           descr="Когда серия досмотрена: следующая — через 10 секунд (можно отменить) или сразу, или плеер закрывается"
           onClick={() => pick('После серии', afterEpisodes, s.afterEpisode || 'next', (v) => set({ afterEpisode: v }))} />
@@ -788,9 +786,9 @@ export function Settings({ section, active = true }: { section?: SettingsSection
           onClick={() => pick('Максимальное качество', resolutions, s.maxRes, (v) => set({ maxRes: v }))} />
         <Param name="Минимум сидов" value={String(s.minSeeders)} descr="Меньше — раздача может не пойти"
           onClick={() => pick('Минимум сидов', seeders, s.minSeeders, (v) => set({ minSeeders: v }))} />
-        <Param name="Оригинальная озвучка подходит" value={onOff(s.original)} descr="Иначе раздачи без русской дорожки ниже"
+        <Param name="Оригинальная озвучка подходит" value={s.original} descr="Иначе раздачи без русской дорожки ниже"
           onClick={() => set({ original: !s.original })} />
-        <Param name="3D-проектор" value={onOff(s.threeD)} descr="3D-раздачи первыми" onClick={() => set({ threeD: !s.threeD })} />
+        <Param name="3D-проектор" value={s.threeD} descr="3D-раздачи первыми" onClick={() => set({ threeD: !s.threeD })} />
         <Param name="Названия раздач" value={label(titleLevels, s.titles || 2)}
           descr="Как на трекере, без озвучек (они плашками), без лишнего (ещё без режиссёров, стран, жанров и форматов: качество и звук видны отдельно) или только название"
           onClick={() => pick('Названия раздач', titleLevels, s.titles || 2, (v) => set({ titles: v }))} />
@@ -868,7 +866,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
                   },
                 })} />
             ) : null}
-            <Param name="Хранить раздачи в списке TorrServer" value={onOff(ts.save_db)} descr="Иначе раздача уходит из TorrServer после просмотра"
+            <Param name="Хранить раздачи в списке TorrServer" value={ts.save_db} descr="Иначе раздача уходит из TorrServer после просмотра"
               onClick={() => saveTs({ save_db: !ts.save_db }).then(() => torrReset())} />
             {toAdmin('probewalk', 'Сервер сам читает дорожки раздач через мой TorrServer')}
             <div class="params__title">Запасной TorrServer</div>
@@ -967,7 +965,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
                   onClick={() => saveOwn({ ResponsiveMode: false }).then(() => flash('Быстрый режим чтения выключен'))} />
               ) : (
                 // first, as it decides whether a seek works; off — its plain switch
-                <Param name={fastToggle.name} value={onOff(false)} descr={fastToggle.descr}
+                <Param name={fastToggle.name} value={false} descr={fastToggle.descr}
                   onClick={() => saveOwn({ ResponsiveMode: true })} />
               )}
               {tsNumbers.map((p) => (
@@ -975,7 +973,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
                   onClick={() => pick(p.name, p.options, own.ts![p.key], (v) => saveOwn({ [p.key]: v }))} />
               ))}
               {tsToggles.filter((p) => p !== fastToggle).map((p) => (
-                <Param key={p.key} name={p.name} value={onOff(!!own.ts![p.key])} descr={p.descr}
+                <Param key={p.key} name={p.name} value={!!own.ts![p.key]} descr={p.descr}
                   onClick={() => saveOwn({ [p.key]: !own.ts![p.key] })} />
               ))}
             </>
@@ -994,7 +992,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
       {!accounts || !authDone || (auth && auth.user && !indexDone) ? <Placeholder name="settings.trackers" kind="params" guess={600} /> : (
         <Measured name="settings.trackers" parts=".params > *"><div class="params">
           {index && auth && auth.user && !auth.user.guest ? (
-            <Param name="Индекс в моём поиске" value={onOff(index.mine)}
+            <Param name="Индекс в моём поиске" value={index.mine}
               descr={(index.mine ? 'Поиск — живой плюс раздачи мастер-базы; трекер лёг — отвечает индекс' : 'Только живой поиск по трекерам — для вас, на всех ваших устройствах')
                 + ' · здесь ' + index.releases.toLocaleString('ru-RU') + ' раздач'}
               onClick={() => api.setMyTrackersIndex(!index.mine).then(setIndex, (e) => flash(String(e.message || e)))} />
@@ -1021,7 +1019,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
               <div class="params__title">Кнопка «Узнать озвучки»</div>
               {accounts.filter((a) => a.private && a.enabled).map((a) => (
                 <div key={a.id} class="param-row">
-                  <Param name={a.name} value={probeOn(a.id) ? 'Да' : 'Нет'}
+                  <Param name={a.name} 
                     descr={'«Узнать озвучки» скачивает .torrent каждой раздачи' + (downloadLimit[a.id] ? ' — у ' + a.name + ' ' + downloadLimit[a.id] + ', поэтому по умолчанию выключено' : '') + '; раздачи, у которых есть только magnet-ссылка, читаются всё равно'}
                     onClick={() => set({ probe: { ...(s.probe || {}), [a.id]: !probeOn(a.id) } })} />
                   <Switch on={probeOn(a.id)} title={probeOn(a.id) ? 'Выключить' : 'Включить'}
@@ -1634,7 +1632,7 @@ export function TvSettings({ flash, list: given, onList, admin }: {
       ) : null}
       {!remote ? (
         <div class="params">
-          <Param name="Кадры из эфира" value={previews ? 'Вкл' : 'Выкл'}
+          <Param name="Кадры из эфира" value={previews}
             descr="Плитки каналов показывают кадр того, что идёт сейчас (обновляется раз в 10 минут)"
             onClick={() => { settings.set({ tvPreviews: !previews }); setPreviews(!previews) }} />
         </div>
@@ -2121,7 +2119,7 @@ function AnalyticsSettings({ flash, ask }: { flash: (s: string) => void; ask: (a
       <Param name="Яндекс Метрика" value={a.yandex || 'нет'} descr="Номер счётчика: только цифры"
         onClick={() => ask({ kind: 'input', title: 'Яндекс Метрика', value: a.yandex, hint: 'Номер счётчика, например 12345678. Пусто — выключить',
           onSave: (v) => save({ yandex: v }) })} />
-      {a.yandex ? <Param name="Вебвизор" value={onOff(a.webvisor)}
+      {a.yandex ? <Param name="Вебвизор" value={a.webvisor}
         descr="Запись действий посетителей в Метрике, как видео. Поля ввода, окна настроек и раздел Администрирование скрыты от записи; остальные экраны записываются как есть"
         onClick={() => save({ webvisor: !a.webvisor })} /> : null}
       <Param name="Свой код" value={a.head_html ? 'есть' : 'нет'} warn={!!a.head_html}
@@ -2207,10 +2205,9 @@ function TelegramSettings({ flash, ask, admin, part }: { flash: (s: string) => v
       {part === 'bot' && a ? (
         <div class="params">
           <div class="params__title">Бот</div>
-          <div class="uadmin__hint muted">Свой бот этого сервера: создайте его в Telegram у @BotFather командой /newbot и вставьте сюда токен,
-            который он выдаст. Новый человек открывает бота с экрана входа — к вам приходит заявка, и после «Пустить» у него свой
-            пользователь (пускать всех сразу — Пользователи → «Одобрять новых автоматически»). Заявки приходят и в Telegram — тем администраторам, у кого он привязан.</div>
-          <Param name="Вход через Telegram" value={busy ? '…' : onOff(a.enabled)} descr={a.token ? '' : 'Сначала токен бота'}
+          <div class="uadmin__hint muted">Создайте бота в Telegram у @BotFather командой /newbot и вставьте его токен. Новый человек открывает
+            бота с экрана входа, и вам приходит заявка. Пускать всех сразу: Пользователи → «Вход и доступ».</div>
+          <Param name="Вход через Telegram" value={busy ? '…' : a.enabled} descr={a.token ? '' : 'Сначала токен бота'}
             onClick={() => { if (a.token) saveAdmin({ enabled: !a.enabled }) }} />
           <Param name="Токен бота" value={a.token ? 'есть' : 'нет'} warn={!a.token}
             descr={a.bot ? 'Бот @' + a.bot : a.error ? a.error : a.token ? 'Бот ещё не ответил' : 'Выдаёт @BotFather: вида 123456789:AA…'}
@@ -2225,14 +2222,10 @@ function TelegramSettings({ flash, ask, admin, part }: { flash: (s: string) => v
           ))}
         </div>
       ) : null}
-      {part === 'requests' && a && (a.enabled || a.requests.length || a.rejected.length) ? (
+      {part === 'requests' && a && a.requests.length ? (
         <div class="params">
-          <div class="params__title">Заявки через Telegram{a.requests.length ? ' · ' + a.requests.length : ''}</div>
-          <Param name="Одобрять новых автоматически" value={busy ? '…' : onOff(a.auto)}
-            descr={a.auto ? 'Новый человек получает аккаунт сразу, без вас; бот напишет вам, кто пришёл. Отклонённые раньше сами не войдут. Больше 30 новых за час — остальные ждут вас'
-              : 'Сейчас каждого нового пускаете вы'}
-            onClick={() => { if (!busy) saveAdmin({ auto: !a.auto }).then((e) => { if (e) flash(e) }) }} />
-          {!a.requests.length ? <div class="uadmin__hint muted">Нет новых заявок</div> : a.requests.map((q) => (
+          <div class="params__title">Заявки через Telegram · {a.requests.length}</div>
+          {a.requests.map((q) => (
             <div key={q.id} class="tg-row">
               <div class="tg-row__who">
                 <span class="param__name">{who(q)}</span>
@@ -2244,16 +2237,6 @@ function TelegramSettings({ flash, ask, admin, part }: { flash: (s: string) => v
               </div>
             </div>
           ))}
-          {a.rejected.length ? (
-            <>
-              <div class="params__title">Отклонённые</div>
-              {a.rejected.map((q) => (
-                <Param key={q.id} name={who(q)} value="Забыть"
-                  descr={'Отклонил ' + (q.by || 'администратор') + ', ' + new Date(q.at * 1000).toLocaleDateString('ru-RU') + ' · «Забыть» — сможет подать заявку снова'}
-                  onClick={() => decide(q.id, 'clear')} />
-              ))}
-            </>
-          ) : null}
         </div>
       ) : null}
     </>

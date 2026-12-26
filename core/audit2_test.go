@@ -399,7 +399,7 @@ func TestComposePorts(t *testing.T) {
 	}
 }
 
-// The users' list tells when each was last seen: the latest of their devices, nothing for one never seen.
+// The users' list tells when each was last seen: the latest of their devices or logins, nothing for one never seen.
 func TestUsersSeen(t *testing.T) {
 	a, h := testAuth(t)
 	boss := setupBoss(t, h)
@@ -409,7 +409,13 @@ func TestUsersSeen(t *testing.T) {
 	for id, at := range map[string]int64{"ab": 100, "cd": 300, "ef": 200} {
 		a.changeDevice(context.Background(), strings.Repeat(id, 16), func(d *Device) { d.Users = map[string]int64{"anna": at} })
 	}
-	seen := a.lastSeen()
+	// logged in for a moment two days ago: the device is forgotten, the session tells
+	at := time.Now().Add(-48 * time.Hour).Unix()
+	a.store.SetKV(context.Background(), "session/x", []byte(fmt.Sprintf("%d|gleb|%s", time.Unix(at, 0).Add(sessionLife).Unix(), strings.Repeat("0", 32))))
+	seen := a.lastSeen(context.Background())
+	if seen["gleb"] != at {
+		t.Fatalf("by the session: %d, want %d", seen["gleb"], at)
+	}
 	if seen["anna"] != 300 || seen["vera"] != 0 {
 		t.Fatalf("seen: %v", seen)
 	}

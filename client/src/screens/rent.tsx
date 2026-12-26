@@ -191,7 +191,7 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
   return (
     <>
       <div class="params__title">Арендованный TorrServer</div>
-      <Param name="Смотреть через него" value={me.use ? 'Да' : 'Нет — через мой'} tone={me.use ? tone(me.until!, me.trial) : undefined}
+      <Param name="Смотреть через него" value={!!me.use}
         descr={<><Term until={me.until!} trial={me.trial} />{' · видео одновременно: ' + me.streams + ', из разных мест: ' + me.ips
           + (onDevice ? ' · на этом устройстве задан свой TorrServer, он важнее' : '')}</>}
         onClick={() => save({ use: !me.use }, me.use ? 'Теперь мой TorrServer' : 'Теперь арендованный TorrServer')} />
@@ -402,33 +402,11 @@ export function RentAdminPage({ ask, flash }: Props) {
           onClick={() => copyText(key.key).then((ok) => flash(ok ? 'Ключ скопирован' : 'Не скопировалось: перепишите вручную'))} />
       ) : null}
       <div class="params__title">Продажа</div>
-      <Param name="Продавать" value={sale.on ? 'Да' : 'Нет'} warn={sale.on && !a.bot}
+      <Param name="Продавать" value={sale.on}
         descr={!a.bot ? 'Бот сервера не работает, платить некому: Администрирование → Telegram-бот'
           : 'Пользователь платит боту, дни прибавляются сами, о конце срока бот напоминает'}
         onClick={() => setSale({ on: !sale.on }, sale.on ? 'Продажа выключена' : 'Продажа включена')} />
       <Param name="Тарифы" value="Изменить" descr={sale.plans.map((p) => period(p.days) + ' — ' + p.stars + ' ⭐' + (p.roubles ? ' / ' + p.roubles + ' ₽' : '')).join(' · ')} onClick={plans} />
-      <Param name="СБП и криптовалюта: RollyPay" value={a.rolly.on ? 'Работает' : 'Выключено'} warn={a.rolly.on && !a.rolly.tested}
-        descr={!a.rolly.key || !a.rolly.secret ? 'Впишите ниже API-ключ и секрет подписи кассы' : a.rolly.tested ? 'Связь проверена ' + new Date(a.rolly.tested * 1000).toLocaleString('ru-RU') : 'Ключи есть, связь ещё не проверена: сделайте тестовый платёж'}
-        onClick={() => run(api.rentRolly({ on: !a.rolly.on }), a.rolly.on ? 'Оплата в рублях выключена' : 'Оплата в рублях включена')} />
-      <Param name="RollyPay: Callback URL" value="Скопировать" descr={location.origin + '/api/rent/rollypay · впишите в настройках кассы'}
-        onClick={() => copyText(location.origin + '/api/rent/rollypay').then((ok) => flash(ok ? 'Адрес скопирован' : 'Не скопировалось: перепишите вручную'))} />
-      <Param name="RollyPay: API-ключ" value={a.rolly.key ? 'Есть' : 'Нет'} descr="Касса → api_key. После сохранения не показывается"
-        onClick={() => rolly('key', 'API-ключ RollyPay')} />
-      <Param name="RollyPay: секрет подписи" value={a.rolly.secret ? 'Есть' : 'Нет'} descr="Касса → signing_secret. Им проверяется, что об оплате сообщил сам RollyPay"
-        onClick={() => rolly('secret', 'Секрет подписи RollyPay')} />
-      {a.rolly.key && a.rolly.secret ? (
-        <Param name="RollyPay: тестовый платёж" value="Открыть" descr="Без денег. На странице нажмите «Симулировать успешную оплату»: здесь появится время проверки"
-          onClick={() => run(api.rentRollyTest().then((r) => ask({ kind: 'pick', title: 'Тестовый платёж', note: r.url, current: undefined,
-            options: [{ label: 'Открыть страницу оплаты', value: true }], onPick: () => { window.open(r.url, '_blank', 'noopener') } })), 'Тестовый платёж создан')} />
-      ) : null}
-      {/* the payments work: there is nothing to announce */}
-      {a.rolly.on && a.rolly.key && a.rolly.secret ? null : (
-        <Param name="СБП и криптовалюта — скоро" value={sale.card_soon ? 'Показывать' : 'Не показывать'} descr="Цены в рублях и пометка на странице /rent и в боте. Нужна, пока оплата в рублях не включена"
-          onClick={() => setSale({ card_soon: !sale.card_soon }, sale.card_soon ? 'Пометка убрана' : 'Пометка показана')} />
-      )}
-      <Param name="Проверочное слово" value={sale.word || 'Нет'} descr="Платёжная система просит слово на сайте, чтобы убедиться, что он ваш. Видно внизу главной и страниц аренды, после проверки сотрите"
-        onClick={() => ask({ kind: 'input', title: 'Проверочное слово', value: sale.word || '', hint: 'Пусто — не показывать',
-          onSave: (v) => setSale({ word: v.trim() }, v.trim() ? 'Слово показано на сайте' : 'Слово убрано') })} />
       <Param name="Бесплатный тест" value={sale.try_days ? days(sale.try_days) : 'Нет'} descr="Один раз каждому пользователю"
         onClick={() => number('Бесплатный тест, дней', sale.try_days, '0 — без теста', (n) => ({ try_days: Math.round(n) }))} />
       <Param name="Мест на сервер" value={sale.seats ? String(sale.seats) : 'Без ограничения'} descr="Когда всё занято, новым не продаём; продлить можно всегда"
@@ -437,6 +415,29 @@ export function RentAdminPage({ ask, flash }: Props) {
         onClick={() => number('Оплата вперёд, дней', sale.ahead, '91 — три месяца, 0 — без ограничения. Не меньше самого длинного тарифа', (n) => ({ ahead: Math.round(n) }))} />
       <Param name="Рублей за звезду" value={sale.rub ? String(sale.rub).replace('.', ',') : 'Не показывать'} descr="Для подписи «около 300 ₽» рядом со звёздами. У тарифов с ценой в рублях показывается она, а не эта"
         onClick={() => number('Рублей за звезду', sale.rub, '0 — рубли не показывать', (n) => ({ rub: n }))} />
+      <div class="params__title">СБП и криптовалюта — RollyPay</div>
+      <Param name="Принимать оплату" value={a.rolly.on}
+        descr={!a.rolly.key || !a.rolly.secret ? 'Впишите ниже API-ключ и секрет подписи кассы' : a.rolly.tested ? 'Связь проверена ' + new Date(a.rolly.tested * 1000).toLocaleString('ru-RU') : 'Ключи есть, связь ещё не проверена: сделайте тестовый платёж'}
+        onClick={() => run(api.rentRolly({ on: !a.rolly.on }), a.rolly.on ? 'Оплата в рублях выключена' : 'Оплата в рублях включена')} />
+      <Param name="Callback URL" value="Скопировать" descr={location.origin + '/api/rent/rollypay · впишите в настройках кассы'}
+        onClick={() => copyText(location.origin + '/api/rent/rollypay').then((ok) => flash(ok ? 'Адрес скопирован' : 'Не скопировалось: перепишите вручную'))} />
+      <Param name="API-ключ" value={a.rolly.key ? 'Есть' : 'Нет'} descr="Касса → api_key. После сохранения не показывается"
+        onClick={() => rolly('key', 'API-ключ RollyPay')} />
+      <Param name="Секрет подписи" value={a.rolly.secret ? 'Есть' : 'Нет'} descr="Касса → signing_secret. Им проверяется, что об оплате сообщил сам RollyPay"
+        onClick={() => rolly('secret', 'Секрет подписи RollyPay')} />
+      {a.rolly.key && a.rolly.secret ? (
+        <Param name="Тестовый платёж" value="Открыть" descr="Без денег. На странице нажмите «Симулировать успешную оплату»: здесь появится время проверки"
+          onClick={() => run(api.rentRollyTest().then((r) => ask({ kind: 'pick', title: 'Тестовый платёж', note: r.url, current: undefined,
+            options: [{ label: 'Открыть страницу оплаты', value: true }], onPick: () => { window.open(r.url, '_blank', 'noopener') } })), 'Тестовый платёж создан')} />
+      ) : null}
+      {/* the payments work: there is nothing to announce */}
+      {a.rolly.on && a.rolly.key && a.rolly.secret ? null : (
+        <Param name="Пометка «скоро»" value={!!sale.card_soon} descr="Цены в рублях и пометка на странице /rent и в боте. Нужна, пока оплата в рублях не включена"
+          onClick={() => setSale({ card_soon: !sale.card_soon }, sale.card_soon ? 'Пометка убрана' : 'Пометка показана')} />
+      )}
+      <Param name="Проверочное слово" value={sale.word || 'Нет'} descr="Платёжная система просит слово на сайте, чтобы убедиться, что он ваш. Видно внизу главной и страниц аренды, после проверки сотрите"
+        onClick={() => ask({ kind: 'input', title: 'Проверочное слово', value: sale.word || '', hint: 'Пусто — не показывать',
+          onSave: (v) => setSale({ word: v.trim() }, v.trim() ? 'Слово показано на сайте' : 'Слово убрано') })} />
       <div class="params__title">Оплаты</div>
       <div class="uadmin__hint muted">За 30 дней: {a.month} ⭐{a.month_roubles ? ' и ' + a.month_roubles + ' ₽' : ''}. {a.payments.length ? 'Нажмите на оплату, чтобы вернуть звёзды; рубли возвращаются в кабинете RollyPay' : 'Оплат пока нет'}</div>
       {deeds.map(({ p, back, at }) => (

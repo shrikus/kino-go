@@ -624,7 +624,7 @@ export interface UserEntry {
   name: string
   admin: boolean
   created: number
-  seen?: number // last seen on any of their devices (none: never, or the devices are unlinked)
+  seen?: number // last seen on any of their devices, or logged in (none: never, or logged out everywhere)
   no_pass?: boolean // made by the bot, no password set yet
   me: boolean
   owner?: boolean // the oldest admin: the server's own tracker accounts, the config's TorrServer and the home pass act as them
