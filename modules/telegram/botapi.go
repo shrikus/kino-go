@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,6 +20,8 @@ type botAPI struct {
 	base  string // https://api.telegram.org, or a fake one in tests
 	token string
 	http  *http.Client
+	// frozen: Telegram froze the bot: it takes the token and gives updates, but does nothing else (FROZEN_METHOD_INVALID)
+	frozen atomic.Bool
 }
 
 type tgUser struct {
@@ -126,6 +129,9 @@ func (b *botAPI) call(ctx context.Context, method string, in, out any) error {
 		}
 		if r.Code == http.StatusUnauthorized {
 			err.cause = errToken
+		}
+		if strings.Contains(r.Description, "FROZEN") {
+			b.frozen.Store(true)
 		}
 		return err
 	}

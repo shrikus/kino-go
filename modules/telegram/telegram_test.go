@@ -31,6 +31,7 @@ type fakeBot struct {
 	calls   []map[string]any // the payment methods called, with "method"
 	menus   []int            // how many commands each setMyCommands had
 	banned  bool             // Telegram takes the token no more
+	frozen  bool             // Telegram froze the bot: it only reads
 	onSend  func()           // called at a sendMessage, before it is answered
 }
 
@@ -46,10 +47,14 @@ func (f *fakeBot) serve(t *testing.T) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		method := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 		f.mu.Lock()
-		banned := f.banned
+		banned, frozen := f.banned, f.frozen
 		f.mu.Unlock()
 		if banned || !strings.HasPrefix(r.URL.Path, "/bot"+testToken+"/") {
 			json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 401, "description": "Unauthorized"})
+			return
+		}
+		if frozen && method != "getMe" && method != "getUpdates" {
+			json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 400, "description": "Bad Request: FROZEN_METHOD_INVALID"})
 			return
 		}
 		var in map[string]any
@@ -637,6 +642,36 @@ func TestBannedBot(t *testing.T) {
 	}
 	ban(false)
 	until(true, false)
+}
+
+// a frozen bot takes the token and gives updates, but can answer nobody: off and down, until a call goes through
+func TestFrozenBot(t *testing.T) {
+	w := newWorld(t)
+	freeze := func(v bool) {
+		w.bot.mu.Lock()
+		defer w.bot.mu.Unlock()
+		w.bot.frozen = v
+	}
+	check := func(on, down bool) map[string]any {
+		t.Helper()
+		st := decode(t, w.do("GET", "/api/auth/telegram", "", "x", core.Viewer{}))
+		if st["on"] != on || st["down"] != down {
+			t.Fatalf("state %v; want on %v, down %v", st, on, down)
+		}
+		return decode(t, w.do("GET", "/m/telegram/admin", "", "x", core.Viewer{Name: "boss", Admin: true}))
+	}
+	freeze(true)
+	w.m.commands(context.Background(), w.api)
+	if a := check(false, true); !strings.Contains(a["error"].(string), "заморозил") {
+		t.Fatalf("the admin is not told: %v", a["error"])
+	}
+	w.m.commands(context.Background(), w.api)
+	check(false, true)
+	freeze(false)
+	w.m.commands(context.Background(), w.api)
+	if a := check(true, false); a["error"] != "" {
+		t.Fatalf("still said: %v", a["error"])
+	}
 }
 
 func TestNoTokenInErrors(t *testing.T) {

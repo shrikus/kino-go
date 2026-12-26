@@ -11,7 +11,7 @@
 //
 //	GET  /api/auth/telegram            {"on", "bot", "auto", "down"}  the login screen: the bot is on; new people
 //	                                   are let in without an admin; down: it is set up, but Telegram takes its token
-//	                                   no more (banned, deleted) (open)
+//	                                   no more (banned, deleted) or froze it (open)
 //	POST /api/auth/telegram            {"pin"?} -> {"token", "url", "check", "expires"}  a login link for this device
 //	                                   (open; from a children's profile: the parents' PIN); 10 per address, 500 in
 //	                                   all (the oldest goes); check: 4 digits the bot's question repeats
@@ -349,15 +349,18 @@ func (m *Module) removed(ctx context.Context, user string) {
 func (m *Module) on() (bool, string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.set.Enabled && m.set.Token != "" && m.bot != "" && !m.dead, m.bot
+	return m.set.Enabled && m.set.Token != "" && m.bot != "" && !m.dead && !m.frozen(), m.bot
 }
 
-// down: the bot is set up and switched on, but Telegram takes its token no more. A network failure is not that: the
+// frozen: Telegram froze the bot; m.mu held
+func (m *Module) frozen() bool { return m.api != nil && m.api.frozen.Load() }
+
+// down: the bot is set up and switched on, but Telegram takes its token no more or froze it. A network failure is not that: the
 // bot is as it was
 func (m *Module) down() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.set.Enabled && m.set.Token != "" && m.dead
+	return m.set.Enabled && m.set.Token != "" && (m.dead || m.frozen())
 }
 
 // apply (re)starts the bot as the settings say: the old poller stops, a new one starts when on with a token
@@ -521,7 +524,12 @@ func (m *Module) poll(ctx context.Context, api *botAPI) {
 	m.mu.Lock()
 	offset := m.offsets[bot]
 	m.mu.Unlock()
+	asked := time.Now()
 	for {
+		if api.frozen.Load() && time.Since(asked) >= 5*time.Minute { // the list of commands: harmless, and refused while frozen
+			m.commands(ctx, api)
+			asked = time.Now()
+		}
 		ups, err := api.updates(ctx, offset, 25*time.Second)
 		if ctx.Err() != nil {
 			return

@@ -259,8 +259,11 @@ func (m *Module) adminView() map[string]any {
 	sort.Slice(reqs, func(i, j int) bool { return reqs[i].At < reqs[j].At })
 	sort.Slice(rej, func(i, j int) bool { return rej[i].At > rej[j].At })
 	sort.Slice(linked, func(i, j int) bool { return linked[i].User < linked[j].User })
-	bot := m.bot
-	return map[string]any{"enabled": m.set.Enabled, "token": m.set.Token != "", "auto": m.set.Auto, "bot": bot, "error": m.botErr,
+	bot, why := m.bot, m.botErr
+	if why == "" && m.frozen() {
+		why = "Telegram заморозил бота: он принимает сообщения, но не отвечает. Обращение о разморозке — в чате с @BotFather; когда бота разморозят, вход включится сам"
+	}
+	return map[string]any{"enabled": m.set.Enabled, "token": m.set.Token != "", "auto": m.set.Auto, "bot": bot, "error": why,
 		"requests": reqs, "rejected": rej, "linked": linked, "pre": pre}
 }
 

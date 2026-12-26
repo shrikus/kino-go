@@ -289,5 +289,7 @@ func (m *Module) commands(ctx context.Context, api *botAPI) {
 	}
 	if err := api.call(ctx, "setMyCommands", map[string]any{"commands": list}, nil); err != nil {
 		m.log.Warn("telegram: commands", "err", err)
+	} else if api.frozen.Swap(false) {
+		m.log.Info("telegram: the bot is not frozen any more")
 	}
 }
