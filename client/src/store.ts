@@ -345,11 +345,16 @@ export const episodes = {
 export const whereIn = (w: Watched, seasons?: { n: number; episodes: number }[]): Watched =>
   w.item.type === 'tv' ? reached(w, (s, e) => episodes.get(w.item, s, e), seasons) : w
 
-// nearEnd: a position that counts as watched through — within the last 4% (90 s at least), or in the end credits
-// (KinoDB's marker: where they start; only one in the last third, a marker of another cut would be anywhere)
+// lastMinutes: the last 4% of a video (90 s at least): its end, whatever is known of the credits
+export const lastMinutes = (t: number, d: number): boolean => t > 0 && d > 0 && t >= d - Math.max(90, d * 0.04)
+
+// nearEnd: a position that counts as watched through — the last minutes, or in the end credits (KinoDB's marker: where
+// they start; only one in the last third, a marker of another cut would be anywhere). Nobody knows where they start
+// (a new series, mostly): the last 10%, 10 minutes at most — a viewer leaves as the credits begin
 export function nearEnd(t: number, d: number, credits?: number): boolean {
   if (!(t > 0 && d > 0)) return false
-  return t >= d - Math.max(90, d * 0.04) || (!!credits && credits >= d * 0.67 && credits < d && t >= credits)
+  const known = !!credits && credits >= d * 0.67 && credits < d
+  return lastMinutes(t, d) || t >= (known ? credits! : d - Math.min(600, d * 0.1))
 }
 
 // Resume points: where a file was stopped (by torrent hash and file), the latest 500

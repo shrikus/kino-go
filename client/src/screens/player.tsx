@@ -17,7 +17,7 @@ import { Badges, Button, Modal, noPoster } from '../ui/parts'
 import { ErrorView, explain, openTorrServe } from '../ui/errors'
 import { radio } from '../radio'
 import { handOff } from '../handoff'
-import { boxAway, playedOut, runtimeOf, type PlayerDone } from '../boxlate'
+import { boxAway, creditsFor, playedOut, reallyOver, runtimeOf, type PlayerDone } from '../boxlate'
 
 // The player: starts a release itself (TorrServer add -> peers -> files -> tracks -> buffer) behind an animated
 // launch screen, then plays it in <video> — directly when the browser can; an MKV through the browser's own remux
@@ -1033,12 +1033,15 @@ export function Player({ launch }: { launch: Launch }) {
     }
     if (gone.current) return
     const pos = r.position || 0
-    const ended = playedOut(r, d, creditsOf(a.hash, cur), runtimeOf(item))
+    // a player of the box's: nobody asked for its markers on the way (our TV app's length did)
+    const credits = creditsOf(a.hash, cur) ?? await creditsFor(item, ...epOf(cur), pos, d)
+    if (gone.current) return
+    const ended = playedOut(r, d, credits, runtimeOf(item))
     if (!ended) {
       const len = d || runtimeOf(item) || 0 // the card's runtime when the file's length is not known: the resume point kept
       if (pos > 30 && len > pos) {
         timecodes.set(a.hash, cur.id, pos, len)
-        epNote(cur, pos, len)
+        epNote(cur, pos, len, credits)
       }
       leave()
       return
@@ -1046,7 +1049,7 @@ export function Player({ launch }: { launch: Launch }) {
     timecodes.remove(a.hash, cur.id)
     epDone(cur)
     if (item.id) history.finished(item)
-    if (nx) afterEnd()
+    if (nx && reallyOver(r, d, credits)) afterEnd()
     else leave()
   }
   // lengthRef: our Samsung TV app's player has the video open and says its length — the markers for it go back to it,

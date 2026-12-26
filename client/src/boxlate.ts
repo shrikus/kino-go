@@ -3,8 +3,8 @@
 // remux): the result then reaches a fresh page. What the player screen was waiting for is kept here (away), and the
 // fresh page applies the result as the screen would: where it stopped, or watched (AndroidJS.takePlayerResult).
 
-import type { Card, Item, TorrentFile } from './api'
-import { episodes, history, nearEnd, timecodes } from './store'
+import { api, type Card, type Item, type TorrentFile } from './api'
+import { episodes, history, lastMinutes, nearEnd, timecodes } from './store'
 import { torr } from './torr'
 
 // PlayerDone: what our Android app says when the box's player closes (AndroidJS.playerResults) — seconds
@@ -30,10 +30,26 @@ export function playedOut(r: PlayerDone, d: number, credits?: number, runtime?: 
     || (!pos && d > 0 && r.elapsed >= d * 0.9)
 }
 
+// reallyOver: of what counts as watched, what surely was the end — the next episode starts by itself only then. A stop
+// in the last tenth with no credits known (nearEnd) is a viewer leaving: watched, and nothing starts
+export const reallyOver = (r: PlayerDone, d: number, credits?: number): boolean =>
+  r.end === 'playback_completion' || !r.position || lastMinutes(r.position, d) || (!!credits && nearEnd(r.position, d, credits))
+
 // runtimeOf: a film's runtime from its card, in seconds (a series' episodes differ: none)
 export const runtimeOf = (item: Item): number | undefined => {
   const m = item.type === 'movie' ? (item as Card).runtime : undefined
   return m && m > 0 ? m * 60 : undefined
+}
+
+// creditsFor: where the end credits start in what an outside player played — it says only where it stopped. Asked when
+// that is in the video's last third and not yet its last minutes (nothing to ask otherwise); 5 s at most
+export async function creditsFor(item: Item, s: number, e: number, pos: number, d: number): Promise<number | undefined> {
+  if (!(d > 0) || pos < d * 0.67 || lastMinutes(pos, d) || (item.type === 'tv' && !e)) return undefined
+  const m = await Promise.race([
+    api.markers(item, s || undefined, e || undefined, d).catch(() => null),
+    new Promise<null>((res) => setTimeout(() => res(null), 5000)),
+  ])
+  return m && m.credits && m.credits[0] > 0 ? m.credits[0] : undefined
 }
 
 export const boxAway = {
@@ -99,14 +115,15 @@ async function applyLate() {
   ])
   const pos = r.position || 0
   const e = ep(cur)
-  if (r.end === 'next' || playedOut(r, d, undefined, a.runtime)) {
+  const credits = r.end === 'next' ? undefined : await creditsFor(a.item, e ? e.s : 0, e ? e.e : 0, pos, d)
+  if (r.end === 'next' || playedOut(r, d, credits, a.runtime)) {
     timecodes.remove(a.hash, cur)
     if (tv && e && e.s && e.e) episodes.done(a.item, e.s, e.e)
     history.finished(a.item)
   } else if (pos > 30 && (d || a.runtime || 0) > pos) {
     const len = d || a.runtime || 0 // the card's runtime when the file's length is not known
     timecodes.set(a.hash, cur, pos, len)
-    if (tv && e && e.s && e.e) episodes.watching(a.item, e.s, e.e, pos, len)
+    if (tv && e && e.s && e.e) episodes.watching(a.item, e.s, e.e, pos, len, credits)
   }
   window.dispatchEvent(new Event('kg-seen')) // the posters and cards shown draw their marks again
 }
