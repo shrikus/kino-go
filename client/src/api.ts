@@ -599,6 +599,7 @@ export interface AuthState {
   host?: string // the name this device reaches the server by
   hosts?: string[] // the server's names an admin listed (an admin's session only)
   guest: boolean // the guest login is on
+  signup?: boolean // anybody may make an account: a name and a password
   accounts: string[] // the users logged in on this device: switching needs no password
   user?: { name: string; admin: boolean; key: string /* "" when let in by the home pass (no session of their own) */; guest: boolean; avatar?: string; kids?: boolean; age?: number; kids_device?: boolean /* kids because the device is a children's one */ } // who this device is now
   pin?: boolean // the parents' PIN is set (leaving a children's profile takes it)
@@ -741,9 +742,10 @@ export const api = {
   health: () => get<{ version: string }>('/api/health', false),
   authSetup: (name: string, password: string, guest: boolean) => post<{}>('/api/auth/setup', { name, password, guest }),
   authLogin: (name: string, password: string) => post<{}>('/api/auth/login', { name, password }),
+  authSignup: (name: string, password: string) => post<{}>('/api/auth/signup', { name, password }),
   authGuest: (pin?: string) => post<{}>('/api/auth/guest', pin ? { pin } : {}),
   authSwitch: (name: string, pin?: string) => post<{}>('/api/auth/switch', { name, pin }),
-  users: () => get<{ guest: boolean; pin: boolean; owner?: string; users: UserEntry[] }>('/api/users', false),
+  users: () => get<{ guest: boolean; signup?: boolean; pin: boolean; owner?: string; users: UserEntry[] }>('/api/users', false),
   // a user's history document as their devices keep it (store.ts: history, searches…; null — none yet), read only
   userHistory: (name: string) => get<{ history?: unknown[] } | null>('/api/users/' + encodeURIComponent(name) + '/history', false),
   addUser: (name: string, password: string, admin: boolean, kids = false) => post<{ name: string }>('/api/users', { name, password, admin, kids }),
@@ -763,6 +765,7 @@ export const api = {
   setAvatar: (avatar: string) => post<{}>('/api/auth/avatar', { avatar }),
   setUser: (name: string, body: { name?: string; password?: string; admin?: boolean; kids?: boolean; age?: number; avatar?: string }) => post<{}>('/api/users/' + encodeURIComponent(name), body),
   removeUser: (name: string) => request<{}>('/api/users/' + encodeURIComponent(name), { method: 'DELETE' }),
+  setSignup: (on: boolean) => post<{ signup: boolean }>('/api/users/signup', { on }),
   setGuest: (on: boolean) => post<{ guest: boolean }>('/api/users/guest', { on }),
   trackerAccess: (user: string) => get<TrackerAccess[]>(`/m/trackers/access?user=${encodeURIComponent(user)}`, false),
   setTrackerAccess: (user: string, id: string, allowed: boolean) => post<{}>('/m/trackers/access', { user, id, allowed }),

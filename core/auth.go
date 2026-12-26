@@ -34,6 +34,8 @@ package core
 //	                          network trusted) to any user
 //	POST /api/auth/login     {"name", "password"}  -> session cookie ("name" may be empty while there is only one user)
 //	POST /api/auth/guest     the guest login (when an admin switched it on): no password, public trackers only
+//	POST /api/auth/signup    {"name", "password"}  an account of one's own (when an admin switched it on), a regular
+//	                          user; logs in
 //	POST /api/auth/logout
 //	POST /api/auth/password  {"old", "new"}  the user's own
 //	POST /api/auth/lan       {"trusted"}     (admin) let the home network in without a password
@@ -72,6 +74,9 @@ const (
 	sessionLife    = 10 * 365 * 24 * time.Hour
 	guestLife      = 90 * 24 * time.Hour // a guest's: no password behind it, a press starts another
 	guestsPerHour  = 30                  // guest logins from one address
+	signupTries    = 20                  // tries to make an account from one address an hour (names are told taken)
+	signupsPerAddr = 3                   // accounts made from one address an hour
+	signupsPerHour = 30                  // accounts made in all an hour
 	pbkdfRounds    = 300_000
 )
 
@@ -208,6 +213,8 @@ type Auth struct {
 	keys     map[string]string   // key -> name
 	fails    map[string]*failure // per client address
 	guests   map[string]*failure // guest logins per client address: how many, and till when they are counted
+	signups  map[string]*failure // tries to make an account per client address, as guests
+	signed   map[string]*failure // accounts made, by address; "": all of them
 	pruned   time.Time           // fails last pruned
 	made     map[string]string   // name -> key: users a module's Create made (Accounts.Discard takes back only them)
 	renaming map[string]string   // names being renamed now -> the new one: a second rename of the same user waits its turn
@@ -1069,23 +1076,80 @@ func AddrGroup(ip string) string {
 
 // guestAllowed counts a guest login from ip; false: there were guestsPerHour of them this hour already
 func (a *Auth) guestAllowed(ip string) bool {
-	now := time.Now()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.guests == nil {
-		a.guests = map[string]*failure{}
+	return hourly(&a.guests, AddrGroup(ip), guestsPerHour)
+}
+
+// hourly counts one more of k in m; false: there were most of them this hour already (a.mu held)
+func hourly(m *map[string]*failure, k string, most int) bool {
+	now := time.Now()
+	if *m == nil {
+		*m = map[string]*failure{}
 	}
-	k := AddrGroup(ip)
-	f := a.guests[k]
+	f := (*m)[k]
 	if f == nil || !now.Before(f.until) {
 		f = &failure{until: now.Add(time.Hour)}
-		a.guests[k] = f
+		(*m)[k] = f
 	}
-	if f.n >= guestsPerHour {
+	if f.n >= most {
 		return false
 	}
 	f.n++
 	return true
+}
+
+// signupOn: people may make an account of their own (a name and a password)
+func (a *Auth) signupOn(ctx context.Context) bool { return a.kv(ctx, "signup") == "1" }
+
+// signup makes a regular user for whoever asks; the error is theirs to read, with its status
+func (a *Auth) signup(ctx context.Context, ip, name, password string) (*User, int, error) {
+	k := AddrGroup(ip)
+	a.mu.Lock()
+	ok := hourly(&a.signups, k, signupTries)
+	a.mu.Unlock()
+	if !ok {
+		return nil, 429, errors.New("слишком много попыток, попробуйте через час")
+	}
+	if len(password) < 8 || len(password) > 200 {
+		return nil, 400, errors.New("пароль — от 8 до 200 символов")
+	}
+	if !validName(name) {
+		return nil, 400, errors.New("имя — буквы, цифры, «.», «-», «_», до 32 знаков")
+	}
+	// one that differs from a user's by its case only passes for them
+	for _, u := range a.usersSorted() {
+		if strings.EqualFold(u.Name, name) {
+			return nil, 409, errors.New("имя занято, выберите другое")
+		}
+	}
+	// counted before the account is made (many asked at once), given back when it was not
+	a.mu.Lock()
+	if ok = hourly(&a.signed, k, signupsPerAddr); ok {
+		if ok = hourly(&a.signed, "", signupsPerHour); !ok {
+			a.signed[k].n--
+		}
+	}
+	a.mu.Unlock()
+	if !ok {
+		return nil, 429, errors.New("слишком много новых аккаунтов, попробуйте через час")
+	}
+	u, err := a.createUser(ctx, name, password, false)
+	if err != nil {
+		a.mu.Lock()
+		for _, x := range []string{k, ""} {
+			if f := a.signed[x]; f != nil && f.n > 0 {
+				f.n--
+			}
+		}
+		a.mu.Unlock()
+		var taken takenError
+		if errors.As(err, &taken) {
+			return nil, 409, errors.New("имя занято, выберите другое")
+		}
+		return nil, 500, err
+	}
+	return u, 200, nil
 }
 
 // sweep forgets what is over: ended sessions, one-off devices, old counts. A guest's session from when it was kept
@@ -1121,9 +1185,11 @@ func (a *Auth) sweep(ctx context.Context) error {
 		}
 	}
 	a.mu.Lock()
-	for k, f := range a.guests {
-		if !now.Before(f.until) {
-			delete(a.guests, k)
+	for _, m := range []map[string]*failure{a.guests, a.signups, a.signed} {
+		for k, f := range m {
+			if !now.Before(f.until) {
+				delete(m, k)
+			}
 		}
 	}
 	a.mu.Unlock()
@@ -1295,7 +1361,7 @@ func (a *Auth) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/auth", func(w http.ResponseWriter, r *http.Request) {
 		lan := a.atHome(r)
 		has := a.hasUsers()
-		out := map[string]any{"setup": !has, "setup_allowed": !has && lan, "ip": ClientIP(r), "guest": a.guestOn(r.Context()),
+		out := map[string]any{"setup": !has, "setup_allowed": !has && lan, "ip": ClientIP(r), "guest": a.guestOn(r.Context()), "signup": a.signupOn(r.Context()),
 			"session": a.sessionUser(r) != nil, "lan": lan, "lan_trusted": a.lanTrusted(r.Context()),
 			// a home address by a name not counted as the server's: the admin may add it (Адреса сервера)
 			"lan_foreign_host": !lan && isPrivate(ClientIP(r)), "host": hostOnly(r.Host)}
@@ -1425,6 +1491,32 @@ func (a *Auth) routes(mux *http.ServeMux) {
 			return
 		}
 		a.log.Info("auth: guest login", "ip", ClientIP(r))
+		WriteJSON(w, 200, map[string]any{})
+	})
+	mux.HandleFunc("POST /api/auth/signup", func(w http.ResponseWriter, r *http.Request) {
+		if !a.hasUsers() || !a.signupOn(r.Context()) {
+			WriteJSON(w, 403, map[string]string{"error": "регистрация выключена"})
+			return
+		}
+		if !a.kidsLeave(w, r) {
+			return // a new account sees more than a children's profile
+		}
+		var req struct{ Name, Password string }
+		if readJSON(r, &req) != nil {
+			WriteJSON(w, 400, map[string]string{"error": "bad request"})
+			return
+		}
+		ip := ClientIP(r)
+		u, status, err := a.signup(r.Context(), ip, strings.TrimSpace(req.Name), req.Password)
+		if err != nil {
+			WriteJSON(w, status, map[string]string{"error": err.Error()})
+			return
+		}
+		a.log.Info("auth: user added", "user", u.Name, "by", "signup", "ip", ip)
+		if err := a.login(w, r, u.Name); err != nil {
+			WriteJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
 		WriteJSON(w, 200, map[string]any{})
 	})
 	mux.HandleFunc("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) {

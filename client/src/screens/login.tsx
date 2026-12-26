@@ -50,6 +50,12 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const setup = state.setup
+  const [signing, setSigning] = useState(false) // making an account of one's own (an admin switched it on)
+  const sign = (on: boolean) => {
+    setSigning(on); setError(''); setPw(''); setPw2('')
+    // the button pressed is gone: a remote's focus goes to the form's first field
+    setTimeout(() => { if (box.current) focus(box.current.querySelector<HTMLElement>('.login__input')) }, 0)
+  }
 
   const run = async (fn: () => Promise<unknown>) => {
     if (busy) return
@@ -65,8 +71,8 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
     }
   }
   const submit = () => {
-    if (setup && pw !== pw2) return setError('Пароли не совпадают')
-    run(() => (setup ? api.authSetup(name.trim(), pw, guest) : api.authLogin(name.trim(), pw)))
+    if ((setup || signing) && pw !== pw2) return setError('Пароли не совпадают')
+    run(() => signing ? api.authSignup(name.trim(), pw) : (setup ? api.authSetup(name.trim(), pw, guest) : api.authLogin(name.trim(), pw)))
   }
   const enter = (e: KeyboardEvent) => { if (e.key === 'Enter') submit() }
   const field = (placeholder: string, value: string, set: (v: string) => void, type: 'text' | 'password' = 'text', autofocus = false) => (
@@ -99,6 +105,18 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
               {error ? <div class="error">{error}</div> : null}
               <Button primary onClick={submit}>{busy ? '…' : 'Готово'}</Button>
             </>
+          ) : signing ? (
+            <>
+              <h1 class="login__title">Новый аккаунт</h1>
+              {field('Имя: буквы и цифры, без пробелов', name, setName, 'text', true)}
+              {field('Пароль (от 8 символов)', pw, setPw, 'password')}
+              {field('Пароль ещё раз', pw2, setPw2, 'password')}
+              {error ? <div class="error">{error}</div> : null}
+              <Button primary onClick={submit}>{busy ? '…' : 'Создать аккаунт'}</Button>
+              <Button onClick={() => sign(false)}>Назад</Button>
+              <div class="login__hint muted">Запомните пароль: восстановить его сможет только администратор. Telegram можно привязать позже: «Настройки» → «Telegram».</div>
+              <div class="login__hint muted">Уже входили через Telegram? Новый аккаунт будет отдельным, без вашей истории и закладок.</div>
+            </>
           ) : (
             <>
               <h1 class="login__title">Вход</h1>
@@ -106,11 +124,12 @@ export function Login({ state, onDone }: { state: AuthState; onDone: () => void 
               {tg ? <Button primary autofocus onClick={() => setTgOpen(true)}>Войти через Telegram</Button> : null}
               {tg ? <div class="login__hint muted">Нет аккаунта? {auto ? 'Войдите через Telegram, и он появится сам.' : 'Войдите через Telegram — администратор одобрит заявку, и аккаунт появится сам.'}</div> : null}
               {tg ? <div class="login__or muted">или по паролю</div> : null}
-              {down ? <div class="login__hint muted">Вход через Telegram временно не работает. Войдите по паролю{state.guest ? ' или гостем' : ''}.</div> : null}
+              {down ? <div class="login__hint muted">Вход через Telegram временно не работает. Войдите по паролю{state.guest ? ' или гостем' : ''}{state.signup ? (state.guest ? ', ' : ' ') + 'либо создайте аккаунт' : ''}.</div> : null}
               {field('Имя', name, setName, 'text', !tg)}
               {field('Пароль', pw, setPw, 'password')}
               {error ? <div class="error">{error}</div> : null}
               <Button primary={!tg} onClick={submit}>{busy ? '…' : 'Войти'}</Button>
+              {state.signup ? <Button onClick={() => sign(true)}>Создать аккаунт</Button> : null}
               {state.guest ? <Button onClick={guestIn}>Войти гостем</Button> : null}
               {tgOpen ? (
                 <TgWait title="Вход через Telegram" start={api.tgLoginStart} poll={api.tgLoginPoll}

@@ -12,7 +12,7 @@ import { Devices, tsOf as tsOfDevice } from './devices'
 type Edit = { kind: 'add' | 'pin' | 'hosts' } | { kind: 'rename' | 'password' | 'remove' | 'role' | 'kids'; user: UserEntry }
 
 export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: () => void; flash: (s: string) => void }) {
-  const [list, setList] = useState<{ guest: boolean; pin: boolean; users: UserEntry[] } | null>(null)
+  const [list, setList] = useState<{ guest: boolean; signup?: boolean; pin: boolean; users: UserEntry[] } | null>(null)
   const [access, setAccess] = useState<Record<string, TrackerAccess[]>>({})
   const [lend, setLend] = useState<Record<string, boolean>>({})
   // what else is shared with each user: the admins' shared TV playlists (off unless given), the radio (on unless taken)
@@ -212,6 +212,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
       <div class="uadmin__bar">
         <Button primary onClick={() => setEdit({ kind: 'add' })}>Добавить пользователя</Button>
         <Button onClick={() => api.setGuest(!list.guest).then(load, fail)}><SwitchMark on={!!list.guest} /> Гостевой вход</Button>
+        <Button onClick={() => api.setSignup(!list.signup).then(load, fail)}><SwitchMark on={!!list.signup} /> Регистрация по паролю</Button>
         {list.guest ? <Button onClick={() => toggleRadio('guest')}><SwitchMark on={radioTo.guest !== false} /> Радио гостям</Button> : null}
         <Button onClick={() => setEdit({ kind: 'pin' })}>Родительский PIN: {list.pin ? 'задан' : 'нет'}</Button>
         <Button onClick={() => setDevicesOf({ name: '*' } as UserEntry)}>Все устройства</Button>

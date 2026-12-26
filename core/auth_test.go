@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -56,6 +57,63 @@ func call(h http.Handler, method, path, body, addr, realIP string, cookies []*ht
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	return w
+}
+
+// Making an account of one's own: only while an admin has it on, a regular user, so many an hour.
+func TestSignup(t *testing.T) {
+	a, h := testAuth(t)
+	const nginx, outside, home = "192.168.1.2", "203.0.113.7", "192.168.1.50"
+	sign := func(ip, name, pw string) *httptest.ResponseRecorder {
+		return call(h, "POST", "/api/auth/signup", `{"name":"`+name+`","password":"`+pw+`"}`, nginx, ip, nil)
+	}
+	if w := sign(outside, "ann", "secret-12"); w.Code != 403 {
+		t.Fatalf("before the setup: %d", w.Code)
+	}
+	boss := call(h, "POST", "/api/auth/setup", `{"name":"boss","password":"secret-1"}`, nginx, home, nil).Result().Cookies()
+	if w := sign(outside, "ann", "secret-12"); w.Code != 403 {
+		t.Fatalf("while off: %d", w.Code)
+	}
+	if w := call(h, "POST", "/api/users/signup", `{"on":true}`, nginx, outside, nil); w.Code != 401 {
+		t.Fatalf("switched on by nobody: %d", w.Code)
+	}
+	if w := call(h, "POST", "/api/users/signup", `{"on":true}`, nginx, outside, boss); w.Code != 200 {
+		t.Fatalf("switch: %d %s", w.Code, w.Body)
+	}
+	if w := call(h, "GET", "/api/auth", "", nginx, outside, nil); !strings.Contains(w.Body.String(), `"signup":true`) {
+		t.Fatalf("state: %s", w.Body)
+	}
+	for _, x := range []struct {
+		name, pw string
+		code     int
+	}{{"BOSS", "secret-12", 409}, {"ann", "short", 400}, {"a b", "secret-12", 400}, {"guest", "secret-12", 400}} {
+		if w := sign(outside, x.name, x.pw); w.Code != x.code {
+			t.Fatalf("%s: %d %s", x.name, w.Code, w.Body)
+		}
+	}
+	w := sign(outside, "ann", "secret-12")
+	if w.Code != 200 || a.user("ann") == nil || a.user("ann").Admin {
+		t.Fatalf("signup: %d %s", w.Code, w.Body)
+	}
+	if x := call(h, "GET", "/m/x/who", "", nginx, outside, w.Result().Cookies()); x.Body.String() != "who:ann" {
+		t.Fatalf("not logged in: %s", x.Body)
+	}
+	if w := call(h, "POST", "/api/auth/login", `{"name":"ann","password":"secret-12"}`, nginx, outside, nil); w.Code != 200 {
+		t.Fatalf("login: %d", w.Code)
+	}
+	for i, code := range []int{200, 200, 429} { // ann was the first of three
+		if w := sign(outside, "bob"+strconv.Itoa(i), "secret-12"); w.Code != code {
+			t.Fatalf("%d from one address: %d %s", i+2, w.Code, w.Body)
+		}
+	}
+	if w := sign("203.0.113.8", "eve", "secret-12"); w.Code != 200 {
+		t.Fatalf("another address: %d %s", w.Code, w.Body)
+	}
+	a.mu.Lock()
+	a.signed[""].n = signupsPerHour
+	a.mu.Unlock()
+	if w := sign("203.0.113.9", "zed", "secret-12"); w.Code != 429 {
+		t.Fatalf("above the hour's: %d", w.Code)
+	}
 }
 
 func TestPasswordHash(t *testing.T) {

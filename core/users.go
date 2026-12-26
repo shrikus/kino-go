@@ -3,11 +3,12 @@ package core
 // Users and their own data. The first user, an admin, is set on the first visit; admins add and remove users and
 // make them admins or not.
 //
-//	GET    /api/users                {"guest", "pin", "owner", "users": [{"name", "admin", "created", "me", "owner"}]}
+//	GET    /api/users                {"guest", "signup", "pin", "owner", "users": [{"name", "admin", "created", "me", "owner"}]}
 //	                                 (admin) owner: the oldest admin — the server's own tracker accounts, the owner's
 //	                                 TorrServer from the config and the home network's pass go with them, so removing
 //	                                 or demoting them hands those to the next oldest admin
 //	POST   /api/users/guest          {"on"}  the guest login (no password, public trackers only)  (admin)
+//	POST   /api/users/signup         {"on"}  anybody may make an account, a name and a password     (admin)
 //	POST   /api/users/pin            {"pin"}  the parents' PIN, 4–8 digits: leaving a children's profile (admin)
 //	POST   /api/users                {"name", "password", "admin", "kids"}  add                  (admin)
 //	POST   /api/users/{name}         {"name"?, "password"?, "admin"?, "kids"?, "age"?, "avatar"?}  change (admin)
@@ -284,7 +285,7 @@ func (a *Auth) userRoutes(mux *http.ServeMux) {
 			list = append(list, item{u.Name, u.Admin, u.Created, u.Name == v.Name, u.Avatar, u.Kids, viewer(&u).Age, u.Name == owner})
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		WriteJSON(w, 200, map[string]any{"guest": a.guestOn(r.Context()), "pin": a.pinSet(r.Context()), "owner": owner, "users": list})
+		WriteJSON(w, 200, map[string]any{"guest": a.guestOn(r.Context()), "signup": a.signupOn(r.Context()), "pin": a.pinSet(r.Context()), "owner": owner, "users": list})
 	})
 	mux.HandleFunc("POST /api/users/pin", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := adminOf(w, r); !ok {
@@ -326,6 +327,26 @@ func (a *Auth) userRoutes(mux *http.ServeMux) {
 		}
 		a.log.Info("auth: guest login", "on", req.On)
 		WriteJSON(w, 200, map[string]any{"guest": req.On})
+	})
+	mux.HandleFunc("POST /api/users/signup", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := adminOf(w, r); !ok {
+			return
+		}
+		var req struct{ On bool }
+		if readJSON(r, &req) != nil {
+			WriteJSON(w, 400, map[string]string{"error": "bad request"})
+			return
+		}
+		val := "0"
+		if req.On {
+			val = "1"
+		}
+		if err := a.store.SetKV(r.Context(), "signup", []byte(val)); err != nil {
+			WriteJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		a.log.Info("auth: signup", "on", req.On)
+		WriteJSON(w, 200, map[string]any{"signup": req.On})
 	})
 	mux.HandleFunc("POST /api/users", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := adminOf(w, r); !ok {
