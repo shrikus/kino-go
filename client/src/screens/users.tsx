@@ -1,14 +1,14 @@
 // Settings → Пользователи (admins): every user as a card — the role, a new name or password, removal — and which
 // private trackers are open to them (public ones are open to everybody; admins have all). Below: the guest login
 // and the home network's pass.
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, type AuthState, type DeviceInfo, type TgAdmin, type TrackerAccess, type TsSettings, type UserEntry } from '../api'
-import { focus } from '../nav'
 import { roleName } from '../role'
 import type { Watched } from '../store'
 import { Button, Field, Modal, SecretInput, Spinner, SwitchMark, Toggle } from '../ui/parts'
 import { Avatar, AvatarPicker } from '../ui/avatar'
-import { filterNames, pages, passes, perPage, pick, sortNames, type Filter, type Known, type Sort } from '../userlist'
+import { Pager, usePages } from '../ui/pager'
+import { filterNames, passes, pick, sortNames, type Filter, type Known, type Sort } from '../userlist'
 import { ago, Devices, tsOf as tsOfDevice } from './devices'
 
 type Edit = { kind: 'add' | 'pin' | 'hosts' } | { kind: 'rename' | 'password' | 'remove' | 'role' | 'kids'; user: UserEntry }
@@ -41,14 +41,6 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
   const [text, setText] = useState('')
   const [filters, setFilters] = useState<Filter[]>([])
   const [order, setOrder] = useState<{ sort: Sort; desc: boolean }>({ sort: 'seen', desc: true })
-  const [page, setPage] = useState(1)
-  const rows = useRef<HTMLDivElement>(null)
-  const turned = useRef(false) // a page was turned: its first row takes the focus
-  useLayoutEffect(() => {
-    if (!turned.current) return
-    turned.current = false
-    focus(rows.current?.querySelector<HTMLElement>('[data-f]') || null)
-  }, [page])
   const fail = (e: unknown) => flash(String((e as Error).message || e))
 
   const load = async () => {
@@ -109,20 +101,18 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
     return mine.length === 1 ? 'свой на устройстве, ' + urls[0] : `свой на устройствах: ${urls.length} из ${mine.length}`
   }
 
-  if (!list) return <Spinner />
-  // there is always an admin: the last one can be neither made plain nor removed (the server refuses too)
-  const admins = list.users.filter((u) => u.admin).length
   const known = (name: string): Known & { tgName?: string } => {
     const t = tsOf[name], g = tgOf(name)
     return { ts: !t ? undefined : t.rented ? (t.rented_trial ? 'trial' : 'rent') : t.url || ownTs(name) ? 'own' : 'none', tg: g ? !!g.text : undefined, tgName: g?.text }
   }
   const now = Date.now() / 1000
-  const found = pick(list.users, { text, filters, ...order, now }, known)
-  const last = Math.max(1, Math.ceil(found.length / perPage))
-  const at = Math.min(page, last) // fewer users than when the page was turned
-  const shown = found.slice((at - 1) * perPage, at * perPage)
-  const turn = (p: number) => { turned.current = p !== at; setPage(p) }
-  const filterBy = (f: Filter[]) => { setFilters(f); setPage(1) }
+  const found = pick(list?.users || [], { text, filters, ...order, now }, known)
+  const pg = usePages(found)
+  const filterBy = (f: Filter[]) => { setFilters(f); pg.first() }
+
+  if (!list) return <Spinner />
+  // there is always an admin: the last one can be neither made plain nor removed (the server refuses too)
+  const admins = list.users.filter((u) => u.admin).length
   // the user opened from the list (by name: it follows the list as it loads again)
   const openUser = list.users.find((u) => u.name === open)
   // card: everything about a user — their window from the list
@@ -247,7 +237,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
       ) : null}
       <div class="ubar">
         <input class="search__input settings__input ubar__text" data-f spellcheck={false} placeholder="Найти по имени или Telegram"
-          value={text} onInput={(e) => { setText((e.target as HTMLInputElement).value); setPage(1) }} />
+          value={text} onInput={(e) => { setText((e.target as HTMLInputElement).value); pg.first() }} />
         <Button primary autofocus onClick={() => setEdit({ kind: 'add' })}>Добавить</Button>
         <Button onClick={() => { setEntry(true); api.tgAdmin().then(setTg, () => {}) }}>Вход и доступ</Button>
         <Button onClick={() => setDevicesOf({ name: '*' } as UserEntry)}>Все устройства</Button>
@@ -265,20 +255,20 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
       </div>
       {/* over the rows, as a table's head: how many on the left, the order on the right */}
       <div class="uhead">
-        <span class="uhead__n">{!found.length ? 'Никого не нашлось' : last > 1 ? `${(at - 1) * perPage + 1}–${(at - 1) * perPage + shown.length} из ${found.length}` : `Найдено: ${found.length}`}</span>
+        <span class="uhead__n">{pg.count}</span>
         {sortNames.map(([s, name]) => {
           const on = order.sort === s
           return (
             <button key={s} class={'uhead__sort' + (on ? ' uhead__sort--on' : '')} data-f tabIndex={-1} aria-pressed={on}
               title={on ? (s === 'name' ? (order.desc ? 'От Я до А' : 'От А до Я') : order.desc ? 'Сначала недавние' : 'Сначала давние') : undefined}
-              onClick={() => { setOrder({ sort: s, desc: on ? !order.desc : s !== 'name' }); setPage(1) }}>
+              onClick={() => { setOrder({ sort: s, desc: on ? !order.desc : s !== 'name' }); pg.first() }}>
               {name}<span class="uhead__arrow">{on ? (order.desc ? '↓' : '↑') : ''}</span>
             </button>
           )
         })}
       </div>
-      <div class="urows" ref={rows}>
-        {shown.map((u) => {
+      <div class="urows" ref={pg.rows}>
+        {pg.shown.map((u) => {
           const t = tsOf[u.name]
           const meta = [
             u.kids ? 'до ' + (u.age ?? 12) + '+' : '',
@@ -300,13 +290,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
           )
         })}
       </div>
-      {last > 1 ? (
-        <div class="ufind__chips upages">
-          {pages(last, at).map((p, i) => p ? (
-            <button key={p} class={'chip' + (p === at ? ' chip--on' : '')} data-f tabIndex={-1} aria-label={'Страница ' + p} aria-current={p === at ? 'page' : undefined} onClick={() => turn(p)}>{p}</button>
-          ) : <span key={'gap' + i} class="muted">…</span>)}
-        </div>
-      ) : null}
+      <Pager last={pg.last} at={pg.at} turn={pg.turn} />
       {entry ? (
         <Modal settings title="Вход и доступ" onClose={() => setEntry(false)}>
           <div class="params__title">Новые пользователи</div>

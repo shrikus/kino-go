@@ -8,6 +8,8 @@ import { framed } from '../shell'
 import { useOffer } from './offer'
 import { roleName } from '../role'
 import { UsersAdmin } from './users'
+import { perPage } from '../userlist'
+import { Pager, usePages } from '../ui/pager'
 import { Devices } from './devices'
 import { Avatar, AvatarPicker, WhoWatches } from '../ui/avatar'
 import { homeIP, local, reset as torrReset, target, torr, tsFetch, withScheme, type TsStatus, httpsTwin, loginOf } from '../torr'
@@ -2132,6 +2134,36 @@ function AnalyticsSettings({ flash, ask }: { flash: (s: string) => void; ask: (a
 // TelegramSettings: the server's Telegram bot (modules/telegram). Everybody (not a guest, not a children's profile)
 // links their own Telegram, to log in with it; an admin also sets the bot up (its token from @BotFather) and lets in
 // the people who asked for an account through it
+// TgLinked: who is linked to the bot — found by the user's name or Telegram, a page at a time
+function TgLinked({ linked, who }: { linked: TgAdmin['linked']; who: (p: TgPerson) => string }) {
+  const [text, setText] = useState('')
+  const q = text.trim().toLowerCase()
+  const pg = usePages(linked.filter((l) => !q || (l.user + '\n' + who(l) + '\n' + l.id).toLowerCase().includes(q))
+    .sort((a, b) => a.user.localeCompare(b.user, 'ru', { sensitivity: 'base', numeric: true })))
+  return (
+    <>
+      <div class="params__title">Привязаны{linked.length ? ' · ' + linked.length : ''}</div>
+      {!linked.length ? <div class="uadmin__hint muted">Никто ещё не привязал Telegram</div> : (
+        <>
+          {linked.length > perPage ? (
+            <>
+              <div class="ubar">
+                <input class="search__input settings__input ubar__text" data-f spellcheck={false} placeholder="Найти по имени или Telegram"
+                  value={text} onInput={(e) => { setText((e.target as HTMLInputElement).value); pg.first() }} />
+              </div>
+              <div class="muted">{pg.count}</div>
+            </>
+          ) : null}
+          <div class="urows" ref={pg.rows}>
+            {pg.shown.map((l) => <Param key={l.id} name={l.user} value={who(l)} onClick={() => {}} />)}
+          </div>
+          <Pager last={pg.last} at={pg.at} turn={pg.turn} />
+        </>
+      )}
+    </>
+  )
+}
+
 // part: 'me' — the personal link (Настройки → Telegram); 'bot' — the bot and who is linked, 'requests' — the
 // requests (both an admin's: Администрирование → Telegram-бот / Пользователи)
 function TelegramSettings({ flash, ask, admin, part }: { flash: (s: string) => void; ask: (a: Ask) => void; admin: boolean; part: 'me' | 'bot' | 'requests' }) {
@@ -2216,10 +2248,7 @@ function TelegramSettings({ flash, ask, admin, part }: { flash: (s: string) => v
               link: { href: 'https://t.me/BotFather', label: 'Открыть @BotFather' },
               onSave: (v) => saveAdmin({ token: v.trim() }) })} />
           {a.error && a.bot ? <div class="error">{a.error}</div> : null}
-          <div class="params__title">Привязаны</div>
-          {!a.linked.length ? <div class="uadmin__hint muted">Никто ещё не привязал Telegram</div> : a.linked.map((l) => (
-            <Param key={l.id} name={l.user} value={who(l)} onClick={() => {}} />
-          ))}
+          <TgLinked linked={a.linked} who={who} />
         </div>
       ) : null}
       {part === 'requests' && a && a.requests.length ? (
