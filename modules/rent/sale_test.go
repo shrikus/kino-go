@@ -591,6 +591,19 @@ func TestCheckSaleOff(t *testing.T) {
 	}
 }
 
+// Stars are not offered while the server's bot does not work.
+func TestStarsOff(t *testing.T) {
+	m, _ := shop(t)
+	was := botOf
+	t.Cleanup(func() { botOf = was })
+	for bot, off := range map[string]any{"": true, "1": nil} {
+		botOf = func() string { return bot }
+		if x := call(t, m.handleMe, core.Viewer{Name: "ann"}, nil, "", "", 200); x["stars_off"] != off || x["sale"] == nil {
+			t.Fatalf("bot %q: %v", bot, x)
+		}
+	}
+}
+
 // A reminder Telegram did not take is given again; one it refused is not.
 func TestRemindAgain(t *testing.T) {
 	m, _ := shop(t)

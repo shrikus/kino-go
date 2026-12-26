@@ -90,8 +90,8 @@ function Pay({ plan, rub, by, onPaid, onClose }: { plan: RentPlan; rub: number; 
   )
 }
 
-// Ways: how to pay a plan. SBP and crypto, while they are to come (no onCard): their buttons say so, nothing is charged
-function Ways({ plan, onStars, onCard, onClose }: { plan: RentPlan; onStars: () => void; onCard?: (by: Way) => void; onClose: () => void }) {
+// Ways: how to pay a plan (no onStars: the bot does not work now). SBP and crypto, while they are to come (no onCard): their buttons say so, nothing is charged
+function Ways({ plan, onStars, onCard, onClose }: { plan: RentPlan; onStars?: () => void; onCard?: (by: Way) => void; onClose: () => void }) {
   const [soon, setSoon] = useState('')
   return (
     <Modal settings title={'TorrServer на ' + period(plan.days) + ' — ' + plan.roubles + ' ₽'} onClose={onClose}>
@@ -100,7 +100,7 @@ function Ways({ plan, onStars, onCard, onClose }: { plan: RentPlan; onStars: () 
       <div class="settings__buttons">
         <Button primary autofocus onClick={() => (onCard ? onCard('sbp') : setSoon('СБП'))}>{'Оплатить по СБП — ' + plan.roubles + ' ₽'}</Button>
         <Button primary onClick={() => (onCard ? onCard('crypto') : setSoon('Криптовалюта'))}>{'Криптовалютой — ' + plan.roubles + ' ₽'}</Button>
-        <Button onClick={onStars}>{'Звёздами Telegram — ' + plan.stars + ' ⭐'}</Button>
+        {onStars ? <Button onClick={onStars}>{'Звёздами Telegram — ' + plan.stars + ' ⭐'}</Button> : null}
         <Button onClick={onClose}>Закрыть</Button>
       </div>
     </Modal>
@@ -127,16 +127,19 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
   }, [])
   const sale = me && me.sale
   if (!me || (!me.until && !sale)) return null
-  const cost = (p: RentPlan) => (me.card_soon && p.roubles ? p.roubles + ' ₽ или ' + p.stars + ' ⭐' : price(p, sale ? sale.rub : 0))
+  const noStars = !!me.stars_off
+  const cost = (p: RentPlan) => (noStars && p.roubles ? p.roubles + ' ₽' : me.card_soon && p.roubles ? p.roubles + ' ₽ или ' + p.stars + ' ⭐' : price(p, sale ? sale.rub : 0))
   const buy = sale ? (
     <>
-      {sale.full ? <div class="uadmin__hint muted">{sale.full}</div> : (
+      {sale.full ? <div class="uadmin__hint muted">{sale.full}</div> : noStars && !me.card ? (
+        <div class="uadmin__hint muted">Оплата временно не работает, попробуйте позже.</div>
+      ) : (
         <Param name={me.active ? 'Продлить' : 'Купить'} value={'от ' + cost(sale.plans[0])}
-          descr={(me.card ? 'По СБП, криптовалютой или звёздами Telegram' : me.card_soon ? 'Звёздами Telegram, скоро — по СБП и криптовалютой' : 'Звёздами Telegram')
+          descr={(noStars ? 'По СБП или криптовалютой' : me.card ? 'По СБП, криптовалютой или звёздами Telegram' : me.card_soon ? 'Звёздами Telegram, скоро — по СБП и криптовалютой' : 'Звёздами Telegram')
             + (me.active ? '. Дни прибавятся к оставшимся' : '. Заработает сразу после оплаты')}
           onClick={() => ask({
             kind: 'pick', title: me.active ? 'На сколько продлить' : 'На сколько', current: undefined,
-            note: me.card ? 'Способ оплаты — на следующем шаге: СБП, криптовалюта или звёзды Telegram' : undefined,
+            note: me.card ? 'Способ оплаты — на следующем шаге: СБП' + (noStars ? ' или криптовалюта. Звёзды Telegram временно не принимаются' : ', криптовалюта или звёзды Telegram') : undefined,
             options: sale.plans.map((p) => ({ label: period(p.days) + ' — ' + cost(p), value: p })),
             onPick: (p: RentPlan) => {
               setBy(undefined)
@@ -148,7 +151,7 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
       <Param name="Описание, соглашение и поддержка" value={inBrowser ? 'Открыть' : location.host + '/rent'}
         descr={'Что входит, условия возврата, политика конфиденциальности' + (inBrowser ? '' : '. Откройте этот адрес на телефоне или компьютере')}
         onClick={() => { if (inBrowser) window.open('/rent', '_blank', 'noopener') }} />
-      {ways ? <Ways plan={ways} onClose={() => setWays(null)} onStars={() => { setPlan(ways); setWays(null) }}
+      {ways ? <Ways plan={ways} onClose={() => setWays(null)} onStars={noStars ? undefined : () => { setPlan(ways); setWays(null) }}
         onCard={me.card ? (x) => { setBy(x); setPlan(ways); setWays(null) } : undefined} /> : null}
       {plan ? (
         <Pay plan={plan} rub={me.card_soon && plan.roubles ? 0 : sale.rub} by={by} onClose={() => setPlan(null)} onPaid={async () => {

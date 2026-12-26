@@ -587,6 +587,9 @@ func (m *Module) addSale(ctx context.Context, out map[string]any, user string) {
 		out["card_soon"] = true
 		out["card"] = m.sale.cards // paid by them now, not some day
 	}
+	if botOf() == "" { // the bot makes the invoices in Stars: without it only the others pay
+		out["stars_off"] = true
+	}
 	x := map[string]any{"plans": list, "rub": m.sale.Rub, "full": why}
 	if m.sale.TryDays > 0 && !m.tried(ctx, user, idOf(user)) {
 		x["try_days"] = m.sale.TryDays
