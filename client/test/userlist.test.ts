@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { pages, passes, pick, type Filter, type Known, type Sort } from '../src/userlist.ts'
+import { ownServer, pages, passes, pick, type Filter, type Known, type Sort } from '../src/userlist.ts'
 
 const day = 86400, now = 1000 * day
 const user = (name: string, created: number, seen: number, more = {}) => ({ name, admin: false, me: false, created: now - created * day, seen: seen < 0 ? 0 : now - seen * day, ...more })
@@ -36,4 +36,13 @@ test('the search by a name or Telegram, the order, the pages', () => {
   assert.deepEqual(pages(5, 1), [1, 2, 3, 4, 5])
   assert.deepEqual(pages(12, 6), [1, 0, 5, 6, 7, 0, 12])
   assert.deepEqual(pages(12, 1), [1, 2, 0, 12])
+})
+
+test('what the devices watch by: an address of their own or the TorrServe app', () => {
+  const none = { url: '', app: false }, app = { url: '', app: true }, own = { url: 'http://box:8090', app: true }
+  assert.equal(ownServer([]), '')
+  assert.equal(ownServer([none]), '')
+  assert.equal(ownServer([app]), 'приложение TorrServe на устройстве')
+  assert.equal(ownServer([own]), 'свой на устройстве, http://box:8090') // the address says more
+  assert.equal(ownServer([own, app, none]), 'свой на устройствах: 1 из 3, приложение TorrServe на устройствах: 1 из 3')
 })

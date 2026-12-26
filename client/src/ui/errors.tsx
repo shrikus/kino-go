@@ -4,6 +4,7 @@
 
 import { ApiError } from '../api'
 import { NOT_SET } from '../torr'
+import { boxTorrServe } from '../torrserve'
 
 export interface Explained {
   title: string
@@ -13,26 +14,6 @@ export interface Explained {
   settings?: boolean // the fix is in Settings → TorrServer
   other?: boolean // another release is the way out
   torrServe?: boolean // TorrServe is on this box (our Android app): opening it may start TorrServer
-}
-
-// boxTorrServe: the TorrServe app is installed on this box (our Android app tells)
-export function boxTorrServe(): boolean {
-  const a = (window as any).AndroidJS
-  if (!a || typeof a.torrServe !== 'function' || typeof a.openTorrServe !== 'function') return false
-  try {
-    return JSON.parse(a.torrServe()).installed >= 0
-  } catch {
-    return false
-  }
-}
-
-// openTorrServe: the TorrServe app opened (false: it could not be)
-export const openTorrServe = (): boolean => {
-  try {
-    return !!(window as any).AndroidJS.openTorrServe()
-  } catch {
-    return false
-  }
 }
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e || ''))

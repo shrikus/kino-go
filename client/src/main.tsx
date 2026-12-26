@@ -256,10 +256,10 @@ function Status({ h }: { h: Health }) {
   return (
     // two dots before the clock — the trackers' (above) and TorrServer's; their words in the tooltip
     <button class="status-lines" data-f tabIndex={-1} onClick={open}
-      title={'Трекеры ' + (trackers ? `${trackers.ok}/${trackers.all}` : '…') + ' · TorrServer' + (ts === 'none' ? ' не задан' : ts === null ? '' : ts === 'ok' ? ' работает' : ' не отвечает')
+      title={'Трекеры ' + (trackers ? `${trackers.ok}/${trackers.all}` : '…') + ' · TorrServer' + (ts === 'none' ? ' не задан' : ts === null ? '' : ts === 'app' ? ' — приложение TorrServe' : ts === 'ok' ? ' работает' : ' не отвечает')
         + (ts === 'none' ? ' — как подключить' : tsRed(h) ? ' — Настройки TorrServer' : ' — Состояние')}>
       <span class={'dot dot--' + trackersDot(h)} />
-      <span class={'dot dot--' + (ts === null ? '' : ts === 'ok' ? 'ok' : 'bad')} />
+      <span class={'dot dot--' + (ts === null ? '' : ts === 'ok' || ts === 'app' ? 'ok' : 'bad')} />
     </button>
   )
 }

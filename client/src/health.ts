@@ -4,10 +4,11 @@
 import { useEffect, useState } from 'preact/hooks'
 import { api } from './api'
 import { NOT_SET, torr } from './torr'
+import { byTorrServe } from './torrserve'
 
 export type Health = {
   trackers: { ok: number; all: number; down: string[] } | null
-  ts: 'ok' | 'bad' | 'none' | null // none: no TorrServer set
+  ts: 'ok' | 'bad' | 'none' | 'app' | null // none: no TorrServer set; app: the TorrServe app on this box plays, none is needed
   tsError?: string
 }
 
@@ -22,10 +23,17 @@ function load() {
     state = { ...state, trackers: { ok: list.filter((t) => t.healthy).length, all: list.length, down: list.filter((t) => !t.healthy).map((t) => t.name) } }
     listeners.forEach((l) => l())
   }, () => {})
+  if (byTorrServe()) {
+    state = { ...state, ts: 'app', tsError: undefined }
+    listeners.forEach((l) => l())
+    return
+  }
   torr.status().then((s) => {
+    if (byTorrServe()) return // chosen while it was asked
     state = { ...state, ts: !s.error ? 'ok' : s.error === NOT_SET ? 'none' : 'bad', tsError: s.error }
     listeners.forEach((l) => l())
   }, () => {
+    if (byTorrServe()) return
     state = { ...state, ts: 'bad' }
     listeners.forEach((l) => l())
   })

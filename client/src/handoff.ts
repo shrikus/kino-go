@@ -5,14 +5,14 @@
 import { img } from './api'
 import { radio } from './radio'
 import type { Launch } from './router'
-import { history, settings } from './store'
+import { history } from './store'
 import { torrentLink } from './torr'
-import { boxTorrServe } from './ui/errors'
+import { byTorrServe } from './torrserve'
 
 export function handOff(launch: Launch): boolean {
   const { item, release, season, episode } = launch
   const link = torrentLink(release)
-  if (settings.get().tsClient !== 'app' || !link || !boxTorrServe()) return false
+  if (!link || !byTorrServe()) return false
   radio.stop() // a film: the radio stops
   const where = episode ? `${season ? 'Сезон ' + season + ', ' : ''}серия ${episode}` : ''
   const title = item.title + (where ? ' — ' + where : '')

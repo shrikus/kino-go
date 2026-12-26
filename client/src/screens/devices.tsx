@@ -27,6 +27,8 @@ function DeviceIcon({ d }: { d: DeviceInfo }) {
   return kind === 'phone' ? <IconPhone /> : kind === 'tablet' ? <IconTablet /> : kind === 'tv' ? <IconTv /> : <IconLaptop />
 }
 export const tsOf = (d: DeviceInfo): string => (d.settings && d.settings.device_ts && d.settings.device_ts.url) || ''
+// byApp: a box that hands releases to the TorrServe app on it (handoff.ts): it watches with no address set here
+export const byApp = (d: DeviceInfo): boolean => !!(d.settings && d.settings.device && d.settings.device.tsClient === 'app')
 const playlistsOf = (d: DeviceInfo): TvPlaylist[] => (d.settings && d.settings.tv_playlists) || []
 const syncs = (d: DeviceInfo) => !(d.settings && d.settings.device_sync === 'off')
 
@@ -75,7 +77,7 @@ export function Devices({ me, of, flash }: { me: string; of?: string; flash: (t:
                 <span class="dev__tags">
                   {d.kids ? <span class="dev__tag dev__tag--kids">детское {d.age ?? 12}+</span> : null}
                   {!syncs(d) ? <span class="dev__tag dev__tag--off">без синхронизации</span> : null}
-                  {ts ? <span class="dev__tag">свой TorrServer</span> : null}
+                  {ts ? <span class="dev__tag">свой TorrServer</span> : byApp(d) ? <span class="dev__tag">приложение TorrServe</span> : null}
                   {pls.length ? <span class="dev__tag">ТВ: {pls.length}</span> : null}
                 </span>
               </button>

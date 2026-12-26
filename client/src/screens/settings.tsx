@@ -24,6 +24,7 @@ const sideBgs: { label: string; value: 'dark' | 'glass' | 'blur' }[] = [{ label:
 const infoSides: { label: string; value: 'both' | 'left' }[] = [{ label: 'С обеих сторон', value: 'both' }, { label: 'Слева', value: 'left' }]
 import { trackersDot, useHealth } from '../health'
 import { openStart } from './start'
+import { byTorrServe } from '../torrserve'
 import { go, type SettingsSection } from '../router'
 import { enterModal } from '../nav'
 import { ActionRow, Button, Choice, Field, Measured, Modal, PinAsk, Placeholder, SecretInput, Spinner, SwitchMark, Toggle } from '../ui/parts'
@@ -270,7 +271,7 @@ function TorrServeOnBox({ current, use, pick, flash }: {
           ? 'Раздача открывается в приложении TorrServe, как в Lampa: его окно загрузки (сиды, скорость), выбор файла и плеер. KinoGo не помнит, где остановились'
           : 'KinoGo сам добавляет раздачу в TorrServer и запускает плеер: своё окно загрузки, точка продолжения, следующая серия'}
         onClick={() => pick('Клиент TorrServer', [{ label: 'Встроенный — KinoGo', value: 'inner' as const }, { label: 'Внешний — приложение TorrServe', value: 'app' as const }],
-          client, (v) => { settings.set({ tsClient: v }); setApp(boxApp()) })} />
+          client, (v) => { settings.set({ tsClient: v }); setApp(boxApp()); window.dispatchEvent(new Event('kg-health')) })} />
     ) : null}
     </>
   )
@@ -822,8 +823,8 @@ export function Settings({ section, active = true }: { section?: SettingsSection
               onClick={() => { if (inBrowser) go({ name: 'guide', at: 'torrserver' }) }} />
             <MyRent ask={setAsk} flash={flash} onDevice={!!dts.url} changed={async () => { setTs(await api.tsSettings()); torrReset(); await loadOwn() }} />
             <div class="params__title">Мой TorrServer — на всех моих устройствах</div>
-            <Param name="Адрес" value={ts.url || 'Не задан'} warn={!ts.url && !dts.url && !ts.rented}
-              descr={ts.rented ? 'Сейчас вместо него — арендованный, выше' : !ts.url ? 'Задайте адрес своего TorrServer (или найдите его ниже) — без него не посмотреть'
+            <Param name="Адрес" value={ts.url || 'Не задан'} warn={!ts.url && !dts.url && !ts.rented && !byTorrServe()}
+              descr={ts.rented ? 'Сейчас вместо него — арендованный, выше' : !ts.url && byTorrServe() ? 'На этой приставке не нужен: раздачи открывает приложение TorrServe' : !ts.url ? 'Задайте адрес своего TorrServer (или найдите его ниже) — без него не посмотреть'
                 : dts.url ? 'На этом устройстве — свой, ниже'
                 : (!own || (!own.version && !own.error) ? 'Проверяю…' : own.backup ? 'Не отвечает отсюда — работает запасной' : own.error ? 'Не отвечает отсюда: ' + own.error : 'Работает, ' + own.version) + (ts.default_url && ts.url !== ts.default_url ? ' · по умолчанию ' + ts.default_url : '')}
               onClick={() => setAsk({

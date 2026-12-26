@@ -18,6 +18,16 @@ export const filterNames: [Filter, string][] = [
 ]
 export const sortNames: [Sort, string][] = [['seen', 'По входу'], ['created', 'По регистрации'], ['name', 'По имени']]
 
+// ownServer: what a user's devices watch by, in words, when they have something of their own: an address, or the
+// TorrServe app on the box ("" — none has)
+export function ownServer(mine: { url: string; app: boolean }[]): string {
+  const urls = mine.filter((d) => d.url)
+  const apps = mine.filter((d) => !d.url && d.app).length
+  const app = !apps ? '' : mine.length === 1 ? 'приложение TorrServe на устройстве' : `приложение TorrServe на устройствах: ${apps} из ${mine.length}`
+  const own = !urls.length ? '' : mine.length === 1 ? 'свой на устройстве, ' + urls[0].url : `свой на устройствах: ${urls.length} из ${mine.length}`
+  return [own, app].filter(Boolean).join(', ')
+}
+
 // passes: the user is one of the filter's. Never seen (or logged out everywhere): away counts from the registration
 export function passes(f: Filter, u: UserEntry, k: Known, now: number): boolean {
   switch (f) {

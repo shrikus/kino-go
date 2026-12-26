@@ -8,8 +8,8 @@ import type { Watched } from '../store'
 import { Button, Field, Modal, SecretInput, Spinner, SwitchMark, Toggle } from '../ui/parts'
 import { Avatar, AvatarPicker } from '../ui/avatar'
 import { Pager, usePages } from '../ui/pager'
-import { filterNames, passes, pick, sortNames, type Filter, type Known, type Sort } from '../userlist'
-import { ago, Devices, tsOf as tsOfDevice } from './devices'
+import { filterNames, ownServer, passes, pick, sortNames, type Filter, type Known, type Sort } from '../userlist'
+import { ago, byApp, Devices, tsOf as tsOfDevice } from './devices'
 
 type Edit = { kind: 'add' | 'pin' | 'hosts' } | { kind: 'rename' | 'password' | 'remove' | 'role' | 'kids'; user: UserEntry }
 
@@ -95,10 +95,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
 
   // ownTs: a user's devices with a TorrServer of their own, in words ("" — none): it is enough to watch on those
   const ownTs = (name: string) => {
-    const mine = devs.filter((d) => (d.users || []).includes(name))
-    const urls = mine.map((d) => tsOfDevice(d)).filter(Boolean)
-    if (!urls.length) return ''
-    return mine.length === 1 ? 'свой на устройстве, ' + urls[0] : `свой на устройствах: ${urls.length} из ${mine.length}`
+    return ownServer(devs.filter((d) => (d.users || []).includes(name)).map((d) => ({ url: tsOfDevice(d), app: byApp(d) })))
   }
 
   const known = (name: string): Known & { tgName?: string } => {
