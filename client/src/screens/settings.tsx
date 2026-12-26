@@ -1087,7 +1087,9 @@ export function Settings({ section, active = true }: { section?: SettingsSection
           <Param name="Сменить пользователя"
             descr={kidsLocked ? 'Нужен родительский PIN' : home ? 'Дома — без пароля' : 'Кто уже входил на этом устройстве — без пароля, другой — с паролем'}
             onClick={() => (auth.accounts.length > 1 || !home ? setWho(true) : setAsk({ kind: 'login' }))} />
-          {!auth.user.guest && !kidsLocked ? <Param name="Сменить пароль" onClick={() => setAsk({ kind: 'password' })} /> : null}
+          {!auth.user.guest && !kidsLocked ? <Param name={auth.user.no_pass ? 'Задать пароль' : 'Сменить пароль'}
+            descr={auth.user.no_pass ? 'Вы входили через Telegram, своего пароля ещё нет. С ним можно войти на новом устройстве и без Telegram' : undefined}
+            onClick={() => setAsk({ kind: 'password' })} /> : null}
           {!home && !kidsLocked ? (
             <Param name="Выйти на этом устройстве" descr={auth.accounts.length > 1 ? 'Останутся другие, кто входил здесь' : ''}
               onClick={() => settle().then(() => api.authLogout()).then(() => location.reload(), (e) => flash(String(e.message || e)))} />
@@ -1249,10 +1251,10 @@ export function Settings({ section, active = true }: { section?: SettingsSection
         }} />
       ) : null}
       {ask && (ask.kind === 'password' || ask.kind === 'login') ? (
-        <PasswordAsk mode={ask.kind} onClose={(ok) => {
+        <PasswordAsk mode={ask.kind} first={ask.kind === 'password' && !!auth?.user?.no_pass} name={auth?.user?.name} onClose={(ok) => {
           setAsk(null)
           if (ok && ask.kind === 'login') location.reload() // another user: their own state comes in
-          else if (ok) flash('Пароль сменён')
+          else if (ok) { flash('Пароль сохранён'); api.auth().then(setAuth, () => {}) }
         }} />
       ) : null}
     </div>
@@ -1343,14 +1345,16 @@ function MasterAsk({ ask, onClose }: { ask: Extract<Ask, { kind: 'master' }>; on
 }
 
 // PasswordAsk: change one's own password, or log in as another user on this device
-function PasswordAsk({ mode, onClose }: { mode: 'password' | 'login'; onClose: (ok: boolean) => void }) {
+// first: they have no password yet (came by Telegram) — the new one is typed twice, no old one asked for
+function PasswordAsk({ mode, first, name, onClose }: { mode: 'password' | 'login'; first?: boolean; name?: string; onClose: (ok: boolean) => void }) {
   const [a, setA] = useState('')
   const [b, setB] = useState('')
   const [error, setError] = useState('')
   const change = mode === 'password'
   const save = async () => {
+    if (first && a !== b) return setError('Пароли не совпадают')
     try {
-      if (change) await api.authPassword(a, b)
+      if (change) await api.authPassword(first ? '' : a, b)
       else {
         await settle()
         await api.authLogin(a.trim(), b)
@@ -1364,20 +1368,21 @@ function PasswordAsk({ mode, onClose }: { mode: 'password' | 'login'; onClose: (
   }
   const enter = (e: KeyboardEvent) => { if (e.key === 'Enter') save() }
   return (
-    <Modal settings title={change ? 'Сменить пароль' : 'Войти другим пользователем'} onClose={() => onClose(false)}>
-      <Field label={change ? 'Текущий пароль' : 'Имя'}>
+    <Modal settings title={first ? 'Задать пароль' : change ? 'Сменить пароль' : 'Войти другим пользователем'} onClose={() => onClose(false)}>
+      {first ? <div class="muted">Имя для входа: <b>{name}</b>. Запомните его вместе с паролем.</div> : null}
+      <Field label={first ? 'Новый пароль' : change ? 'Текущий пароль' : 'Имя'} hint={first ? 'От 6 символов' : undefined}>
         {change
         ? <SecretInput class="search__input settings__input" data-f data-autofocus value={a}
             onInput={(e) => setA((e.target as HTMLInputElement).value)} onKeyDown={enter} />
         : <input class="search__input settings__input" type="text" data-f data-autofocus spellcheck={false}
             value={a} onInput={(e) => setA((e.target as HTMLInputElement).value)} onKeyDown={enter} />}
       </Field>
-      <Field label={change ? 'Новый пароль' : 'Пароль'} hint={change ? 'От 6 символов' : undefined}>
+      <Field label={first ? 'Ещё раз' : change ? 'Новый пароль' : 'Пароль'} hint={change && !first ? 'От 6 символов' : undefined}>
         <SecretInput class="search__input settings__input" data-f value={b} onInput={(e) => setB((e.target as HTMLInputElement).value)} onKeyDown={enter} />
       </Field>
       {error ? <div class="error">{error}</div> : null}
       <div class="settings__buttons">
-        <Button primary onClick={save}>{change ? 'Сменить' : 'Войти'}</Button>
+        <Button primary onClick={save}>{first ? 'Сохранить' : change ? 'Сменить' : 'Войти'}</Button>
         <Button onClick={() => onClose(false)}>Отмена</Button>
       </div>
     </Modal>

@@ -147,6 +147,7 @@ const testToken = "123:secret-token"
 
 // fakeAccounts: users in a map; a device is the cookie "dev"; a login is noted
 type fakeAccounts struct {
+	noPass []string      // NoPassword was asked for
 	slow   time.Duration // Create takes so long: races show
 	made   int           // users Create made
 	mu     sync.Mutex
@@ -193,6 +194,12 @@ func (a *fakeAccounts) Discard(ctx context.Context, name string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	delete(a.users, name)
+	return nil
+}
+func (a *fakeAccounts) NoPassword(ctx context.Context, name string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.noPass = append(a.noPass, name)
 	return nil
 }
 func (a *fakeAccounts) DeviceName(r *http.Request) string                     { return "Chrome · Windows" }
@@ -671,6 +678,20 @@ func TestFrozenBot(t *testing.T) {
 	w.m.commands(context.Background(), w.api)
 	if a := check(true, false); a["error"] != "" {
 		t.Fatalf("still said: %v", a["error"])
+	}
+}
+
+// Those made by the bot before may set a password; one who linked an account they had, or an admin, may not. Once.
+func TestNoPasswords(t *testing.T) {
+	w := newWorld(t)
+	at := time.Now().Unix() - 1000
+	w.acc.users = map[string]core.Account{"made": {Name: "made", Created: at}, "had": {Name: "had", Created: at - 500},
+		"boss": {Name: "boss", Admin: true, Created: at}, "alone": {Name: "alone", Created: at}}
+	w.m.links = map[string]*link{"made": {User: "made", At: at + 1}, "had": {User: "had", At: at}, "boss": {User: "boss", At: at}}
+	w.m.noPasswords(context.Background())
+	w.m.noPasswords(context.Background())
+	if len(w.acc.noPass) != 1 || w.acc.noPass[0] != "made" {
+		t.Fatal(w.acc.noPass)
 	}
 }
 

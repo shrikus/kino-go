@@ -116,6 +116,55 @@ func TestSignup(t *testing.T) {
 	}
 }
 
+// An account a module made has a password nobody knows: its first is set without the old one, by a session of its own;
+// after that the old one is asked for as usual. The other devices stay logged in.
+func TestFirstPassword(t *testing.T) {
+	a, h := testAuth(t)
+	const nginx, outside, home = "192.168.1.2", "203.0.113.7", "192.168.1.50"
+	call(h, "POST", "/api/auth/setup", `{"name":"boss","password":"secret-1"}`, nginx, home, nil)
+	x := &Accounts{a}
+	name, err := x.Create(context.Background(), "ann")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enter := func() []*http.Cookie {
+		w := httptest.NewRecorder()
+		if err := x.Login(w, httptest.NewRequest("POST", "/", nil), name, "test"); err != nil {
+			t.Fatal(err)
+		}
+		return w.Result().Cookies()
+	}
+	tv, phone := enter(), enter()
+	state := func(c []*http.Cookie) bool {
+		return strings.Contains(call(h, "GET", "/api/auth", "", nginx, outside, c).Body.String(), `"no_pass":true`)
+	}
+	set := func(body string, c []*http.Cookie) int {
+		return call(h, "POST", "/api/auth/password", body, nginx, outside, c).Code
+	}
+	if !state(phone) {
+		t.Fatal("not told that there is no password")
+	}
+	if c := set(`{"new":"short"}`, phone); c != 400 {
+		t.Fatalf("short: %d", c)
+	}
+	if c := set(`{"new":"secret-22"}`, phone); c != 200 {
+		t.Fatalf("the first: %d", c)
+	}
+	if state(phone) || !strings.Contains(call(h, "GET", "/m/x/who", "", nginx, outside, tv).Body.String(), "who:ann") {
+		t.Fatal("still no password, or the TV is logged out")
+	}
+	if w := call(h, "POST", "/api/auth/login", `{"name":"ann","password":"secret-22"}`, nginx, outside, nil); w.Code != 200 {
+		t.Fatalf("login: %d", w.Code)
+	}
+	if c := set(`{"new":"secret-33"}`, phone); c != 403 {
+		t.Fatalf("the second without the old one: %d", c)
+	}
+	// an admin is never let to
+	if x.NoPassword(context.Background(), "boss"); a.user("boss").NoPass {
+		t.Fatal("an admin")
+	}
+}
+
 func TestPasswordHash(t *testing.T) {
 	h, err := hashPassword("secret-1")
 	if err != nil {

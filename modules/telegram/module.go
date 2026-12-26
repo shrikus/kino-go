@@ -77,6 +77,7 @@ type accounts interface {
 	Device(w http.ResponseWriter, r *http.Request) string
 	DeviceOf(r *http.Request) string
 	DeviceName(r *http.Request) string
+	NoPassword(ctx context.Context, name string) error
 }
 
 // link: a user's Telegram
@@ -169,6 +170,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	m.http = &http.Client{Timeout: 45 * time.Second}
 	m.ctx = ctx
 	m.load(ctx)
+	m.noPasswords(ctx)
 	core.OnUserRenamed(m.renamed)
 	core.OnUserRemoved(m.removed)
 	m.routes(h.HTTP())
@@ -256,6 +258,33 @@ func (m *Module) load(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// noPasswords, once: the users made here before the core kept that their password is one nobody knows. One linked the
+// moment they were made was made by approve; anybody else had an account first
+func (m *Module) noPasswords(ctx context.Context) {
+	const key = "nopass"
+	if _, ok, err := m.store.KV(ctx, key); ok || err != nil || len(m.acc.List()) == 0 {
+		return
+	}
+	m.mu.Lock()
+	made := []string{}
+	for user, l := range m.links {
+		if u, ok := m.acc.Get(user); ok && !u.Admin && u.Created > 0 && l.At >= u.Created && l.At-u.Created <= 5 {
+			made = append(made, user)
+		}
+	}
+	m.mu.Unlock()
+	for _, u := range made {
+		if err := m.acc.NoPassword(ctx, u); err != nil {
+			m.log.Error("telegram: no password", "user", u, "err", err)
+			return // the rest at the next start
+		}
+	}
+	if err := m.store.SetKV(ctx, key, []byte("1")); err != nil {
+		m.log.Error("telegram: store", "key", key, "err", err)
+	}
+	m.log.Info("telegram: users who may set their first password", "n", len(made))
 }
 
 func idKey(id int64) string { return strconv.FormatInt(id, 10) }

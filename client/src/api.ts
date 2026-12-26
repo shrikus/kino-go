@@ -601,7 +601,7 @@ export interface AuthState {
   guest: boolean // the guest login is on
   signup?: boolean // anybody may make an account: a name and a password
   accounts: string[] // the users logged in on this device: switching needs no password
-  user?: { name: string; admin: boolean; key: string /* "" when let in by the home pass (no session of their own) */; guest: boolean; avatar?: string; kids?: boolean; age?: number; kids_device?: boolean /* kids because the device is a children's one */ } // who this device is now
+  user?: { name: string; admin: boolean; key: string /* "" when let in by the home pass (no session of their own) */; guest: boolean; no_pass?: boolean /* came by Telegram, never had a password: sets the first without the old one */; avatar?: string; kids?: boolean; age?: number; kids_device?: boolean /* kids because the device is a children's one */ } // who this device is now
   pin?: boolean // the parents' PIN is set (leaving a children's profile takes it)
   avatars?: Record<string, string> // the pictures of the users above ("style:seed")
 }

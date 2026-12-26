@@ -22,12 +22,15 @@ func (h *Host) Accounts() *Accounts { return &Accounts{h.app.auth} }
 
 // Account: a user as a module sees them
 type Account struct {
-	Name  string
-	Admin bool
-	Kids  bool
+	Name    string
+	Admin   bool
+	Kids    bool
+	Created int64 // when, Unix seconds
 }
 
-func account(u *User) Account { return Account{Name: u.Name, Admin: u.Admin, Kids: u.Kids} }
+func account(u *User) Account {
+	return Account{Name: u.Name, Admin: u.Admin, Kids: u.Kids, Created: u.Created}
+}
 
 // Get: the user named so (ok false: none)
 func (x *Accounts) Get(name string) (Account, bool) {
@@ -74,9 +77,18 @@ func (x *Accounts) Create(ctx context.Context, wanted string) (string, error) {
 		x.a.made[name] = u.Key
 		x.a.mu.Unlock()
 		x.a.log.Info("auth: user added", "user", name, "by", "module")
+		if err := x.NoPassword(ctx, name); err != nil {
+			x.a.log.Warn("auth: the first password will ask for the old one", "user", name, "err", err)
+		}
 		return name, nil
 	}
 	return "", fmt.Errorf("нет свободного имени для %q", wanted)
+}
+
+// NoPassword: the user's password is one nobody knows — they may set their first without it (not an admin: the rights
+// are too much for a session alone)
+func (x *Accounts) NoPassword(ctx context.Context, name string) error {
+	return x.a.changeUser(ctx, name, func(u *User) error { u.NoPass = !u.Admin; return nil })
 }
 
 // nameFrom: wanted as a user name — the letters, digits, «.», «-», «_» it has, spaces as «_», at most maxName bytes

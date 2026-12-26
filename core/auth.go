@@ -37,7 +37,8 @@ package core
 //	POST /api/auth/signup    {"name", "password"}  an account of one's own (when an admin switched it on), a regular
 //	                          user; logs in
 //	POST /api/auth/logout
-//	POST /api/auth/password  {"old", "new"}  the user's own
+//	POST /api/auth/password  {"old", "new"}  the user's own ("old" not asked of one who never had a password: "no_pass"
+//	                          in the state's user)
 //	POST /api/auth/lan       {"trusted"}     (admin) let the home network in without a password
 //	(users.go: /api/users for admins, /api/me for everybody's own data)
 
@@ -87,6 +88,7 @@ type User struct {
 	Admin   bool   `json:"admin"`
 	Key     string `json:"key"` // /dl links' key (made by the server)
 	Created int64  `json:"created"`
+	NoPass  bool   `json:"no_pass,omitempty"`  // the password is a random one nobody knows (Accounts.Create): they set the first without it
 	Avatar  string `json:"avatar,omitempty"`   // the picture: "style:seed", drawn by the client
 	Kids    bool   `json:"kids,omitempty"`     // a children's profile: kids' catalogue only, leaving it takes the parents' PIN
 	KidsAge int    `json:"kids_age,omitempty"` // a children's profile's age limit: 0, 6, 12 or 16 (none set: 12)
@@ -1397,6 +1399,9 @@ func (a *Auth) routes(mux *http.ServeMux) {
 			}
 			out["user"] = map[string]any{"name": v.Name, "admin": v.Admin, "key": key, "guest": v.Guest, "avatar": avatar, "kids": v.Kids, "age": v.Age,
 				"kids_device": v.KidsDevice}
+			if a.firstPassword(r, v) {
+				out["user"].(map[string]any)["no_pass"] = true
+			}
 			out["pin"] = a.pinSet(r.Context())
 			out["avatars"] = a.avatars(append(accounts, v.Name))
 		}
@@ -1596,6 +1601,18 @@ func (a *Auth) routes(mux *http.ServeMux) {
 			WriteJSON(w, 403, map[string]string{"error": "у гостя нет пароля"})
 			return
 		}
+		if a.firstPassword(r, v) {
+			// nothing was let in by the password there was: the sessions stay
+			ctx, stop := kept(r.Context())
+			defer stop()
+			if err := a.setPassword(ctx, v.Name, req.New); err != nil {
+				WriteJSON(w, 500, map[string]string{"error": err.Error()})
+				return
+			}
+			a.log.Info("auth: the first password set", "user", v.Name, "ip", ip)
+			WriteJSON(w, 200, map[string]any{})
+			return
+		}
 		if !a.attempt(ip) {
 			WriteJSON(w, 429, map[string]string{"error": "слишком много попыток, подождите 15 минут"})
 			return
@@ -1690,13 +1707,20 @@ func (a *Auth) routes(mux *http.ServeMux) {
 // errSessionsLeft: a password is changed, but sessions of before may be alive
 const errSessionsLeft = "пароль изменён, но не все прежние входы завершены — смените его ещё раз"
 
+// firstPassword: v may set a password without the old one — nobody knows it, and the request comes with a session of
+// their own, not by the home network's pass, not from a children's profile
+func (a *Auth) firstPassword(r *http.Request, v Viewer) bool {
+	u := a.sessionUser(r)
+	return u != nil && u.Name == v.Name && u.NoPass && !v.Guest && !v.Kids
+}
+
 func (a *Auth) setPassword(ctx context.Context, name, pw string) error {
 	h, err := hashPassword(pw)
 	if err != nil {
 		return err
 	}
 	return a.changeUser(ctx, name, func(u *User) error {
-		u.Hash = h
+		u.Hash, u.NoPass = h, false
 		u.Key = newKey() // the /dl links' key too: one read with a stolen session dies with the old password
 		return nil
 	})
