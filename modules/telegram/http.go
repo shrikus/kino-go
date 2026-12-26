@@ -55,13 +55,21 @@ func (m *Module) handleState(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	auto := m.set.Auto
 	m.mu.Unlock()
-	core.WriteJSON(w, 200, map[string]any{"on": on, "bot": bot, "auto": auto})
+	core.WriteJSON(w, 200, map[string]any{"on": on, "bot": bot, "auto": auto, "down": m.down()})
+}
+
+// offWord: why there is no link to the bot — word, or that it does not work for now
+func (m *Module) offWord(word string) string {
+	if m.down() {
+		return "Telegram временно не работает, попробуйте позже"
+	}
+	return word
 }
 
 // handleLoginLink: a login link for the asking device
 func (m *Module) handleLoginLink(w http.ResponseWriter, r *http.Request) {
 	if on, _ := m.on(); !on {
-		fail(w, 404, "вход через Telegram выключен")
+		fail(w, 404, m.offWord("вход через Telegram выключен"))
 		return
 	}
 	ip := core.ClientIP(r)
@@ -138,7 +146,7 @@ func viewTG(u tgUser) tgView {
 func (m *Module) handleMe(w http.ResponseWriter, r *http.Request) {
 	v, _ := core.ViewerOf(r.Context())
 	on, bot := m.on()
-	out := map[string]any{"on": on, "bot": bot, "linked": nil}
+	out := map[string]any{"on": on, "bot": bot, "down": m.down(), "linked": nil}
 	m.mu.Lock()
 	if l := m.links[v.Name]; l != nil && !v.Guest {
 		out["linked"] = viewTG(l.TG)
@@ -153,7 +161,7 @@ func (m *Module) handleLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if on, _ := m.on(); !on {
-		fail(w, 404, "бот Telegram не настроен")
+		fail(w, 404, m.offWord("бот Telegram не настроен"))
 		return
 	}
 	c, x := m.newCode("link", m.acc.Device(w, r), m.acc.DeviceName(r), core.ClientIP(r), v.Name, false)

@@ -124,6 +124,9 @@ func (b *botAPI) call(ctx context.Context, method string, in, out any) error {
 		if r.Code == http.StatusBadRequest || r.Code == http.StatusForbidden {
 			err.cause = ErrRefused
 		}
+		if r.Code == http.StatusUnauthorized {
+			err.cause = errToken
+		}
 		return err
 	}
 	if out != nil {
@@ -134,6 +137,9 @@ func (b *botAPI) call(ctx context.Context, method string, in, out any) error {
 
 // ErrRefused: Telegram said no, and will again (the person blocked the bot, there is no such chat): not worth a retry
 var ErrRefused = errors.New("telegram refused")
+
+// errToken: Telegram knows no such bot any more: it was banned or deleted, or its token was changed
+var errToken = errors.New("telegram: the token is not accepted")
 
 // clean: err without the token (a URL error holds the whole address) — every error, a cancelled call's too; what it
 // was is still told by errors.Is (context.Canceled, context.DeadlineExceeded), its text no longer holds the token
@@ -153,7 +159,7 @@ func (b *botAPI) clean(err error) error {
 	return x
 }
 
-// cleaned: an error with the token taken out; it unwraps to the context's error or ErrRefused only, never to what held the token
+// cleaned: an error with the token taken out; it unwraps to the context's error, ErrRefused or errToken only, never to what held the token
 type cleaned struct {
 	text  string
 	cause error

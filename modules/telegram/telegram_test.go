@@ -30,6 +30,7 @@ type fakeBot struct {
 	next    int64
 	calls   []map[string]any // the payment methods called, with "method"
 	menus   []int            // how many commands each setMyCommands had
+	banned  bool             // Telegram takes the token no more
 	onSend  func()           // called at a sendMessage, before it is answered
 }
 
@@ -44,8 +45,11 @@ type sent struct {
 func (f *fakeBot) serve(t *testing.T) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		method := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
-		if !strings.HasPrefix(r.URL.Path, "/bot"+testToken+"/") {
-			json.NewEncoder(w).Encode(map[string]any{"ok": false, "description": "Unauthorized"})
+		f.mu.Lock()
+		banned := f.banned
+		f.mu.Unlock()
+		if banned || !strings.HasPrefix(r.URL.Path, "/bot"+testToken+"/") {
+			json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 401, "description": "Unauthorized"})
 			return
 		}
 		var in map[string]any
@@ -591,6 +595,48 @@ func TestAdminSettings(t *testing.T) {
 	if out["bot"] != "test_kino_bot" {
 		t.Fatalf("on again: %v", out)
 	}
+}
+
+// a bot Telegram takes no more (banned) is off, and said to be down; it is back when Telegram takes it again
+func TestBannedBot(t *testing.T) {
+	w := newWorld(t)
+	was := live.Swap(w.m)
+	t.Cleanup(func() { live.Store(was) })
+	state := func() (any, any) {
+		st := decode(t, w.do("GET", "/api/auth/telegram", "", "x", core.Viewer{}))
+		return st["on"], st["down"]
+	}
+	until := func(on, down bool) {
+		t.Helper()
+		end := time.Now().Add(15 * time.Second)
+		for {
+			a, b := state()
+			if a == on && b == down {
+				return
+			}
+			if time.Now().After(end) {
+				t.Fatalf("on %v, down %v; want %v, %v", a, b, on, down)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	until(true, false)
+	ban := func(v bool) {
+		w.bot.mu.Lock()
+		defer w.bot.mu.Unlock()
+		w.bot.banned = v
+	}
+	ban(true)
+	until(false, true)
+	rec := w.do("POST", "/api/auth/telegram", "", "x", core.Viewer{})
+	if rec.Code != 404 || !strings.Contains(rec.Body.String(), "временно") {
+		t.Fatalf("a link of a banned bot: %d %s", rec.Code, rec.Body.String())
+	}
+	if On() || Bot() != "" {
+		t.Fatal("a banned bot is still offered for payments and support")
+	}
+	ban(false)
+	until(true, false)
 }
 
 func TestNoTokenInErrors(t *testing.T) {

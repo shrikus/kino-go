@@ -9,15 +9,16 @@
 // The bot is the owner's: made in @BotFather, its token given in Settings → Администрирование → Telegram-бот (or the config) and kept on the
 // server. It asks Telegram for its updates (long polling: a server at home has no address Telegram could call).
 //
-//	GET  /api/auth/telegram            {"on", "bot", "auto"}  the login screen: the bot is on; new people are
-//	                                   let in without an admin (open)
+//	GET  /api/auth/telegram            {"on", "bot", "auto", "down"}  the login screen: the bot is on; new people
+//	                                   are let in without an admin; down: it is set up, but Telegram takes its token
+//	                                   no more (banned, deleted) (open)
 //	POST /api/auth/telegram            {"pin"?} -> {"token", "url", "check", "expires"}  a login link for this device
 //	                                   (open; from a children's profile: the parents' PIN); 10 per address, 500 in
 //	                                   all (the oldest goes); check: 4 digits the bot's question repeats
 //	GET  /api/auth/telegram/{token}    {"state": "wait" | "pending" | "confirm" | "rejected" | "denied" | "ok" |
 //	                                   "gone"}  confirm: the bot asked the person; denied: they said «Это не я»; on
 //	                                   "ok" the device is logged in
-//	GET  /m/telegram/me                {"on", "bot", "linked": {"id", "username", "name"} | null}
+//	GET  /m/telegram/me                {"on", "bot", "down", "linked": {"id", "username", "name"} | null}
 //	POST /m/telegram/link              -> {"token", "url", "check", "expires"}  a link to bind one's Telegram (not a
 //	                                   guest, not a children's profile); bound on the person's «Да, это я»
 //	GET  /m/telegram/link/{token}      {"state": "wait" | "confirm" | "ok" | "denied" | "taken" | "gone"}
@@ -37,6 +38,7 @@ package telegram
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -134,6 +136,7 @@ type Module struct {
 	set      settings
 	bot      string // the bot's @username (getMe), "" — none yet
 	botErr   string // why the bot is not working
+	dead     bool   // Telegram takes the bot's token no more (errToken): the bot is off until it does again
 	api      *botAPI
 	stop     context.CancelFunc
 	links    map[string]*link // by user
@@ -342,11 +345,19 @@ func (m *Module) removed(ctx context.Context, user string) {
 	m.persist(ctx, []string{user}, []string{pre}, nil)
 }
 
-// on: the bot works (switched on, a token, Telegram knows it)
+// on: the bot works (switched on, a token, Telegram knows it and still does)
 func (m *Module) on() (bool, string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.set.Enabled && m.set.Token != "" && m.bot != "", m.bot
+	return m.set.Enabled && m.set.Token != "" && m.bot != "" && !m.dead, m.bot
+}
+
+// down: the bot is set up and switched on, but Telegram takes its token no more. A network failure is not that: the
+// bot is as it was
+func (m *Module) down() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.set.Enabled && m.set.Token != "" && m.dead
 }
 
 // apply (re)starts the bot as the settings say: the old poller stops, a new one starts when on with a token
@@ -356,7 +367,7 @@ func (m *Module) apply() {
 		m.stop()
 		m.stop = nil
 	}
-	m.bot, m.botErr, m.api = "", "", nil
+	m.bot, m.botErr, m.dead, m.api = "", "", false, nil
 	set := m.set
 	if !set.Enabled || set.Token == "" {
 		m.mu.Unlock()
@@ -469,6 +480,10 @@ func (m *Module) poll(ctx context.Context, api *botAPI) {
 		m.mu.Lock()
 		if m.api == api {
 			m.botErr = err.Error()
+			if errors.Is(err, errToken) {
+				m.dead = true
+				m.botErr = "Telegram не принимает токен бота: бот заблокирован, удалён или токен сменён (" + m.botErr + ")"
+			}
 		}
 		m.mu.Unlock()
 		m.log.Warn("telegram: bot", "err", err, "retry", wait)
@@ -488,7 +503,7 @@ func (m *Module) poll(ctx context.Context, api *botAPI) {
 		if err == nil {
 			m.mu.Lock()
 			if m.api == api {
-				m.bot, m.botErr = me.Username, ""
+				m.bot, m.botErr, m.dead = me.Username, "", false
 			}
 			m.mu.Unlock()
 			m.log.Info("telegram: bot on", "bot", "@"+me.Username)
@@ -520,7 +535,7 @@ func (m *Module) poll(ctx context.Context, api *botAPI) {
 		wait = 5 * time.Second
 		m.mu.Lock()
 		if m.api == api {
-			m.botErr = ""
+			m.botErr, m.dead = "", false
 		}
 		m.mu.Unlock()
 		was := offset

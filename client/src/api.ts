@@ -710,10 +710,10 @@ export const api = {
   pairStart: (pin?: string) => post<{ code: string; token: string; expires: number }>('/api/auth/pair', pin ? { pin } : {}),
   pairPoll: (token: string) => get<{ state: 'wait' | 'ok' | 'gone' }>('/api/auth/pair/' + token, false),
   // Telegram (modules/telegram): the login through the server's own bot, a user's link, the admin's part
-  tgState: () => get<{ on: boolean; bot: string; auto?: boolean }>('/api/auth/telegram', false),
+  tgState: () => get<{ on: boolean; bot: string; auto?: boolean; down?: boolean /* set up, but Telegram takes its token no more */ }>('/api/auth/telegram', false),
   tgLoginStart: (pin?: string) => post<TgCode>('/api/auth/telegram', pin ? { pin } : {}),
   tgLoginPoll: (token: string) => get<{ state: TgState }>('/api/auth/telegram/' + token, false),
-  tgMe: () => get<{ on: boolean; bot: string; linked: TgPerson | null }>('/m/telegram/me', false),
+  tgMe: () => get<{ on: boolean; bot: string; down?: boolean; linked: TgPerson | null }>('/m/telegram/me', false),
   tgLinkStart: () => post<TgCode>('/m/telegram/link', {}),
   tgLinkPoll: (token: string) => get<{ state: TgState }>('/m/telegram/link/' + token, false),
   tgUnlink: () => post<{}>('/m/telegram/unlink', {}),

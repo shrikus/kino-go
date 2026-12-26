@@ -2132,7 +2132,7 @@ function AnalyticsSettings({ flash, ask }: { flash: (s: string) => void; ask: (a
 // part: 'me' — the personal link (Настройки → Telegram); 'bot' — the bot and who is linked, 'requests' — the
 // requests (both an admin's: Администрирование → Telegram-бот / Пользователи)
 function TelegramSettings({ flash, ask, admin, part }: { flash: (s: string) => void; ask: (a: Ask) => void; admin: boolean; part: 'me' | 'bot' | 'requests' }) {
-  const [me, setMe] = useState<{ on: boolean; bot: string; linked: TgPerson | null } | null>(null)
+  const [me, setMe] = useState<{ on: boolean; bot: string; down?: boolean; linked: TgPerson | null } | null>(null)
   const [a, setA] = useState<TgAdmin | null>(null)
   const [linking, setLinking] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -2175,7 +2175,10 @@ function TelegramSettings({ flash, ask, admin, part }: { flash: (s: string) => v
     <>
       {part === 'me' && me ? <div class="params">
         <div class="params__title">Мой Telegram</div>
-        {!me.on ? (
+        {me.down ? (
+          <div class="uadmin__hint muted">Бот сервера временно не работает: войти или привязать Telegram пока нельзя.{me.linked ? ' Ваша привязка сохранена.' : ''}
+            {admin ? ' Причина: Администрирование → Telegram-бот.' : ''}</div>
+        ) : !me.on ? (
           <div class="uadmin__hint muted">{admin ? 'Бот ещё не настроен — Администрирование → Telegram-бот.' : 'Бот на этом сервере не настроен.'}</div>
         ) : me.linked ? (
           <>
