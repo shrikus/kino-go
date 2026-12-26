@@ -26,10 +26,11 @@ type Account struct {
 	Admin   bool
 	Kids    bool
 	Created int64 // when, Unix seconds
+	NoPass  bool  // no password of their own yet: one nobody knows
 }
 
 func account(u *User) Account {
-	return Account{Name: u.Name, Admin: u.Admin, Kids: u.Kids, Created: u.Created}
+	return Account{Name: u.Name, Admin: u.Admin, Kids: u.Kids, Created: u.Created, NoPass: u.NoPass}
 }
 
 // Get: the user named so (ok false: none)

@@ -18,7 +18,7 @@
 //	GET  /api/auth/telegram/{token}    {"state": "wait" | "pending" | "confirm" | "rejected" | "denied" | "ok" |
 //	                                   "gone"}  confirm: the bot asked the person; denied: they said «Это не я»; on
 //	                                   "ok" the device is logged in
-//	GET  /m/telegram/me                {"on", "bot", "down", "linked": {"id", "username", "name"} | null}
+//	GET  /m/telegram/me                {"on", "bot", "down", "linked": {"id", "username", "name"} | null, "no_pass"}
 //	POST /m/telegram/link              -> {"token", "url", "check", "expires"}  a link to bind one's Telegram (not a
 //	                                   guest, not a children's profile); bound on the person's «Да, это я»
 //	GET  /m/telegram/link/{token}      {"state": "wait" | "confirm" | "ok" | "denied" | "taken" | "gone"}

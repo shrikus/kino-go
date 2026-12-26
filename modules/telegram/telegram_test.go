@@ -1385,3 +1385,21 @@ func TestLanes(t *testing.T) {
 		t.Fatal("at once:", m)
 	}
 }
+
+// Telegram is the only way in of one with no password of their own: they unlink it after setting one.
+func TestUnlinkNeedsPassword(t *testing.T) {
+	w := newWorld(t)
+	w.acc.users["ann"] = core.Account{Name: "ann", NoPass: true}
+	w.m.links["ann"], w.m.byTG[501] = &link{User: "ann", TG: tgUser{ID: 501}}, "ann"
+	ann := core.Viewer{Name: "ann"}
+	if r := w.do("POST", "/m/telegram/unlink", "{}", "a", ann); r.Code != 409 || w.m.links["ann"] == nil {
+		t.Fatalf("unlinked with no password: %d %s", r.Code, r.Body)
+	}
+	if r := w.do("GET", "/m/telegram/me", "", "a", ann); !strings.Contains(r.Body.String(), `"no_pass":true`) {
+		t.Fatalf("me: %s", r.Body)
+	}
+	w.acc.users["ann"] = core.Account{Name: "ann"}
+	if r := w.do("POST", "/m/telegram/unlink", "{}", "a", ann); r.Code != 200 || w.m.links["ann"] != nil {
+		t.Fatalf("not unlinked with a password: %d", r.Code)
+	}
+}

@@ -147,6 +147,9 @@ func (m *Module) handleMe(w http.ResponseWriter, r *http.Request) {
 	v, _ := core.ViewerOf(r.Context())
 	on, bot := m.on()
 	out := map[string]any{"on": on, "bot": bot, "down": m.down(), "linked": nil}
+	if u, ok := m.acc.Get(v.Name); ok && u.NoPass {
+		out["no_pass"] = true // unlinking asks for a password first
+	}
 	m.mu.Lock()
 	if l := m.links[v.Name]; l != nil && !v.Guest {
 		out["linked"] = viewTG(l.TG)
@@ -191,6 +194,11 @@ func (m *Module) handleLinkPoll(w http.ResponseWriter, r *http.Request) {
 func (m *Module) handleUnlink(w http.ResponseWriter, r *http.Request) {
 	v, ok := fullUser(w, r)
 	if !ok {
+		return
+	}
+	// Telegram is their only way in: without it, and with a password nobody knows, no new device would let them in
+	if u, ok := m.acc.Get(v.Name); ok && u.NoPass {
+		core.WriteJSON(w, http.StatusConflict, map[string]string{"error": "сначала задайте пароль: Настройки → Профиль. Иначе на новом устройстве войти будет нечем"})
 		return
 	}
 	m.mu.Lock()

@@ -2168,7 +2168,7 @@ function TgLinked({ linked, who }: { linked: TgAdmin['linked']; who: (p: TgPerso
 // part: 'me' — the personal link (Настройки → Telegram); 'bot' — the bot and who is linked, 'requests' — the
 // requests (both an admin's: Администрирование → Telegram-бот / Пользователи)
 function TelegramSettings({ flash, ask, admin, part }: { flash: (s: string) => void; ask: (a: Ask) => void; admin: boolean; part: 'me' | 'bot' | 'requests' }) {
-  const [me, setMe] = useState<{ on: boolean; bot: string; down?: boolean; linked: TgPerson | null } | null>(null)
+  const [me, setMe] = useState<{ on: boolean; bot: string; down?: boolean; linked: TgPerson | null; no_pass?: boolean } | null>(null)
   const [a, setA] = useState<TgAdmin | null>(null)
   const [linking, setLinking] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -2219,8 +2219,12 @@ function TelegramSettings({ flash, ask, admin, part }: { flash: (s: string) => v
         ) : me.linked ? (
           <>
             <Param name="Привязан" value={who(me.linked)} descr={'Входить через Telegram: «Войти через Telegram» на экране входа, бот @' + me.bot} onClick={() => {}} />
-            <Param name="Отвязать" descr="Входить через Telegram станет нельзя; пароль остаётся"
-              onClick={() => ask({
+            <Param name="Отвязать" descr={me.no_pass ? 'Сначала задайте пароль в «Профиле»: пока его нет, без Telegram на новом устройстве не войти' : 'Входить через Telegram станет нельзя; пароль остаётся'}
+              onClick={() => me.no_pass ? ask({
+                kind: 'pick', title: 'Сначала задайте пароль', note: 'Вы входите только через Telegram. Без него и без пароля на новом устройстве войти будет нечем', current: true, confirm: true,
+                options: [{ label: 'Открыть профиль', value: true }, { label: 'Отмена', value: false }],
+                onPick: (yes: boolean) => { if (yes) go({ name: 'settings', section: 'access' }) },
+              }) : ask({
                 kind: 'pick', title: 'Отвязать Telegram?', note: 'Входить через Telegram станет нельзя, пока не привяжете снова' + (admin ? '; заявки новых людей перестанут приходить вам в бот' : ''),
                 options: [{ label: 'Отвязать', value: true }, { label: 'Отмена', value: false }], current: false, confirm: true,
                 onPick: (yes: boolean) => { if (yes) api.tgUnlink().then(() => { loadMe(); loadAdmin(); flash('Отвязан') }, (e) => flash(String(e.message || e))) },
