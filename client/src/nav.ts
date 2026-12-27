@@ -255,12 +255,13 @@ function reveal(el: HTMLElement) {
       // every step (the eye stays put; a line coming in is never at the bottom edge). What heads the line (its row's
       // title, the seasons' tabs over the episodes: leadOf) stays below the top bar's fade, which is in rem: the
       // screen's share alone put a row's title under the bar on a TV with a larger rem or a lower screen
-      else if (body) {
+      else if (body && !p.closest('.side')) {
         const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
         const lead = leadOf(el)
         const head = lead && p.contains(lead) ? Math.min(top, at(lead.getBoundingClientRect().top)) : top
         scrollTo(p, 'y', Math.min(top - pr.height * 0.16, head - barClear * rem))
       }
+      // (the side menu moves only as an item comes near its edge)
       else if (top < view + pad) scrollTo(p, 'y', top - pad)
       else if (bottom > view + pr.height - pad) scrollTo(p, 'y', bottom - pr.height + pad)
     }
@@ -311,6 +312,10 @@ function move(dir: Dir) {
     return
   }
   sideways = dir === 'left' || dir === 'right'
+  if (zoneOf(current) === 'main') {
+    const s = current.closest('.screen')
+    if (s) walked.add(s)
+  }
   if (zoneOf(current) === 'side') {
     if (dir === 'up' || dir === 'down') focus(pick(current, visible(document.querySelector('.side')), dir))
     else if (dir === 'right') enterScreen(activeScreen())
@@ -512,6 +517,29 @@ export function ensureFocus() {
   const screen = activeScreen()
   const shown = current && document.contains(current) && (current.offsetParent !== null || current.getClientRects().length)
   if (!shown || (pending && pending === screen)) enterScreen(screen)
+}
+
+// walked: the screens the viewer has moved in since they were first entered
+const walked = new WeakSet<Element>()
+
+// rowsMoved: a screen's rows came or went (the viewer's own ones, with their documents or an answer late) — the focus
+// was given to the first row there was, and the new one stood above it out of sight. Not walked yet: the focus goes to
+// the top anew; walked: the focused poster stays where the eye has it, the page is moved at once, not slid.
+export function rowsMoved(screen: Element | null) {
+  if (!screen) return
+  const inside = !!current && screen.contains(current)
+  if (!walked.has(screen)) {
+    remembered.delete(screen)
+    if (inside && !document.querySelector('.modal')) enterScreen(screen)
+    return
+  }
+  if (!inside || !current || !screen.classList.contains('active')) return
+  const body = slider(screen)
+  if (!body) return
+  body.style.transition = 'none'
+  reveal(current)
+  body.getBoundingClientRect() // drawn there before the transition is back
+  body.style.transition = ''
 }
 
 export function enterModal(modal: Element | null) {

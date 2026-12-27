@@ -1,12 +1,13 @@
 import { useAmbient } from '../ui/ambient'
 import type { VNode } from 'preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { api, type Item, type Row as RowT } from '../api'
 import { bookmarks, history, settings, timecodes, episodes, whereIn } from '../store'
 import { arrangeBy, homeRows } from '../menu'
 import { Button, Modal, Row, Spinner } from '../ui/parts'
 import { ErrorView } from '../ui/errors'
 import { go } from '../router'
+import { rowsMoved } from '../nav'
 import { resumeOf } from './card'
 import { readKept, writeKept } from '../kept'
 import { caughtUp, isSeen, markSeen, seriesDone } from '../ui/seen'
@@ -226,9 +227,32 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
     }
   }, [active])
 
+  // a first start on this device: which series go on is not known yet — the rows under «Продолжить просмотр» wait for the
+  // answer (2.5 s at most), else it came in above the focused row
+  const [late, setLate] = useState(false)
+  useEffect(() => {
+    if (cat) return
+    const t = window.setTimeout(() => setLate(true), 2500)
+    return () => window.clearTimeout(t)
+  }, [])
+  const unsure = !cat && !late && !upc && lateTv.some((w) => w.done)
+
+  // rows that came late all the same (a document, the calendar, a collection): the focus and the page follow (nav.ts)
+  const root = useRef<HTMLDivElement>(null)
+  const drawnRows = useRef('')
+  useLayoutEffect(() => {
+    const el = root.current
+    if (!el || cat) return
+    const now = [cont.map((i) => i.type + i.id).join(), marks.map((i) => i.type + i.id).join(), ...Array.from(el.querySelectorAll('.row__title')).map((t) => t.textContent)].join('|')
+    const was = drawnRows.current
+    drawnRows.current = now
+    // only the ones added at the end: nothing moved
+    if (was && !now.startsWith(was)) rowsMoved(el.closest('.screen'))
+  })
+
   let waiting = false // a row of the viewer's order not in yet: the rows after it wait (render)
   return (
-    <div class="home home--section">
+    <div class="home home--section" ref={root}>
       {/* a section's name over its rows (a computer: on a TV only the room under the bar); the home screen's none —
           its rows say what they are */}
       <h1 class="home__section">{title || ''}</h1>
@@ -237,6 +261,10 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
           if (waiting) return null
           const server = (r: RowT) => same(r.id, r.items, () => <Row key={r.id} title={r.title} items={r.items} onFocus={glow} icon={r.icon} photo={r.photo} wide={r.wide}
             onMore={moreOf(r)} />)
+          if (id === 'continue' && unsure) {
+            waiting = true
+            return null
+          }
           if (id === 'continue') return <Row key={id} title="Продолжить просмотр" items={cont} onFocus={glow} notes={contNotes} onMenu={setMenuOf} />
           if (id === 'bookmarks') return <Row key={id} title="Закладки" items={marks} onFocus={glow} />
           if (id === 'calendar') return same(id, soon, () => <Row key={id} title="Скоро выйдет" items={soon} onFocus={glow} notes={soonNotes()} />)

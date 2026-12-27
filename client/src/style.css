@@ -30,6 +30,8 @@
 
 * { box-sizing: border-box; }
 html { font-size: calc(1.05vw * var(--ui-scale, 1)); font-size: calc(clamp(14px, 1.05vw, 40px) * var(--ui-scale, 1)); background: var(--bg); color: var(--text); }
+/* a TV: no lower bound — a box with a dense screen is 960 px wide, 14px there made everything a third larger than meant */
+html.mode-tv { font-size: calc(1.05vw * var(--ui-scale, 1)); }
 body { margin: 0; font-family: 'Manrope', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; overflow: hidden; -webkit-font-smoothing: antialiased; }
 a { color: var(--accent-text); } /* a link in a text; the browser's own blue and purple are not seen on the dark */
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
@@ -1095,7 +1097,11 @@ html.mode-desktop { font-size: calc((0.42vw + 8px) * var(--ui-scale, 1)); font-s
 .mode-tv.side-open .side { box-shadow: none; } /* the edge: a fade in the menu's own background, drawn once */
 /* as wide as its longest item (Мультфильмы) and the fade at its edge — no empty band after the labels */
 .mode-tv .side { width: max-content; min-width: 15rem; }
-.mode-tv .side__item { padding-right: 1.6rem; }
+.mode-tv .side__item { padding-right: 1.6rem; transition: none; } /* the focus at once: a fade painted the menu at every frame */
+/* longer than the screen: the items slide under the logo, composited; the menu itself is painted once */
+.mode-tv .side { overflow: hidden; }
+.side__view { flex: 1; min-height: 0; overflow: hidden; }
+.side__items { display: flex; flex-direction: column; gap: 0.3rem; padding-bottom: 1.2rem; transition: transform 0.2s ease; will-change: transform; }
 /* Settings → Фон меню: see-through (the screen behind dimmed), or see-through and blurred; the head the same */
 .mode-tv.side-glass .side, .mode-tv.side-blur .side { background: linear-gradient(90deg, rgba(var(--bg-rgb), 0.86) calc(100% - 3rem), rgba(var(--bg-rgb), 0.5) calc(100% - 1.8rem), rgba(var(--bg-rgb), 0)); }
 .mode-tv.side-blur .side { background: rgba(var(--bg-rgb), 0.5); padding-right: 0.9rem; -webkit-backdrop-filter: blur(1.6rem); backdrop-filter: blur(1.6rem); }
@@ -1814,7 +1820,7 @@ html.theme-light {
 .live-on .screen.active { left: 0; }
 .mode-tv .tvg { padding-left: 3rem; }
 @media (max-width: 1300px) {
-  .tvg__later { display: none; }
+  .mode-desktop .tvg__later { display: none; }
 }
 /* a channel on a narrow screen (a phone held upright): the banner in a column — what is on above, the buttons below
    across it (in a row they ran off the screen, «К каналам» with them: no way back to the channels) */

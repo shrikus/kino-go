@@ -333,6 +333,10 @@ function App({ user }: { user?: AuthState['user'] }) {
               <SideOffer on={!kidsMode} />
             </div>
           </>
+        ) : isTV ? (
+          // the items slide by a transform, as a screen does (nav.ts [data-slide]): the menu's own scroll painted it
+          // whole at every frame
+          <div class="side__view" data-slide><div class="side__items">{items.map(sideItem)}</div></div>
         ) : items.map(sideItem)}
       </nav>
       <header class="topbar">
