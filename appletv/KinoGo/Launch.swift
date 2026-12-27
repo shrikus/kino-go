@@ -89,7 +89,11 @@ struct LaunchView: View {
             .font(.kg(1.05)).monospacedDigit().foregroundStyle(Color.soft2)
             Path { p in
                 let top = max(1, speeds.max() ?? 1)
-                p.addLines(speeds.enumerated().map { CGPoint(x: rem(26) * CGFloat($0.offset) / 39, y: rem(2.8) * (1 - $0.element / top) + rem(0.1)) })
+                let wide: CGFloat = rem(26) / 39, tall: CGFloat = rem(2.8), edge: CGFloat = rem(0.1)
+                p.addLines(speeds.enumerated().map { n, v -> CGPoint in
+                    let part = CGFloat(v / top)
+                    return CGPoint(x: wide * CGFloat(n), y: tall * (1 - part) + edge)
+                })
             }
             .stroke(Color.accent, lineWidth: 3).frame(width: rem(26), height: rem(3))
             Text([launch.release.tracker, launch.release.title].filter { !$0.isEmpty }.joined(separator: " · ")).font(.kg(0.9)).foregroundStyle(Color.muted).multilineTextAlignment(.center).lineLimit(3).frame(maxWidth: rem(50))
