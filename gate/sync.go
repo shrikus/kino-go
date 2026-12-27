@@ -45,16 +45,16 @@ func (g *Gate) loadAccounts() {
 
 // setAccounts: the accounts as they are now; streams of those who may not watch any more end
 func (g *Gate) setAccounts(list []Account) (changed bool) {
-	next := make(map[string]Account, len(list))
+	next, keys := make(map[string]Account, len(list)), make(map[string]string, len(list))
 	for _, a := range list {
 		if a.Login != "" && len(a.Pass) == 64 {
-			next[a.Login] = a
+			next[a.Login], keys[a.Pass] = a, a.Login
 		}
 	}
 	g.mu.Lock()
 	old := g.accs
 	changed = !reflect.DeepEqual(old, next)
-	g.accs = next
+	g.accs, g.keys = next, keys
 	g.mu.Unlock()
 	if changed {
 		g.live.check(next, time.Now())

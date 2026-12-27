@@ -171,6 +171,39 @@ func TestLogin(t *testing.T) {
 	want(t, do(g, "ann", "GET", "/echo", ""), 200) // the same home, the right password
 }
 
+// An address with the key in it: everything works by it, the player's link too, and it is nobody else's
+func TestKeyed(t *testing.T) {
+	g, ts := setup(t)
+	ann, bob := acc("ann"), acc("bob")
+	ann.Pass, bob.Pass = hashPass("abcdefgh2345"), hashPass("bbbbbbbb2345")
+	g.setAccounts([]Account{ann, bob})
+	add := `{"action":"add","link":"magnet:?xt=urn:btih:` + hashA + `","title":"Film"}`
+	for _, a := range []string{"/abcdefgh2345", "/abcdefgh2345:8090", "/abcdefgh2345:8090:8090"} {
+		want(t, do(g, "", "GET", a+"/echo", ""), 200)
+		want(t, do(g, "", "POST", a+"/torrents", add), 200)
+		want(t, do(g, "", "GET", a+"/stream/x.mkv?link="+hashA+"&index=1&play", ""), 200)
+	}
+	want(t, do(g, "bob", "GET", "/abcdefgh2345/echo", ""), 200) // the app's login for another server is not looked at
+	want(t, do(g, "", "GET", "/bbbbbbbb2345/stream/x.mkv?link="+hashA+"&index=1&play", ""), 404)
+	want(t, do(g, "", "GET", "/abcdefgh2345", ""), 404)
+	want(t, do(g, "", "GET", "/abcdefgh2345/shutdown", ""), 404)
+	w := do(g, "", "GET", "/abcdefgh2346/echo", "")
+	want(t, w, 401)
+	if w.Header().Get("WWW-Authenticate") != "" {
+		t.Fatal("a wrong key: no window for a login")
+	}
+	for range maxTries {
+		do(g, "", "GET", "/abcdefgh2346/echo", "")
+	}
+	want(t, do(g, "", "GET", "/abcdefgh2346/echo", ""), 429)
+	want(t, do(g, "", "GET", "/abcdefgh2345/echo", ""), 200)
+	if ts.auth {
+		t.Fatal("a login went to TorrServer")
+	}
+	g.setAccounts([]Account{bob}) // another password, the term over: the address is dead
+	want(t, do(g, "", "GET", "/abcdefgh2345/echo", ""), 429)
+}
+
 func TestApart(t *testing.T) {
 	g, ts := setup(t)
 	add(t, g, "ann", hashA, "Ann's")

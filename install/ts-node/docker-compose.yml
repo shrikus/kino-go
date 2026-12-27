@@ -79,15 +79,13 @@ networks:
 configs:
   ts-accounts:
     content: '{"gate": "${TS_PASS:?задайте в .env}"}'
-  # логин зрителя в адресе видео (?auth=) в журнал не попадает
+  # логин зрителя в адресе видео (?auth=) и ключ в его личном адресе (/<ключ>/…) в журнал не попадают
   caddyfile:
     content: |
       {
         log {
           format filter {
-            request>uri query {
-              delete auth
-            }
+            request>uri regexp "^/[a-z2-9]{12}([:/?]|$$)|([?&]auth=)[^&]*" "$${2}-$${1}"
           }
         }
       }

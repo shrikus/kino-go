@@ -12,6 +12,7 @@ package gate
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -59,6 +60,7 @@ type Gate struct {
 	fetch  *http.Client // .torrent files: public addresses only
 	mu     sync.RWMutex
 	accs   map[string]Account
+	keys   map[string]string // a password's hash -> its account's login (keyed)
 	own    *owners
 	live   *streams
 	upOK   bool // TorrServer answered at the last sync
@@ -112,7 +114,6 @@ func hashPass(p string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// account: the request's account by its Basic login (false: none such, a wrong password)
 // login: who asks — the header, or a stream's link with ?auth=<base64url of login:password>: a browser's own <video>
 // drops a login written before the address and would ask the viewer for it
 func login(r *http.Request) (user, pass string, ok bool) {
@@ -127,7 +128,14 @@ func login(r *http.Request) (user, pass string, ok bool) {
 	return "", "", false
 }
 
+// account: the request's account by its Basic login or its address's key (false: none such, a wrong password)
 func (g *Gate) account(r *http.Request) (Account, bool) {
+	if key, _, ok := keyed(r.URL.Path); ok {
+		g.mu.RLock()
+		defer g.mu.RUnlock()
+		a, ok := g.accs[g.keys[hashPass(key)]]
+		return a, ok
+	}
 	user, pass, ok := login(r)
 	if !ok {
 		return Account{}, false
@@ -137,6 +145,19 @@ func (g *Gate) account(r *http.Request) (Account, bool) {
 	g.mu.RUnlock()
 	same := subtle.ConstantTimeCompare([]byte(a.Pass), []byte(hashPass(pass))) == 1
 	return a, found && same
+}
+
+// reKeyed: https://server/<password>/echo — an address of one's own, for programs that hand their player a link without
+// the login (the TorrServe app). The passwords KinoGo makes are 12 of these characters (modules/rent, random), longer
+// than any path here. TorrServe puts ":8090" after an address without a port, once more each time it is applied.
+var reKeyed = regexp.MustCompile(`^/([a-z2-9]{12})(?::\d{1,5})*(/.*)?$`)
+
+func keyed(path string) (key, rest string, ok bool) {
+	m := reKeyed.FindStringSubmatch(path)
+	if m == nil {
+		return "", "", false
+	}
+	return m[1], cmp.Or(m[2], "/"), true
 }
 
 // asked: a turn for a small question to TorrServer; false: too many at once, answered already
@@ -188,7 +209,8 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusTooManyRequests, "слишком много неверных паролей, попробуйте через 15 минут")
 			return
 		}
-		if _, _, given := login(r); given || r.Header.Get("Authorization") != "" {
+		_, _, key := keyed(r.URL.Path)
+		if _, _, given := login(r); given || key || r.Header.Get("Authorization") != "" {
 			if g.fails.fail(ip) == maxTries {
 				g.log.Warn("wrong logins in a row: this address waits", "ip", ip, "agent", r.UserAgent())
 			}
@@ -201,6 +223,12 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if time.Now().Unix() >= a.Until {
 		fail(w, http.StatusPaymentRequired, "срок аренды TorrServer закончился")
 		return
+	}
+	if _, rest, ok := keyed(r.URL.Path); ok { // from here on as without the key: it is in no log
+		u := *r.URL
+		u.Path, u.RawPath = rest, ""
+		r = r.WithContext(r.Context())
+		r.URL = &u
 	}
 	p := r.URL.Path
 	get, post := r.Method == http.MethodGet || r.Method == http.MethodHead, r.Method == http.MethodPost
