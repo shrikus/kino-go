@@ -1,4 +1,4 @@
-// handOff: «Клиент TorrServer» set to the TorrServe app (Settings → TorrServer, our Android app with TorrServe on the
+// handOff: «Чем открывать раздачи» set to the TorrServe app (Settings → TorrServer, our Android app with TorrServe on the
 // box): a release about to be played goes to that app, as Lampa did — its own window (seeds, speed, preload), its file
 // list, its player. Our player is not opened at all: the viewer stays where they started it (the releases, the card)
 // and comes back there. false: ours plays it.

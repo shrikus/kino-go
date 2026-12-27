@@ -39,6 +39,6 @@ export function shareTorrServer(name: string, link: string): boolean {
   }
 }
 
-// byTorrServe: this box hands releases to the TorrServe app («Клиент TorrServer: внешний», handoff.ts). It needs no
+// byTorrServe: this box hands releases to the TorrServe app («Чем открывать раздачи», handoff.ts). It needs no
 // TorrServer set in KinoGo, so nothing here says one is missing or silent
 export const byTorrServe = (): boolean => settings.get().tsClient === 'app' && boxTorrServe()

@@ -378,7 +378,7 @@ class Apks(private val activity: Activity) {
  * without -PupdateRepo have none). The latest release's tag is read from github.com's own redirect
  * (…/releases/latest → …/releases/tag/v0.4.3, following at most 2 more redirects, e.g. a renamed repository: no API,
  * no rate limit); its kinogo.apk goes through Apks. Only vX.Y.Z tags count (a prerelease, v0.5.0-rc1, is never
- * "latest" and is skipped anyway). Checked on start at most every 6 hours; "Позже" leaves that version alone for a
+ * "latest" and is skipped anyway). Checked on every start (one small request); "Позже" leaves that version alone for a
  * day; the app's menu and Settings → О программе check at once.
  */
 class Updater(private val activity: Activity, private val apks: Apks) {
@@ -387,9 +387,9 @@ class Updater(private val activity: Activity, private val apks: Apks) {
 
     fun enabled() = BuildConfig.UPDATE_REPO.isNotEmpty()
 
-    // auto: the check on start, unless one was made lately
+    // auto: the check on every start
     fun auto() {
-        if (enabled() && System.currentTimeMillis() - prefs.getLong("update_checked", 0) > 6 * HOUR) check(false)
+        if (enabled()) check(false)
     }
 
     // check: is there a newer release? manual — the viewer asked: say so when there is none
@@ -407,7 +407,6 @@ class Updater(private val activity: Activity, private val apks: Apks) {
             } catch (e: Exception) {
                 null
             }
-            if (tag != null) prefs.edit().putLong("update_checked", System.currentTimeMillis()).apply()
             activity.runOnUiThread {
                 busy = false
                 if (!activity.alive()) return@runOnUiThread
@@ -460,8 +459,7 @@ class Updater(private val activity: Activity, private val apks: Apks) {
     private fun toast(s: String) = Toast.makeText(activity, s, Toast.LENGTH_LONG).show()
 
     companion object {
-        private const val HOUR = 3600_000L
-        private const val DAY = 24 * HOUR
+        private const val DAY = 24 * 3600_000L
 
         // codeOf: the version code a release tag stands for (v1.2.3 → 10000 + 10203), as build.gradle counts it;
         // 0 — not a release tag (v0.5.0-rc1 and other prereleases, or a minor/patch of 100 and more, which the

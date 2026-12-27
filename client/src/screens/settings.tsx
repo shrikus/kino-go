@@ -40,7 +40,7 @@ type Option<T> = { label: string; value: T }
 
 export type Ask =
   | { kind: 'pick'; title: string; note?: string; options: Option<any>[]; current: any; confirm?: boolean /* a question: yes or «Отмена», not a list */; onPick: (v: any) => void }
-  | { kind: 'input'; title: string; value: string; hint: string; link?: { href: string; label: string }; secret?: boolean; onSave: (v: string) => Promise<string | void> }
+  | { kind: 'input'; title: string; value: string; hint: string; link?: { href: string; label: string }; secret?: boolean; clear?: string; onSave: (v: string) => Promise<string | void> }
   | { kind: 'pin'; hint: string; then: (pin: string) => Promise<string> }
   | { kind: 'password' }
   | { kind: 'tracker'; account: TrackerAccount }
@@ -245,15 +245,13 @@ function TorrServeOnBox({ current, use, pick, flash }: {
   const installed = app.installed >= 0
   const mine = current === LOOPBACK
   const value = !installed ? 'Не установлен' : running === null ? 'Проверяю…' : running ? 'Работает, ' + running : 'TorrServe ' + (app.name || '').replace(/\.Client$/, '')
-  const descr = !installed ? 'Поставить TorrServe с GitHub — приставка сама станет TorrServer: без флешки и без компьютера'
+  const descr = !installed ? 'Поставить прямо на эту приставку: без компьютера и флешки. Дальше подскажем, что нажать'
     : running ? (mine ? 'Это TorrServer этого устройства' : 'Работает на приставке — можно сделать его TorrServer этого устройства')
       : 'TorrServe установлен, но сервер не запущен: откройте TorrServe и установите или запустите в нём TorrServer'
   const options: Option<string>[] = []
   if (running && !mine) options.push({ label: 'Использовать на этом устройстве', value: 'use' })
   options.push({ label: 'Открыть TorrServe', value: 'open' }, { label: 'Обновить TorrServe', value: 'update' }, { label: 'Отмена', value: '' })
-  const client = settings.get().tsClient || 'inner'
   return (
-    <>
     <Param name="TorrServer на приставке" value={value} descr={descr}
       onClick={() => {
         if (!installed) return install()
@@ -265,15 +263,21 @@ function TorrServeOnBox({ current, use, pick, flash }: {
           else if (v === 'update') install()
         })
       }} />
-    {installed ? (
-      <Param name="Клиент TorrServer" value={client === 'app' ? 'Внешний — приложение TorrServe' : 'Встроенный — KinoGo'}
-        descr={client === 'app'
-          ? 'Раздача открывается в приложении TorrServe: его окно загрузки (сиды, скорость), выбор файла и плеер. KinoGo не помнит, где остановились'
-          : 'KinoGo сам добавляет раздачу в TorrServer и запускает плеер: своё окно загрузки, точка продолжения, следующая серия'}
-        onClick={() => pick('Клиент TorrServer', [{ label: 'Встроенный — KinoGo', value: 'inner' as const }, { label: 'Внешний — приложение TorrServe', value: 'app' as const }],
-          client, (v) => { settings.set({ tsClient: v }); setApp(boxApp()); window.dispatchEvent(new Event('kg-health')) })} />
-    ) : null}
-    </>
+  )
+}
+
+// BoxClient: who opens the releases on a box with TorrServe installed — KinoGo or that app
+function BoxClient({ pick }: { pick: <T>(title: string, options: Option<T>[], current: T | undefined, onPick: (v: T) => void) => void }) {
+  const [client, setClient] = useState(settings.get().tsClient || 'inner')
+  const app = boxApp()
+  if (!app || app.installed < 0) return null
+  return (
+    <Param name="Чем открывать раздачи" value={client === 'app' ? 'Приложением TorrServe' : 'KinoGo'}
+      descr={client === 'app'
+        ? 'Раздача открывается в приложении TorrServe: его окно загрузки, выбор файла и плеер. KinoGo не помнит, где остановились'
+        : 'KinoGo сам запускает плеер, помнит, где остановились, и включает следующую серию'}
+      onClick={() => pick('Чем открывать раздачи', [{ label: 'KinoGo', value: 'inner' as const }, { label: 'Приложением TorrServe', value: 'app' as const }],
+        client, (v) => { settings.set({ tsClient: v }); setClient(v); window.dispatchEvent(new Event('kg-health')) })} />
   )
 }
 
@@ -360,7 +364,7 @@ const sectionTitles: Record<SettingsSection, string> = {
 }
 const sectionHints: Record<SettingsSection, string> = {
   interface: 'Вид, тема, размер, анимация', player: 'Плеер приставки, буфер перед стартом, дорожки, субтитры',
-  releases: 'Качество, сиды, оригинальная озвучка, 3D', torrserver: 'Мой, арендованный и этого устройства; кеш, предзагрузка, лимиты',
+  releases: 'Качество, сиды, оригинальная озвучка, 3D', torrserver: 'Через что идут фильмы: подключить, проверить, продлить',
   trackers: 'Какие включены, аккаунты; индекс в поиске', tv: 'Плейлисты IPTV этого устройства: каналы и программа передач',
   radio: 'Станции интернет-радио сервера', access: 'Кто смотрит, картинка, пароль, мои устройства',
   ratings: 'Качество постеров и кадров', telegram: 'Свой Telegram: вход через бота сервера', other: 'Версия, сброс настроек',
@@ -388,6 +392,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
   const [ask, setAsk] = useState<Ask | null>(null)
   const [ts, setTs] = useState<TsSettings | null>(null)
   const [tsBusy, setTsBusy] = useState(false)
+  const [tsMore, setTsMore] = useState(false) // «Дополнительно» of the TorrServer page, unfolded
   const [note, setNote] = useState('')
   const android = (window as any).AndroidJS
 
@@ -508,6 +513,17 @@ export function Settings({ section, active = true }: { section?: SettingsSection
   const useFound = async (f: FoundTS) => {
     const twin = httpsTwin(f.url)
     if (twin) return toHttps(twin, { user: '', password: '' })
+    // no TorrServer yet: the one found becomes the user's on all their devices (the box's own address means nothing to
+    // the others, a guest has no settings on the server)
+    if (ts && !ts.error && !ts.url && !ts.rented && !dts.url && !/^https?:\/\/(127\.|localhost)/.test(f.url)) {
+      try {
+        setTs(await api.setTsSettings({ url: f.url }))
+        torrReset()
+        await loadOwn()
+        flash(f.login ? 'Подключили. Он просит логин и пароль: впишите их ниже' : 'Готово, можно смотреть')
+        return
+      } catch { /* this device's then */ }
+    }
     deviceTS.set({ url: f.url })
     await deviceChanged()
     if (f.login) setDevice('Логин TorrServer', 'user', 'TorrServer просит логин и пароль')
@@ -535,7 +551,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
   }, [])
   // this device's TorrServer: kept here, the client talks to it itself (torr.ts)
   const setDevice = (title: string, key: keyof DeviceTS, hint: string) => setAsk({
-    kind: 'input', title, value: dts[key] || '', hint, secret: key === 'password',
+    kind: 'input', title, value: dts[key] || '', hint, secret: key === 'password', clear: 'Очистить',
     onSave: async (v) => {
       // an address typed without a scheme: the one where TorrServer answers (http, then https)
       deviceTS.set({ [key]: key === 'url' || key === 'player' ? await withScheme(v) : v })
@@ -602,6 +618,220 @@ export function Settings({ section, active = true }: { section?: SettingsSection
         <h1 class="page__title">{'Настройки · ' + (sectionTitles[section] || '')}</h1>
         <div class="muted">Недоступно в детском профиле. Попросите взрослого.</div>
         <div class="params"><Param name="К настройкам" onClick={() => go({ name: 'settings' })} /></div>
+      </div>
+    )
+  }
+
+  // Настройки → TorrServer. In plain words for somebody who never heard of it: does it work and through what (tsNow),
+  // then the two ways to have one — the rented and one's own — with only what each needs; the logins, the second
+  // addresses, the backup, this device's own one and TorrServer's own settings are folded in «Дополнительно» (tsMore)
+  const tsPage = (ts: TsSettings) => {
+    const known = !!own && !!(own.version || own.error)
+    const plain = (u: string) => u.replace(/^https?:\/\//, '')
+    // through what the films go on this device
+    const via = dts.url ? 'device' : byTorrServe() ? 'app' : ts.rented ? 'rent' : ts.url ? 'mine' : 'none'
+    const name = { device: 'TorrServer только этого устройства, ' + plain(dts.url || ''), app: 'приложение TorrServe на этой приставке', rent: 'арендованный сервер «' + ts.rented + '»', mine: 'ваш TorrServer, ' + plain(ts.url), none: '' }[via]
+    const locked = known && !!own!.error && /логин|парол|401/i.test(own!.error) // it asks for a login: those lines come up
+    const again = async () => { torrReset(); await loadOwn() }
+    // a line of the user's own TorrServer: its value typed in a window, saved on the server
+    const line = (key: 'public_url' | 'user' | 'password' | 'backup_url' | 'backup_public_url' | 'backup_user' | 'backup_password',
+      title: string, ask: string, value: string, hint: string, descr?: string) => (
+      <Param key={key} name={title} value={value || 'Нет'} descr={descr} onClick={() => setAsk({
+        kind: 'input', title: ask, value: key.endsWith('password') ? '' : value, hint, secret: key.endsWith('password'), clear: key === 'public_url' && ts.default_public_url ? undefined : 'Очистить',
+        onSave: async (v) => {
+          try {
+            setTs(await api.setTsSettings({ [key]: key === 'backup_url' && v.trim() ? await withScheme(v) : v }))
+            await again()
+          } catch (e) {
+            return String((e as Error).message || e)
+          }
+        },
+      })} />
+    )
+    const login = (
+      <>
+        {line('user', 'Логин', 'Логин TorrServer', ts.user || '', 'Пусто — без пароля', 'Нужен, только если вы сами закрыли свой TorrServer паролем')}
+        {ts.user ? line('password', 'Пароль', 'Пароль TorrServer', ts.has_password ? '••••••' : '', 'Новый пароль') : null}
+      </>
+    )
+    const deviceLogin = (
+      <>
+        <Param name="Логин" value={dts.user || 'Нет'} descr="Нужен, только если этот TorrServer закрыт паролем"
+          onClick={() => setDevice('Логин TorrServer', 'user', 'Пусто — без пароля')} />
+        <Param name="Пароль" value={dts.password ? '••••••' : 'Нет'} onClick={() => setDevice('Пароль TorrServer', 'password', '')} />
+      </>
+    )
+    const address = () => setAsk({
+      kind: 'input', title: 'Адрес TorrServer', value: ts.url, clear: ts.default_url ? undefined : 'Очистить',
+      hint: ts.default_url ? 'Пусто — по умолчанию (' + ts.default_url + ')' : 'Например, 192.168.1.5:8090. Его показывает сам TorrServer',
+      onSave: async (v) => {
+        try {
+          setTs(await api.setTsSettings({ url: v.trim() ? await withScheme(v) : '' }))
+          await again()
+        } catch (e) {
+          return String((e as Error).message || e)
+        }
+      },
+    })
+    const find = (
+      <Param name="Найти автоматически" value={finding ? 'Ищу…' : undefined}
+        descr={(window as any).AndroidJS ? 'Если TorrServer уже стоит на приставке или компьютере дома — найдём его сами'
+          : 'Если TorrServer уже стоит дома — найдём его сами (браузер может спросить разрешение на поиск в домашней сети)'}
+        onClick={runFind} />
+    )
+    const box = (
+      <TorrServeOnBox current={dts.url} pick={pick} flash={flash} use={async () => {
+        deviceTS.set({ url: LOOPBACK, user: '', password: '', player: '' })
+        await deviceChanged()
+      }} />
+    )
+    const guide = (
+      <Param name="Как поставить TorrServer" value={inBrowser ? 'Открыть' : location.host + '/apps'}
+        descr={inBrowser ? 'На приставку, компьютер или NAS — по шагам' : 'Откройте этот адрес на телефоне или компьютере: там всё по шагам'}
+        onClick={() => { if (inBrowser) go({ name: 'guide', at: 'torrserver' }) }} />
+    )
+    const mine = (
+      <>
+        {ts.url ? (
+          <Param name="Адрес" value={plain(ts.url)} descr={via === 'rent' ? 'Сейчас вместо него — арендованный' : 'Работает на всех ваших устройствах. Нажмите, чтобы изменить'} onClick={address} />
+        ) : null}
+        {ts.url && locked && via === 'mine' ? login : null}
+        {!ts.url ? find : null}
+        {!ts.url ? <Param name="Ввести адрес вручную" descr="Если вы его знаете: например, 192.168.1.5:8090" onClick={address} /> : null}
+        {box}
+        {!ts.url ? guide : null}
+      </>
+    )
+    const ownTop = via !== 'rent' || !!ts.url // who watches through the rented one and has no other: nothing to do here
+    const rent = <MyRent key="rent" ask={setAsk} flash={flash} onDevice={!!dts.url} changed={async () => { setTs(await api.tsSettings()); await again() }} />
+    const ownBlock = ownTop ? (
+      <>
+        <div class="params__title">{ts.url ? 'Свой TorrServer' : 'Свой TorrServer — бесплатно'}</div>
+        {mine}
+      </>
+    ) : null
+    return (
+      <div class="params">
+        {/* an https page, an http TorrServer that does not answer: most likely the browser refused it — say so and
+            offer TorrServer's own https (not inside the TV's frame: its own player has no such rule) */}
+        {!ts.error && own && own.error && own.url && !own.backup && httpsTwin(own.url) && !framed ? (
+          <Param name="Браузер не пускает на http-адрес TorrServer" value="Перейти на https" warn alert
+            descr={'Страница открыта по https, а TorrServer — по http: Safari и Firefox туда не пускают, Chrome — только с разрешения на доступ к локальной сети. '
+              + 'Включите https у TorrServer (порт 8091, MatriX умеет сам). Нажмите — откроется ' + httpsTwin(own.url) + ': примите сертификат, и это устройство станет брать TorrServer по https'}
+            onClick={() => toHttps(httpsTwin(own.url!)!, dts.url ? { user: dts.user, password: dts.password } : loginOf(own.auth))} />
+        ) : null}
+        {via === 'none' ? (
+          <Param name="Пока не подключён" value="Выбрать" warn alert
+            descr="TorrServer — программа, которая превращает раздачу в видео: без неё фильмы не идут. Подключается один раз. Нажмите — поможем выбрать"
+            onClick={() => openStart({ address, closed: () => { loadTs(); again() } })} />
+        ) : via === 'app' ? (
+          <Param name="Можно смотреть" value="Подключено" tone="ok" descr={'Фильмы открывает ' + name} onClick={again} />
+        ) : !known ? <Param name="Проверяю…" descr={'Фильмы идут через ' + name} onClick={() => {}} />
+          : own!.error ? (
+            <Param name="TorrServer не отвечает" value="Проверить ещё раз" warn alert
+              descr={(locked ? 'Он просит логин и пароль: впишите их ниже. ' : via === 'rent' ? 'Проверьте интернет на этом устройстве или подождите немного. ' : 'Проверьте, включено ли устройство, на котором он стоит. ')
+                + 'Сейчас выбран ' + name + '. Причина: ' + own!.error}
+              onClick={again} />
+          ) : (
+            <Param name="Всё работает, можно смотреть" value="Подключено" tone="ok"
+              descr={own!.backup ? 'Основной не отвечает, поэтому фильмы пока идут через запасной, ' + plain(ts.backup_url || '') : 'Фильмы идут через ' + name}
+              onClick={again} />
+          )}
+        {/* TorrServer's «responsive» reads hand a piece not downloaded yet as zeros: the video breaks after a seek
+            (a browser: «cannot play», a box's decoder errors) — said first, with the way out */}
+        {own && own.ts && own.ts.ResponsiveMode && !(ts.rented && !dts.url) ? (
+          <Param name="Видео может ломаться после перемотки" value="Исправить" warn alert
+            descr="В TorrServer включён быстрый режим чтения: он отдаёт ещё не скачанные куски пустыми. Нажмите, чтобы выключить"
+            onClick={() => saveOwn({ ResponsiveMode: false }).then(() => flash('Быстрый режим чтения выключен'))} />
+        ) : null}
+        {via !== 'none' && via !== 'app' && !(known && own!.error) ? (
+          <Param name="Проверить скорость" descr={speed || 'Хватит ли её для 4K на этом устройстве. Займёт несколько секунд'} onClick={runSpeed}>
+            {speedFor !== null ? <SpeedBadges mbps={speedFor} /> : null}
+          </Param>
+        ) : null}
+        {dts.url ? (
+          <>
+            <div class="params__title">Только на этом устройстве</div>
+            <Param name="Адрес" value={plain(dts.url)} descr="На других ваших устройствах — общий"
+              onClick={() => setDevice('TorrServer этого устройства', 'url', 'Как его видит это устройство: http://192.168.1.5:8090. Пусто — общий для всех устройств')} />
+            {locked ? deviceLogin : null}
+            <Param name="Вернуть общий" descr="Смотреть здесь так же, как на остальных ваших устройствах"
+              onClick={() => pick('Забыть TorrServer этого устройства и вернуться к общему?', [{ label: 'Вернуть', value: true }, { label: 'Отмена', value: false }], false,
+                async (yes) => {
+                  if (!yes) return
+                  deviceTS.set({ url: '' })
+                  await deviceChanged()
+                  flash('Теперь общий TorrServer')
+                }, true)} />
+          </>
+        ) : null}
+        {ts.error ? null : ts.url && !ts.rented ? <>{ownBlock}{rent}</> : <>{rent}{ownBlock}</>}
+        <div class="params__title">Остальное</div>
+        <Param name="Дополнительно" value={tsMore ? 'Свернуть' : 'Показать'} descr="Для тех, кто разбирается. Если всё работает, сюда можно не заходить"
+          onClick={() => setTsMore(!tsMore)} />
+        {tsMore ? (
+          <>
+            {!ts.error ? (
+              <>
+                {!ownTop || ts.url ? <div class="params__title">Свой TorrServer</div> : null}
+                {!ownTop ? mine : null}
+                {ts.url ? (
+                  <>
+                    {!(locked && via === 'mine') ? login : null}
+                    {!ts.away || ts.public_url || ts.default_public_url ? line('public_url', 'Адрес вне дома', 'Адрес TorrServer вне дома', ts.public_url || ts.default_public_url || '',
+                      ts.default_public_url ? 'Пусто — по умолчанию (' + ts.default_public_url + ')' : 'Например, https://torr.example.com', 'Чтобы смотреть не из домашней сети. Пусто — везде один адрес') : null}
+                    <Param name="Хранить раздачи в списке TorrServer" value={ts.save_db} descr="Иначе раздача уходит из TorrServer после просмотра"
+                      onClick={() => saveTs({ save_db: !ts.save_db }).then(() => torrReset())} />
+                    {guide}
+                  </>
+                ) : null}
+                {toAdmin('probewalk', 'Сервер сам читает дорожки раздач через мой TorrServer')}
+                <div class="params__title">Запасной — если основной не отвечает</div>
+                {line('backup_url', 'Адрес', 'Запасной TorrServer', ts.backup_url || '', 'Например, http://192.168.1.6:8090. Пусто — без запасного',
+                  !ts.backup_url ? 'Другой компьютер или сервер у друзей: включится сам'
+                    : (backupSt === undefined ? 'Проверяю…' : !backupSt ? 'Не проверить отсюда' : backupSt.error ? 'Не отвечает отсюда: ' + backupSt.error : 'Работает, ' + backupSt.version)
+                      + (own && own.backup ? ' · сейчас вместо основного' : ''))}
+                {ts.backup_url ? (
+                  <>
+                    {line('backup_user', 'Логин', 'Логин запасного TorrServer', ts.backup_user || '', 'Пусто — без пароля', 'Нужен, только если он закрыт паролем')}
+                    {ts.backup_user ? line('backup_password', 'Пароль', 'Пароль запасного TorrServer', ts.backup_has_password ? '••••••' : '', 'Новый пароль') : null}
+                    {!ts.away || ts.backup_public_url ? line('backup_public_url', 'Адрес вне дома', 'Запасной TorrServer вне дома', ts.backup_public_url || '', 'Например, https://torr2.example.com', 'Пусто — везде один адрес') : null}
+                  </>
+                ) : null}
+              </>
+            ) : null}
+            <div class="params__title">Другой TorrServer только на этом устройстве</div>
+            {!dts.url ? (
+              <>
+                <Param name="Адрес" value="Нет" descr="Нужен редко: например, для приставки в другом доме"
+                  onClick={() => setDevice('TorrServer этого устройства', 'url', 'Как его видит это устройство: http://192.168.1.5:8090. Пусто — общий для всех устройств')} />
+                {ts.url || !ownTop ? find : null}
+              </>
+            ) : (
+              <>
+                {!locked ? deviceLogin : null}
+                <Param name="Адрес для плееров" value={dts.player || 'Тот же'} descr="Если плееры видят TorrServer по другому адресу, чем это устройство"
+                  onClick={() => setDevice('Адрес для плееров', 'player', 'Например, http://192.168.1.5:8090. Пусто — тот же')} />
+                {find}
+              </>
+            )}
+            <BoxClient pick={pick} />
+            <div class="params__title">Настройки самого TorrServer</div>
+            {ts.rented && !dts.url ? <div class="uadmin__hint muted">Настройки арендованного TorrServer задаёт администратор</div> : own && own.ts ? (
+              <>
+                {tsNumbers.map((p) => (
+                  <Param key={p.key} name={p.name} value={label(p.options, own.ts![p.key] as number)} descr={p.descr}
+                    onClick={() => pick(p.name, p.options, own.ts![p.key], (v) => saveOwn({ [p.key]: v }))} />
+                ))}
+                {tsToggles.filter((p) => p !== fastToggle || !own.ts![p.key]).map((p) => (
+                  <Param key={p.key} name={p.name} value={!!own.ts![p.key]} descr={p.descr}
+                    onClick={() => saveOwn({ [p.key]: !own.ts![p.key] })} />
+                ))}
+              </>
+            ) : <div class="uadmin__hint muted">{via === 'none' ? 'Появятся, когда TorrServer будет подключён' : own && own.error ? 'Недоступны: TorrServer не отвечает отсюда' : 'Читаю настройки…'}</div>}
+          </>
+        ) : null}
+        {tsBusy ? <div class="muted">Сохраняю…</div> : null}
       </div>
     )
   }
@@ -803,190 +1033,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
         </>
       ) : null}
 
-      {section === 'torrserver' ? (
-        <>
-      {!ts ? <Spinner /> : (
-        <div class="params">
-          {!ts.error ? (
-            <>
-            {/* an https page, an http TorrServer that does not answer: most likely the browser refused it — say so and
-                offer TorrServer's own https (not inside the TV's frame: its own player has no such rule) */}
-            {own && own.error && own.url && !own.backup && httpsTwin(own.url) && !framed ? (
-              <Param name="Браузер не пускает на http-адрес TorrServer" value="Перейти на https" warn alert
-                descr={'Страница открыта по https, а TorrServer — по http: Safari и Firefox туда не пускают, Chrome — только с разрешения на доступ к локальной сети. '
-                  + 'Включите https у TorrServer (порт 8091, MatriX умеет сам). Нажмите — откроется ' + httpsTwin(own.url) + ': примите сертификат, и это устройство станет брать TorrServer по https'}
-                onClick={() => toHttps(httpsTwin(own.url!)!, dts.url ? { user: dts.user, password: dts.password } : loginOf(own.auth))} />
-            ) : null}
-            {/* a browser opens the guide; on a TV — its address, for a phone or a computer */}
-            <Param name="Как поставить TorrServer" value={inBrowser ? 'Открыть' : location.host + '/apps'}
-              descr={inBrowser ? 'На приставку, компьютер или NAS — по шагам' : 'Откройте этот адрес на телефоне или компьютере: там всё по шагам'}
-              onClick={() => { if (inBrowser) go({ name: 'guide', at: 'torrserver' }) }} />
-            <MyRent ask={setAsk} flash={flash} onDevice={!!dts.url} changed={async () => { setTs(await api.tsSettings()); torrReset(); await loadOwn() }} />
-            <div class="params__title">Мой TorrServer — на всех моих устройствах</div>
-            <Param name="Адрес" value={ts.url || 'Не задан'} warn={!ts.url && !dts.url && !ts.rented && !byTorrServe()}
-              descr={ts.rented ? 'Сейчас вместо него — арендованный, выше' : !ts.url && byTorrServe() ? 'На этой приставке не нужен: раздачи открывает приложение TorrServe' : !ts.url ? 'Задайте адрес своего TorrServer (или найдите его ниже) — без него не посмотреть'
-                : dts.url ? 'На этом устройстве — свой, ниже'
-                : (!own || (!own.version && !own.error) ? 'Проверяю…' : own.backup ? 'Не отвечает отсюда — работает запасной' : own.error ? 'Не отвечает отсюда: ' + own.error : 'Работает, ' + own.version) + (ts.default_url && ts.url !== ts.default_url ? ' · по умолчанию ' + ts.default_url : '')}
-              onClick={() => setAsk({
-                kind: 'input', title: 'Адрес TorrServer', value: ts.url, hint: ts.default_url ? 'Пусто — по умолчанию (' + ts.default_url + ')' : 'Как его видят ваши устройства: http://192.168.1.5:8090, https://ts.example.com',
-                onSave: async (v) => {
-                  try {
-                    setTs(await api.setTsSettings({ url: v }))
-                    torrReset()
-                    await loadOwn()
-                  } catch (e) {
-                    return String((e as Error).message || e)
-                  }
-                },
-              })} />
-            {!ts.away || ts.public_url || ts.default_public_url ? <Param name="Адрес снаружи" value={ts.public_url || ts.default_public_url || '—'}
-              descr="Для устройств и плееров не из домашней сети (через домен с https). Пусто — везде один адрес"
-              onClick={() => setAsk({
-                kind: 'input', title: 'Адрес TorrServer снаружи', value: ts.public_url || '',
-                hint: ts.default_public_url ? 'Пусто — по умолчанию (' + ts.default_public_url + ')' : 'Например, https://torr.example.com',
-                onSave: async (v) => {
-                  try {
-                    setTs(await api.setTsSettings({ public_url: v }))
-                    torrReset()
-                  } catch (e) {
-                    return String((e as Error).message || e)
-                  }
-                },
-              })} /> : null}
-            <Param name="Логин" value={ts.user || '—'} descr="Если TorrServer запущен с паролем (--httpauth)"
-              onClick={() => setAsk({
-                kind: 'input', title: 'Логин TorrServer', value: ts.user || '', hint: 'Пусто — без пароля',
-                onSave: async (v) => {
-                  try { setTs(await api.setTsSettings({ user: v })); torrReset() } catch (e) { return String((e as Error).message || e) }
-                },
-              })} />
-            {ts.user ? (
-              <Param name="Пароль" value={ts.has_password ? '••••••' : '—'}
-                onClick={() => setAsk({
-                  kind: 'input', title: 'Пароль TorrServer', value: '', hint: 'Новый пароль', secret: true,
-                  onSave: async (v) => {
-                    try { setTs(await api.setTsSettings({ password: v })); torrReset() } catch (e) { return String((e as Error).message || e) }
-                  },
-                })} />
-            ) : null}
-            <Param name="Хранить раздачи в списке TorrServer" value={ts.save_db} descr="Иначе раздача уходит из TorrServer после просмотра"
-              onClick={() => saveTs({ save_db: !ts.save_db }).then(() => torrReset())} />
-            {toAdmin('probewalk', 'Сервер сам читает дорожки раздач через мой TorrServer')}
-            <div class="params__title">Запасной TorrServer</div>
-            <Param name="Адрес" value={ts.backup_url || 'Нет'}
-              warn={!!ts.backup_url && !!backupSt && !!backupSt.error}
-              descr={!ts.backup_url ? 'Если мой не отвечает, устройства берут этот (другой компьютер, сервер у друзей)'
-                : (backupSt === undefined ? 'Проверяю…' : !backupSt ? 'Не проверить отсюда' : backupSt.error ? 'Не отвечает отсюда: ' + backupSt.error : 'Работает, ' + backupSt.version)
-                  + (own && own.backup ? ' · сейчас вместо моего' : ' · берётся, когда мой не отвечает')}
-              onClick={() => setAsk({
-                kind: 'input', title: 'Запасной TorrServer', value: ts.backup_url || '', hint: 'Как его видят ваши устройства: http://192.168.1.6:8090, https://ts2.example.com. Пусто — без запасного',
-                onSave: async (v) => {
-                  try {
-                    setTs(await api.setTsSettings({ backup_url: v.trim() ? await withScheme(v) : '' }))
-                    torrReset()
-                    await loadOwn()
-                  } catch (e) {
-                    return String((e as Error).message || e)
-                  }
-                },
-              })} />
-            {ts.backup_url ? (
-              <>
-                {!ts.away || ts.backup_public_url ? <Param name="Адрес снаружи" value={ts.backup_public_url || '—'} descr="Запасной для устройств не из домашней сети. Пусто — везде один адрес"
-                  onClick={() => setAsk({
-                    kind: 'input', title: 'Запасной TorrServer снаружи', value: ts.backup_public_url || '', hint: 'Например, https://torr2.example.com',
-                    onSave: async (v) => {
-                      try { setTs(await api.setTsSettings({ backup_public_url: v })); torrReset(); loadBackup() } catch (e) { return String((e as Error).message || e) }
-                    },
-                  })} /> : null}
-                <Param name="Логин" value={ts.backup_user || '—'} descr="Если запасной запущен с паролем (--httpauth)"
-                  onClick={() => setAsk({
-                    kind: 'input', title: 'Логин запасного TorrServer', value: ts.backup_user || '', hint: 'Пусто — без пароля',
-                    onSave: async (v) => {
-                      try { setTs(await api.setTsSettings({ backup_user: v })); torrReset(); loadBackup() } catch (e) { return String((e as Error).message || e) }
-                    },
-                  })} />
-                {ts.backup_user ? (
-                  <Param name="Пароль" value={ts.backup_has_password ? '••••••' : '—'}
-                    onClick={() => setAsk({
-                      kind: 'input', title: 'Пароль запасного TorrServer', value: '', hint: 'Новый пароль', secret: true,
-                      onSave: async (v) => {
-                        try { setTs(await api.setTsSettings({ backup_password: v })); torrReset(); loadBackup() } catch (e) { return String((e as Error).message || e) }
-                      },
-                    })} />
-                ) : null}
-              </>
-            ) : null}
-            </>
-          ) : null}
-          <div class="params__title">На этом устройстве — вместо моего</div>
-          <Param name="Свой TorrServer" value={dts.url || 'Нет — мой'}
-            descr={dts.url ? (!own || (!own.version && !own.error) ? 'Проверяю…' : own.error ? 'Не отвечает отсюда: ' + own.error : 'Работает, ' + own.version)
-              : 'Только для этого устройства (приставка со своим TorrServer, проектор у друзей); устройство работает с ним само'}
-            onClick={() => setDevice('Свой TorrServer', 'url', 'Как его видит это устройство: http://192.168.1.5:8090, https://ts.example.com. Пусто — мой TorrServer')} />
-          <Param name="Найти TorrServer" value={finding ? 'Ищу…' : undefined}
-            descr={(window as any).AndroidJS ? 'Ищет на приставке и в её домашней сети'
-              : 'Ищет на этом компьютере и в домашней сети (браузер может спросить разрешение на доступ к локальной сети)'}
-            onClick={runFind} />
-          <TorrServeOnBox current={dts.url} pick={pick} flash={flash} use={async () => {
-            deviceTS.set({ url: LOOPBACK, user: '', password: '', player: '' })
-            await deviceChanged()
-          }} />
-          {dts.url ? (
-            <>
-              <Param name="Логин" value={dts.user || '—'} descr="Если TorrServer запущен с паролем (--httpauth)"
-                onClick={() => setDevice('Логин TorrServer', 'user', 'Пусто — без пароля')} />
-              <Param name="Пароль" value={dts.password ? '••••••' : '—'}
-                onClick={() => setDevice('Пароль TorrServer', 'password', '')} />
-              <Param name="Адрес для плееров" value={dts.player || 'Тот же'}
-                descr="Если плееры видят TorrServer по другому адресу, чем это устройство"
-                onClick={() => setDevice('Адрес для плееров', 'player', 'Например, http://192.168.1.5:8090. Пусто — тот же')} />
-            </>
-          ) : null}
-          <Param name="Проверить скорость" descr={speed || (dts.url ? 'Это устройство ↔ TorrServer (тем путём, каким пойдёт видео)' : 'Это устройство ↔ TorrServer (тем путём, каким пойдёт видео) и сервер ↔ TorrServer')}
-            onClick={runSpeed}>
-            {speedFor !== null ? <SpeedBadges mbps={speedFor} /> : null}
-          </Param>
-          {dts.url ? (
-            <Param name="Забыть свой TorrServer" descr="Адрес, логин и адрес для плееров — снова мой TorrServer"
-              onClick={() => pick('Забыть TorrServer этого устройства и вернуться к моему?', [{ label: 'Сбросить', value: true }, { label: 'Отмена', value: false }], false,
-                async (yes) => {
-                  if (!yes) return
-                  deviceTS.set({ url: '' })
-                  await deviceChanged()
-                  flash('Теперь мой TorrServer')
-                }, true)} />
-          ) : null}
-          <div class="params__title">{dts.url ? 'Настройки TorrServer этого устройства' : 'Настройки TorrServer'}</div>
-          {ts.rented && !dts.url ? <div class="uadmin__hint muted">Настройки арендованного TorrServer задаёт администратор</div> : own && own.ts ? (
-            <>
-              {/* TorrServer's «responsive» reads hand a piece not downloaded yet as zeros: the video breaks after a seek
-                  (a browser: «cannot play», a box's decoder errors) — said first, with the way out */}
-              {own.ts.ResponsiveMode ? (
-                <Param name="Включён быстрый режим чтения" value="Выключить" warn alert
-                  descr="TorrServer отдаёт ещё не скачанные куски нулями: после перемотки и пропуска заставки видео ломается («Браузер не может воспроизвести», ошибки декодирования). Нажмите, чтобы выключить"
-                  onClick={() => saveOwn({ ResponsiveMode: false }).then(() => flash('Быстрый режим чтения выключен'))} />
-              ) : (
-                // first, as it decides whether a seek works; off — its plain switch
-                <Param name={fastToggle.name} value={false} descr={fastToggle.descr}
-                  onClick={() => saveOwn({ ResponsiveMode: true })} />
-              )}
-              {tsNumbers.map((p) => (
-                <Param key={p.key} name={p.name} value={label(p.options, own.ts![p.key] as number)} descr={p.descr}
-                  onClick={() => pick(p.name, p.options, own.ts![p.key], (v) => saveOwn({ [p.key]: v }))} />
-              ))}
-              {tsToggles.filter((p) => p !== fastToggle).map((p) => (
-                <Param key={p.key} name={p.name} value={!!own.ts![p.key]} descr={p.descr}
-                  onClick={() => saveOwn({ [p.key]: !own.ts![p.key] })} />
-              ))}
-            </>
-          ) : <div class="muted">{own && own.error ? 'Настройки недоступны: TorrServer не отвечает отсюда' : 'Читаю настройки…'}</div>}
-          {tsBusy ? <div class="muted">Сохраняю…</div> : null}
-        </div>
-      )}
-
-        </>
-      ) : null}
+      {section === 'torrserver' ? (!ts ? <Spinner /> : tsPage(ts)) : null}
 
       {section === 'trackers' ? (
         <>
@@ -1288,7 +1335,7 @@ function InputAsk({ ask, onClose }: { ask: Extract<Ask, { kind: 'input' }>; onCl
       <div class="settings__buttons">
         <Button primary onClick={() => save(value)}>{busy ? 'Проверяю…' : 'Сохранить'}</Button>
         {ask.link && (!isTV || (window as any).AndroidJS) && canOpenLinks() ? <Button onClick={() => openLink(ask.link!.href)}>Получить ключ ↗</Button> : null}
-        <Button onClick={() => save('')}>По умолчанию</Button>
+        {ask.value || ask.secret ? <Button onClick={() => save('')}>{ask.clear || 'По умолчанию'}</Button> : null}
       </div>
     </Modal>
   )

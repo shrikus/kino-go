@@ -514,7 +514,7 @@ document.addEventListener('click', (e) => {
 imgFallback()
 window.addEventListener('kg-look', applyLook) // the user's settings changed on another device: the theme
 window.addEventListener('kg-device', applyLook) // the device's settings changed elsewhere: size, animation, pictures
-onGo((r) => r.name === 'player' && handOff(r.launch)) // «Клиент TorrServer» — the TorrServe app: our player not opened
+onGo((r) => r.name === 'player' && handOff(r.launch)) // «Чем открывать раздачи» — the TorrServe app: our player not opened
 installTitle()
 render(foreignFrame() ? <Foreign /> : <Gate />, document.getElementById('app')!)
 

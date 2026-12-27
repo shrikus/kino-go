@@ -14,8 +14,14 @@ import { Button, Modal } from '../ui/parts'
 import { TgWait } from '../ui/telegram'
 
 const opened = new EventTarget()
-// openStart: the window over whatever is on the screen (StartHost shows it)
-export const openStart = () => opened.dispatchEvent(new Event('open'))
+// openStart: the window over whatever is on the screen (StartHost shows it). From Settings → TorrServer itself: address
+// asks for one's own right there (the window's button would lead to the same page), closed reads the page again
+interface From { address?: () => void; closed?: () => void }
+let from: From = {}
+export const openStart = (f: From = {}) => {
+  from = f
+  opened.dispatchEvent(new Event('open'))
+}
 
 // a guest sent to log in from here: the window comes back by itself after the login (an hour at most)
 const BACK = 'kg_start_back'
@@ -42,9 +48,9 @@ export function StartHost({ user }: { user?: AuthState['user'] }) {
   useEffect(() => {
     if (!back || !health.ts) return
     setBack(false)
-    if (health.ts === 'none') setOpen(true)
+    if (health.ts === 'none') openStart()
   }, [back, health.ts])
-  return open ? <Start onClose={() => setOpen(false)} /> : null
+  return open ? <Start address={from.address} onClose={() => { setOpen(false); if (from.closed) from.closed() }} /> : null
 }
 
 export interface Ways { offer: RentOffer | null; me: RentMe | null; user?: AuthState['user']; state: Try }
@@ -116,7 +122,7 @@ export function TryButton({ ways, onDone, onLogin }: { ways: Ways; onDone: () =>
 }
 
 // Start: the window. onReady: a TorrServer is there now (the player starts the film again); else it only closes
-export function Start({ onClose, onReady }: { onClose: () => void; onReady?: () => void }) {
+export function Start({ onClose, onReady, address }: { onClose: () => void; onReady?: () => void; address?: () => void }) {
   const ways = useWays()
   const [done, setDone] = useState(false)
   // the same window with another button: the remote's focus goes to it (after the Telegram window gave its own back)
@@ -126,6 +132,7 @@ export function Start({ onClose, onReady }: { onClose: () => void; onReady?: () 
     return () => clearTimeout(t)
   }, [done])
   const to = (f: () => void) => () => { onClose(); setTimeout(f, 0) } // the window first: Back must not meet it
+  // address: its window after this one has given the focus back, else the remote would stay under it
   if (done) {
     return (
       <Modal title="Готово, можно смотреть" onClose={onReady || onClose}>
@@ -163,7 +170,7 @@ export function Start({ onClose, onReady }: { onClose: () => void; onReady?: () 
             <>
               {inBrowser ? <Button autofocus={!ours} onClick={to(() => go({ name: 'guide', at: 'torrserver' }))}>Инструкция по шагам</Button>
                 : <div class="muted">Инструкция: откройте на телефоне {location.host}/apps</div>}
-              <Button autofocus={!ours && !inBrowser} onClick={rent}>Уже поставили — указать адрес</Button>
+              <Button autofocus={!ours && !inBrowser} onClick={address ? () => { onClose(); setTimeout(address, 50) } : rent}>Уже поставили — указать адрес</Button>
             </>
           )}
         </section>

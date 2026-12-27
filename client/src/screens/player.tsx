@@ -459,7 +459,7 @@ export function Player({ launch }: { launch: Launch }) {
     setFailed(false)
     setFastOn(false)
     setError(null)
-    // the TorrServe app as «Клиент TorrServer» (set while this page was open, «Повторить»): it plays, not this page
+    // the TorrServe app as «Чем открывать раздачи» (set while this page was open, «Повторить»): it plays, not this page
     if (handOff(launch)) {
       leave()
       return

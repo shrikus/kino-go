@@ -115,6 +115,7 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
   const [by, setBy] = useState<Way | undefined>(undefined) // not by Stars
   const [ways, setWays] = useState<RentPlan | null>(null) // chosen, how to pay is not yet
   const [picking, setPicking] = useState(false) // the server's window
+  const [apps, setApps] = useState(false) // what other programs need, unfolded
   const was = useRef<boolean | undefined>(undefined) // the term ran when last asked
   useEffect(() => {
     const load = () => api.rentMe().then((x) => {
@@ -204,7 +205,7 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
       <Param name="Смотреть через него" value={!!me.use}
         descr={<><Term until={me.until!} trial={me.trial} />{' · видео одновременно: ' + me.streams + ', из разных мест: ' + me.ips
           + (onDevice ? ' · на этом устройстве задан свой TorrServer, он важнее' : '')}</>}
-        onClick={() => save({ use: !me.use }, me.use ? 'Теперь мой TorrServer' : 'Теперь арендованный TorrServer')} />
+        onClick={() => save({ use: !me.use }, me.use ? 'Арендованный выключен' : 'Теперь арендованный TorrServer')} />
       {buy}
       {servers.length > 1 ? (
         <Param name="Сервер" value={(on ? on.name : '—') + (me.auto ? ' (выбран сам)' : '')} descr="Если выбранный не отвечает, берётся другой"
@@ -212,6 +213,10 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
       ) : null}
       {picking ? <ServerPick me={me} onClose={() => setPicking(false)} onPick={(id) => { setPicking(false); save({ server: id }, 'Сервер выбран') }} /> : null}
       {me.login && me.password && me.url ? (
+        <Param name="Смотреть в другой программе" value={apps ? 'Свернуть' : 'Показать'} descr="Адрес, логин и пароль для TorrServe и других. В самом KinoGo ничего вводить не нужно"
+          onClick={() => setApps(!apps)} />
+      ) : null}
+      {apps && me.login && me.password && me.url ? (
         <>
           {canShare() ? (
             <Param name="Подключить приложение TorrServe" value={byTorrServe() ? 'Раздачи открывает TorrServe' : undefined}
