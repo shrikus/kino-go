@@ -9,6 +9,8 @@ import { Button, Choice, Modal, Spinner } from '../ui/parts'
 import { QR } from '../ui/qr'
 import { noOpen } from '../ui/telegram'
 import { inBrowser } from '../platform'
+import { settings } from '../store'
+import { byTorrServe, canShare, keyedURL, shareTorrServer } from '../torrserve'
 import { measureLink, Param, SpeedBadges, type Ask } from './settings'
 
 type Props = { ask: (a: Ask) => void; flash: (s: string) => void }
@@ -188,6 +190,14 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
   const copy = (what: string, text: string) => copyText(text).then((ok) => flash(ok ? what + ': скопировано' : text))
   const servers = me.servers || []
   const on = servers.find((x) => x.id === me.server)
+  const link = me.url && me.password ? keyedURL(me.url, me.password) : ''
+  const connect = (outside: boolean) => {
+    if (outside) {
+      settings.set({ tsClient: 'app' })
+      window.dispatchEvent(new Event('kg-health'))
+    }
+    if (!shareTorrServer('KinoGo — ' + (on ? on.name : 'аренда'), link)) flash('Не удалось открыть TorrServe')
+  }
   return (
     <>
       <div class="params__title">Арендованный TorrServer</div>
@@ -203,15 +213,33 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
       {picking ? <ServerPick me={me} onClose={() => setPicking(false)} onPick={(id) => { setPicking(false); save({ server: id }, 'Сервер выбран') }} /> : null}
       {me.login && me.password && me.url ? (
         <>
-          <Param name="Для других программ" value={me.url} descr="Адрес для Lampa и других программ с TorrServer. Не играют только раздачи с пометкой «приватная»"
-            onClick={() => copy('Адрес', me.url!)} />
-          <Param name="Логин" value={me.login} onClick={() => copy('Логин', me.login!)} />
-          <Param name="Пароль" value={me.password} onClick={() => copy('Пароль', me.password!)} />
-          <Param name="Сменить пароль" descr="В KinoGo сменится сам, в других программах нужно ввести новый"
+          {canShare() ? (
+            <Param name="Подключить приложение TorrServe" value={byTorrServe() ? 'Раздачи открывает TorrServe' : undefined}
+              descr="Передать этот сервер в TorrServe на приставке. После смены сервера или адреса подключите заново"
+              onClick={() => ask({
+                kind: 'pick', title: 'Подключить TorrServe', current: undefined, confirm: true,
+                note: 'Откроется TorrServe. Нажмите в нём на адрес сервера вверху слева, в списке выберите «KinoGo — ' + (on ? on.name : 'аренда')
+                  + '» и нажмите «Применить». Сервер виден в списке 5 минут или пока вы не вернётесь в KinoGo.',
+                options: [
+                  { label: 'Подключить и смотреть через TorrServe', value: 'app' },
+                  { label: 'Только подключить', value: 'link' },
+                ],
+                onPick: (v: string) => connect(v === 'app'),
+              })} />
+          ) : null}
+          <Param name="Адрес для TorrServe" value={link} descr="Введите его в приложении вместо адреса сервера, логин и пароль оставьте пустыми. Никому не показывайте: внутри ваш ключ"
+            onClick={() => copy('Адрес', link)} />
+          <Param name="Адрес, логин и пароль отдельно" value="Показать" descr="Для программ, которые спрашивают их по одному"
             onClick={() => ask({
-              kind: 'pick', title: 'Сменить пароль арендованного TorrServer?', note: 'Идущий сейчас просмотр прервётся',
+              kind: 'pick', title: 'Адрес, логин и пароль', note: 'Нажмите, чтобы скопировать', current: undefined,
+              options: [['Адрес', me.url!], ['Логин', me.login!], ['Пароль', me.password!]].map(([what, text]) => ({ label: what + ': ' + text, value: [what, text] })),
+              onPick: ([what, text]: string[]) => copy(what, text),
+            })} />
+          <Param name="Сменить адрес и пароль" descr="Если их узнал кто-то ещё. Прежние перестанут работать: в TorrServe введите новый адрес, KinoGo возьмёт его сам"
+            onClick={() => ask({
+              kind: 'pick', title: 'Сменить адрес и пароль арендованного TorrServer?', note: 'Идущий сейчас просмотр прервётся',
               options: [{ label: 'Сменить', value: true }, { label: 'Отмена', value: false }], current: false, confirm: true,
-              onPick: (yes: boolean) => { if (yes) save({ new_password: true }, 'Пароль новый: заработает в течение минуты') },
+              onPick: (yes: boolean) => { if (yes) save({ new_password: true }, 'Адрес новый: заработает в течение минуты') },
             })} />
         </>
       ) : null}

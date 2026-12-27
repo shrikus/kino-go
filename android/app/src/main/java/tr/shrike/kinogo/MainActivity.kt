@@ -44,6 +44,7 @@ class MainActivity : Activity() {
     private lateinit var apks: Apks
     private lateinit var updater: Updater
     private lateinit var torrServe: TorrServe
+    private lateinit var share: TorrServerShare
     private var lastBack = 0L
     private var silent = "" // the address that did not answer: opened anyway when asked for again
     private var backDown = false // Back was pressed here (its release is ours)
@@ -59,7 +60,8 @@ class MainActivity : Activity() {
         apks = Apks(this)
         updater = Updater(this, apks)
         torrServe = TorrServe(this, apks)
-        bridge = Bridge(this, { js -> if (alive()) web.evaluateJavascript(js, null) }, { updater.check(true) }, torrServe)
+        share = TorrServerShare(this)
+        bridge = Bridge(this, { js -> if (alive()) web.evaluateJavascript(js, null) }, { updater.check(true) }, torrServe, share)
         bridge.server = serverUrl()
         web = makeWeb()
         start = ServerScreen(this) { openServer(it) }
@@ -325,10 +327,12 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         web.onResume()
+        share.stop() // back from TorrServe: it has the address, or does not want it
         // back from a player app: the page takes the keys again (some boxes leave the WebView without the focus,
         // and then only Back, which this activity handles itself, would work)
         if (!start.shown) web.requestFocus(View.FOCUS_DOWN)
         apks.resumed()
+        bridge.resumed()
     }
 
     // a player app closed (Bridge opened it for a result): the page hears where it stopped
@@ -356,6 +360,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        share.stop()
         bridge.page = ""
         web.destroy()
         super.onDestroy()

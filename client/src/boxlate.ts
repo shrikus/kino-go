@@ -7,8 +7,9 @@ import { api, type Card, type Item, type TorrentFile } from './api'
 import { episodes, history, lastMinutes, nearEnd, timecodes } from './store'
 import { torr } from './torr'
 
-// PlayerDone: what our Android app says when the box's player closes (AndroidJS.playerResults) — seconds
-export type PlayerDone = { ok: boolean; elapsed: number; position?: number; duration?: number; end?: string; error?: string; url?: string; at?: number; tracks?: { a?: number; t?: number } }
+// PlayerDone: what our Android app says when the box's player closes (AndroidJS.playerResults) — seconds; blind: the
+// player had no way to say where it stopped
+export type PlayerDone = { ok: boolean; elapsed: number; position?: number; duration?: number; end?: string; error?: string; url?: string; at?: number; blind?: boolean; tracks?: { a?: number; t?: number } }
 
 type Ep = { id: number; s: number; e: number }
 // Away: the title, the release's torrent and the file handed to the player, the episodes in its order (season and
@@ -22,12 +23,13 @@ const KEY = 'kg_box_away'
 // The player's own «to the end» with a position is taken only where that position is near the end, when a length is
 // known — the file's (d), else the card's runtime (runtime, seconds: a cut may differ, so 80% of it): VLC says
 // «completed» too when it quits early (a stream that ran dry, a decoder it lacks) — at 0:08 that is no watched film
+// (blind and open far longer than the video lasts: the box was left on something else — nothing is known)
 export function playedOut(r: PlayerDone, d: number, credits?: number, runtime?: number): boolean {
   const pos = r.position || 0
   const end = d > 0 ? d * 0.9 : runtime && runtime > 0 ? runtime * 0.8 : 0
   return (r.end === 'playback_completion' && (pos > 0 ? pos >= end : r.elapsed >= 60))
     || nearEnd(pos, d, credits)
-    || (!pos && d > 0 && r.elapsed >= d * 0.9)
+    || (!pos && d > 0 && r.elapsed >= d * 0.9 && !(r.blind && r.elapsed > d * 1.3 + 600))
 }
 
 // reallyOver: of what counts as watched, what surely was the end — the next episode starts by itself only then. A stop

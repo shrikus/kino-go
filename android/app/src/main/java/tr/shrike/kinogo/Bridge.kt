@@ -39,6 +39,8 @@ import org.json.JSONObject
  *   torrServe()             TorrServe (the TorrServer app) on this box: {"installed": version code or -1, "name"}
  *   installTorrServe()      download TorrServe's latest release and install (or update) it
  *   openTorrServe()         open TorrServe (true when it is there) — where TorrServer is installed and started
+ *   shareTorrServer(name, url)  show TorrServe a TorrServer by its https address (a rented one, the viewer's key in it) and
+ *                           open TorrServe: its search finds it under that name (TorrServerShare); true when opened
  *   findTorrServers(cb)     look for TorrServers on the box and its home network; calls window[cb](list) with
  *                           [{"url", "version", "login"}]
  *   openYoutube(urlOrId)    a YouTube video (https://www.youtube.com/watch?v=ID, youtu.be/ID or the bare ID) in the
@@ -52,7 +54,7 @@ import org.json.JSONObject
  * Calls come on a WebView thread; anything touching the UI goes to the activity's thread.
  */
 class Bridge(private val activity: Activity, private val js: (String) -> Unit, private val update: () -> Unit = {},
-             private val ts: TorrServe? = null) {
+             private val ts: TorrServe? = null, private val share: TorrServerShare? = null) {
     private val prefs = activity.getSharedPreferences("kinogo", Context.MODE_PRIVATE)
 
     // the main frame's URL (MainActivity sets it in onPageStarted) and the configured server: read on the WebView's
@@ -67,6 +69,9 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
     // heavy video plays, and the result then reaches a new activity
     private var playerAt = prefs.getLong("away_at", 0L)
     private var playerPkg = prefs.getString("away_pkg", "") ?: ""
+
+    // it plays in a task of its own (vlcApart): no result comes, KinoGo in front again is its end (resumed)
+    private var apart = false
 
     @JavascriptInterface
     fun openPlayer(url: String, json: String?) {
@@ -85,7 +90,8 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
 
     // Link: a stream and its name; Extra: what a player may take besides the video — subtitle files, the episodes, the
     // skip markers (mpvNova's JSON, "" — none)
-    private data class Link(val url: String, val name: String)
+    // (on: the subtitles to start with; subs: an episode's own)
+    private data class Link(val url: String, val name: String, val on: Boolean = false, val subs: List<Link> = emptyList())
     private data class Extra(val subs: List<Link> = emptyList(), val playlist: List<Link> = emptyList(),
                              val marks: String = "")
 
@@ -95,7 +101,7 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
         return (0 until a.length()).mapNotNull { i ->
             val x = a.optJSONObject(i) ?: return@mapNotNull null
             val u = x.optString("url")
-            if (site(u) == null) null else Link(u, x.optString("name"))
+            if (site(u) == null) null else Link(u, x.optString("name"), x.optBoolean("on"), links(x, "subs"))
         }.take(200)
     }
 
@@ -140,10 +146,13 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
     @Suppress("DEPRECATION")
     fun playerDone(code: Int, data: Intent?) {
         if (playerAt == 0L) return
+        val blind = apart
+        apart = false
         val secs = ((System.currentTimeMillis() - playerAt) / 1000).coerceAtLeast(0)
         playerAt = 0L
         prefs.edit().remove("away_at").remove("away_pkg").apply()
         val o = JSONObject().put("ok", code == Activity.RESULT_OK).put("elapsed", secs).put("at", System.currentTimeMillis())
+        if (blind) o.put("blind", true)
         // the player's answer read with care: a bundle with a class of the player's own fails to unparcel (Android
         // before 13 throws) — then what is known without it
         try {
@@ -169,6 +178,11 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
         ui {
             if (ours()) js("window.kgPlayerDone ? (AndroidJS.takePlayerResult(), window.kgPlayerDone($o)) : window.kgPlayerLate && window.kgPlayerLate()")
         }
+    }
+
+    // resumed: KinoGo is in front again — a player in a task of its own (apart) gives no result: this is its end
+    fun resumed() {
+        if (apart) playerDone(Activity.RESULT_CANCELED, null)
     }
 
     // notStarted: no player took the video (none, the choice dismissed, every start failed) — the page hears it at once
@@ -215,6 +229,17 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
         val t = ts ?: return false
         if (!ours() || Apks.installed(activity, TorrServe.PKG) < 0) return false
         ui { t.open() }
+        return true
+    }
+
+    @JavascriptInterface
+    fun shareTorrServer(name: String, url: String): Boolean {
+        val t = ts ?: return false
+        val s = share ?: return false
+        if (!ours() || !url.startsWith("https://") || site(url) == null || url.length > 200) return false
+        if (Apks.installed(activity, TorrServe.PKG) < 0) return false
+        // a service's name holds 63 bytes: 30 letters of ours
+        ui { s.start(name.take(30).ifBlank { "KinoGo" }, url); t.open() }
         return true
     }
 
@@ -322,8 +347,9 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
         val p = pkg.lowercase()
         when {
             p.startsWith("org.videolan.vlc") -> { // a Long, and from_start off (VLC's own resume point else)
-                intent.putExtra("from_start", ms <= 0)
-                intent.putExtra("position", ms)
+                // in a task of its own it never says where it stopped: with nothing known here, its own resume point
+                intent.putExtra("from_start", ms <= 0 && !vlcApart(p))
+                if (ms > 0) intent.putExtra("position", ms)
             }
             p in VIMU -> if (ms > 0) {
                 intent.putExtra("position", ms.toInt())
@@ -335,12 +361,16 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
         }
     }
 
-    // extras: the subtitle files and the episodes, to the players that take them (as Lampa's app hands them)
+    // extras: the subtitle files and the episodes, to the players that take them; VLC takes
+    // neither (its subtitles_location is a file of the box's own, never a link)
     private fun extras(intent: Intent, pkg: String, x: Extra) {
         val p = pkg.lowercase()
         val subs = x.subs.map { Uri.parse(it.url) }.toTypedArray<android.os.Parcelable>()
         val subNames = x.subs.mapIndexed { i, s -> s.name.ifEmpty { "Субтитры ${i + 1}" } }.toTypedArray()
+        val on = x.subs.filter { it.on }.map { Uri.parse(it.url) }.toTypedArray<android.os.Parcelable>()
         val list = x.playlist.size > 1
+        // the one to start with, by the viewer's setting; none — the player's own choice
+        if (on.isNotEmpty() && p !in VIMU) intent.putExtra("subs.enable", on)
         when {
             p in MX || p == DDD -> {
                 // the episodes, MX's way (DDD Player reads the same keys, as TorrServe hands them)
@@ -351,12 +381,12 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
                     intent.putExtra("video_list_is_explicit", true)
                     val start = at(intent.data, x.playlist)
                     intent.putExtra("start_index", start) // DDD: when the data matches none
-                    // DDD: each episode's subtitles (a Bundle of uris and names) — this one's, the rest none
-                    if (p == DDD && subs.isNotEmpty()) intent.putParcelableArrayListExtra("video_list.subtitles",
-                        ArrayList(x.playlist.indices.map { i ->
+                    // DDD: each episode's subtitles (a Bundle of uris and names)
+                    if (p == DDD && x.playlist.any { it.subs.isNotEmpty() }) intent.putParcelableArrayListExtra("video_list.subtitles",
+                        ArrayList(x.playlist.map { e ->
                             android.os.Bundle().apply {
-                                putParcelableArray("uris", if (i == start) subs else emptyArray())
-                                putStringArray("names", if (i == start) subNames else emptyArray())
+                                putParcelableArray("uris", e.subs.map { Uri.parse(it.url) }.toTypedArray<android.os.Parcelable>())
+                                putStringArray("names", e.subs.mapIndexed { i, s -> s.name.ifEmpty { "Субтитры ${i + 1}" } }.toTypedArray())
                             }
                         }))
                 }
@@ -376,10 +406,12 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
                 }
                 if (x.marks.isNotEmpty()) intent.putExtra("skip_segments", x.marks)
             }
-            p == "is.xyz.mpv" -> if (subs.isNotEmpty()) intent.putExtra("subs", subs)
+            // mpv: the files and a place to start do not go together (it fetches the files first and the place comes
+            // too late, the film starts over): the place wins
+            p == "is.xyz.mpv" -> if (subs.isNotEmpty() && !intent.hasExtra("position")) intent.putExtra("subs", subs)
             // ViMu: its title as forcename; a file list of its own type, the start among them (TorrServe's way) — its
-            // playlist activity takes it (start() names it); one subtitle file as forcedsrt, in a list this episode's
-            // (asussrtlist, "" for the rest)
+            // playlist activity takes it (start() names it); one subtitle file as forcedsrt, in a list each episode's
+            // (asussrtlist, "" — none)
             p in VIMU -> {
                 intent.getStringExtra("title")?.let { intent.putExtra("forcename", it) }
                 if (list) {
@@ -388,9 +420,9 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
                     intent.putStringArrayListExtra("asusfilelist", ArrayList(x.playlist.map { it.url }))
                     intent.putStringArrayListExtra("asusnamelist", ArrayList(x.playlist.map { it.name }))
                     intent.putExtra("startindex", start)
-                    if (x.subs.isNotEmpty()) intent.putStringArrayListExtra("asussrtlist",
-                        ArrayList(x.playlist.indices.map { i -> if (i == start) x.subs[0].url else "" }))
-                } else if (x.subs.isNotEmpty()) intent.putExtra("forcedsrt", x.subs[0].url)
+                    if (x.playlist.any { it.subs.isNotEmpty() }) intent.putStringArrayListExtra("asussrtlist",
+                        ArrayList(x.playlist.map { e -> one(e.subs) }))
+                } else if (x.subs.isNotEmpty()) intent.putExtra("forcedsrt", one(x.subs))
             }
             p in UPLAYER -> if (list) {
                 intent.getStringExtra("title")?.let { intent.putExtra("playlistTitle", it) }
@@ -399,6 +431,18 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
                 intent.putExtra("playlistPosition", at(intent.data, x.playlist))
             }
         }
+    }
+
+    // one: the file for a player that takes one — that of the setting, else the first (the page puts Russian ones first)
+    private fun one(subs: List<Link>): String = (subs.firstOrNull { it.on } ?: subs.firstOrNull())?.url ?: ""
+
+    // vlcApart: VLC with its TV interface opens its player again as a new task when it is started while something plays
+    // there; inside KinoGo's task both windows then close at once. So on a TV it gets a task of its own — and gives no
+    // result
+    private fun vlcApart(pkg: String): Boolean {
+        val pm = activity.packageManager
+        return pkg.lowercase().startsWith("org.videolan.vlc") &&
+            (pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK) || !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN))
     }
 
     // at: where the video handed is in the episodes — by its TorrServer file index (index=), else its URL; 0 — not found
@@ -472,7 +516,8 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
         startAt(intent, pkg, startMs)
         extras(intent, pkg, extra)
         // for a result (a new task would answer at once, empty): where the player stopped comes back to the page
-        intent.flags = intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv()
+        val own = vlcApart(pkg)
+        if (!own) intent.flags = intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv()
         intent.putExtra("return_result", true) // MX Player answers only when asked
         // a player whose link handler is not the player (VLC's StartActivity: until VLC has its all-files permission it
         // sends the viewer to that setting instead of playing — on a TV box often a screen that is not there, and VLC
@@ -484,7 +529,8 @@ class Bridge(private val activity: Activity, private val js: (String) -> Unit, p
         for ((i, cls) in tries.withIndex()) {
             intent.setClassName(pkg, cls)
             try {
-                activity.startActivityForResult(intent, REQ_PLAYER)
+                if (own) activity.startActivity(intent) else activity.startActivityForResult(intent, REQ_PLAYER)
+                apart = own
                 playerAt = System.currentTimeMillis()
                 playerPkg = pkg
                 prefs.edit().putLong("away_at", playerAt).putString("away_pkg", pkg).remove("player_result").apply()

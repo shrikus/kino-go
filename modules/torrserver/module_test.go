@@ -81,3 +81,27 @@ func TestDiscImage(t *testing.T) {
 		t.Fatalf("the image picked: %+v", f)
 	}
 }
+
+func TestDescribeAnime(t *testing.T) {
+	d := "Ore dake Level Up na Ken/Season 1/"
+	files := describe([]tsFile{
+		{1, d + "[Xspitfire911] Ore dake Level Up na Ken 01 [BDRip 1080p x265 FLAC].mkv", 1 << 30},
+		{2, d + "[Xspitfire911] Ore dake Level Up na Ken 02v2 [BDRip 1080p x265 FLAC].mkv", 1 << 30},
+		{3, "[Group] Show - 11.mkv", 1 << 30},
+		{4, "[Group] Show - 12.mkv", 1 << 30},
+		{5, "Films/District 09 (2009).mkv", 1 << 30},
+		{6, "Films/Se7en 1995.mkv", 1 << 30},
+		{7, "Show/Ep 07.mkv", 1 << 30},
+		{8, "Show/Show.E08.1080p.mkv", 1 << 30},
+		{9, "Show/[S01E09] Pilot.mkv", 1 << 30},
+		{10, "Show/[Group] 10 Name.mkv", 1 << 30},
+	})
+	for i, want := range []int{1, 2, 11, 12, 0, 0, 7, 8, 9, 10} {
+		if files[i].Episode != want {
+			t.Errorf("%s: episode %d, want %d", files[i].Path, files[i].Episode, want)
+		}
+	}
+	if p := pickFile(files[:2], 1, 2); p == nil || p.ID != 2 {
+		t.Errorf("S1E2: %+v", p)
+	}
+}

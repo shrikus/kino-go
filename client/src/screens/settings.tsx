@@ -268,7 +268,7 @@ function TorrServeOnBox({ current, use, pick, flash }: {
     {installed ? (
       <Param name="Клиент TorrServer" value={client === 'app' ? 'Внешний — приложение TorrServe' : 'Встроенный — KinoGo'}
         descr={client === 'app'
-          ? 'Раздача открывается в приложении TorrServe, как в Lampa: его окно загрузки (сиды, скорость), выбор файла и плеер. KinoGo не помнит, где остановились'
+          ? 'Раздача открывается в приложении TorrServe: его окно загрузки (сиды, скорость), выбор файла и плеер. KinoGo не помнит, где остановились'
           : 'KinoGo сам добавляет раздачу в TorrServer и запускает плеер: своё окно загрузки, точка продолжения, следующая серия'}
         onClick={() => pick('Клиент TorrServer', [{ label: 'Встроенный — KinoGo', value: 'inner' as const }, { label: 'Внешний — приложение TorrServe', value: 'app' as const }],
           client, (v) => { settings.set({ tsClient: v }); setApp(boxApp()); window.dispatchEvent(new Event('kg-health')) })} />

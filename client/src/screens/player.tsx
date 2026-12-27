@@ -10,7 +10,7 @@ import { copyText, externalName, infuseName, openExternal, skipSegments, type Ex
 import { back, go, top, type Launch } from '../router'
 import { episodes, history, nearEnd, settings, timecodes, trackPicks } from '../store'
 import { isTV } from '../platform'
-import { pickSubs, tvSubs } from '../subs'
+import { fileName, fileTracks, pickSubs, tvSubs } from '../subs'
 import { IconArrowBack, IconAudio, IconBack10, IconEpisodes, IconFull, IconFwd10, IconInfo, IconMute, IconNext, IconPause, IconPlay, IconPrev, IconSubs, IconVolume } from '../ui/icons'
 import { FilePick } from './filepick'
 import { Badges, Button, Modal, noPoster } from '../ui/parts'
@@ -168,46 +168,6 @@ function nextFile(files: TorrentFile[], cur: TorrentFile): TorrentFile | undefin
   return i >= 0 ? sorted[i + 1] : undefined
 }
 
-// For a box's player (our Android app hands them on, as Lampa's app does): the torrent's subtitle files of a video and
-// a series' episodes in order
-const subExt = /\.(srt|ass|ssa|vtt)$/i
-const fileName = (p: string) => p.replace(/\\/g, '/').split('/').pop() || p
-const stem = (p: string) => fileName(p).replace(/\.[^.]+$/, '').toLowerCase()
-const episodeIn = (p: string): [number, number] | null => {
-  const m = /s(\d{1,2})[ ._-]*e(\d{1,3})/i.exec(p) || /\b(\d{1,2})x(\d{2,3})\b/i.exec(p)
-  return m ? [Number(m[1]), Number(m[2])] : null
-}
-
-// subsFor: the subtitle files of the video v — named as it is (its name and more: «Film.rus.srt»), else of its episode
-// by the name, else every one when the torrent has this video alone
-export function subsFor(files: TorrentFile[], v: TorrentFile): TorrentFile[] {
-  const subs = files.filter((x) => subExt.test(x.path || x.name))
-  if (!subs.length) return []
-  const vs = stem(v.path || v.name)
-  // the video's name and then a separator or the end («Film.rus.srt», «Film.srt» — not «10.srt» for «1.mkv»)
-  let m = subs.filter((x) => {
-    const ss = stem(x.path || x.name)
-    return ss === vs || (ss.startsWith(vs) && /^[ ._\-\[(]/.test(ss.slice(vs.length)))
-  })
-  if (!m.length && v.episode) {
-    m = subs.filter((x) => {
-      const e = episodeIn(x.path || x.name)
-      return !!e && e[1] === v.episode && (!v.season || e[0] === v.season)
-    })
-  }
-  if (!m.length && files.filter((x) => x.video).length === 1) m = subs
-  return m.slice(0, 30)
-}
-
-// subName: a subtitle file as a player lists it — its path past the video's folder, without the extension
-// («Subs · Rus · Forced»)
-function subName(x: TorrentFile, v: TorrentFile): string {
-  const dir = (v.path || '').replace(/\\/g, '/').split('/').slice(0, -1).join('/')
-  let p = (x.path || x.name).replace(/\\/g, '/')
-  if (dir && p.startsWith(dir + '/')) p = p.slice(dir.length + 1)
-  return p.replace(/\.[^.]+$/, '').split('/').filter(Boolean).join(' · ')
-}
-
 // episodesOf: the videos in the order «next» walks them (nextFile), the whole list (a film's parts by their paths)
 function episodesOf(files: TorrentFile[], v: TorrentFile): TorrentFile[] {
   const videos = files.filter((f) => f.video)
@@ -333,7 +293,7 @@ export function Player({ launch }: { launch: Launch }) {
   const preloadSeen = useRef({ bytes: 0, at: 0 })
   const [box, setBox] = useState(false) // the box's player takes the stream
   // the file the box's player is playing, while its result is awaited
-  const away = useRef<{ hash: string; file: TorrentFile; stream?: string } | null>(null)
+  const away = useRef<{ hash: string; file: TorrentFile; stream?: string; from?: number } | null>(null)
   const [readyUrl, setReadyUrl] = useState('') // external "copy": the stream's link, copied by the viewer's tap
   // an external app plays it (a browser's: Infuse, VLC…): which, and the title it gets (its button on an iPhone)
   const [ext, setExt] = useState<{ kind: External; name: string } | null>(null)
@@ -598,18 +558,24 @@ export function Player({ launch }: { launch: Launch }) {
         // players that take them)
         const base = p.stream.slice(0, p.stream.lastIndexOf('/stream/'))
         const urlOf = (x: TorrentFile) => base + '/stream/' + encodeURIComponent(x.name) + '?link=' + p.hash + '&index=' + x.id + '&play'
-        const subs = subsFor(p.files, f).map((x) => ({ url: urlOf(x), name: subName(x, f) }))
+        // on: the one to start with, by the viewer's setting (Settings: subs); none — the player's own choice
+        const subsOf = (v: TorrentFile) => {
+          const l = fileTracks(p.files, v)
+          const on = pickSubs(l, prefs.subs)
+          return l.map((t) => ({ url: urlOf(p.files.find((x) => x.id === t.n)!), name: t.title || '', on: t === on }))
+        }
+        const subs = subsOf(f)
         // the episodes around this one (a long anime: a list of 200 at most, this one always in it)
         const all = episodesOf(p.files, f)
         const at = Math.max(0, all.findIndex((x) => x.id === f.id))
         const eps = all.slice(Math.max(0, at - 99), at + 100)
-        const playlist = eps.length > 1 ? eps.map((x) => ({ url: urlOf(x), name: item.title + (x.episode ? ' — ' + (x.season ? 'S' + x.season + 'E' + x.episode : 'серия ' + x.episode) : '') })) : []
+        const playlist = eps.length > 1 ? eps.map((x) => ({ url: urlOf(x), name: item.title + (x.episode ? ' — ' + (x.season ? 'S' + x.season + 'E' + x.episode : 'серия ' + x.episode) : ''), subs: subsOf(x) })) : []
         // what this screen waits for, kept should the page be gone by the player's end (boxlate.ts)
         boxAway.set(item, p.hash, f, (eps.length > 1 ? eps : [f]).map((x) => ({ id: x.id, s: x.season || launch.season || 0, e: x.episode || (x.id === f.id ? launch.episode || 0 : 0) })))
         android.openPlayer(p.stream, JSON.stringify({ title: name, position: saved, subs, playlist, marks }))
         // an app that tells when its player closes: this screen waits under it (the next episode, where it stopped)
         if (typeof android.playerResults === 'function' && android.playerResults()) {
-          away.current = { hash: p.hash, file: f }
+          away.current = { hash: p.hash, file: f, from: saved }
           setPhase('away')
           return
         }
@@ -692,6 +658,7 @@ export function Player({ launch }: { launch: Launch }) {
           w = wanted(tt)
         }
       }
+      if (tt) tt = { ...tt, subs: [...tt.subs.filter((x) => !x.file), ...fileTracks(p.files, f)] }
       setTracks(tt)
       const pickedA = w.picked, a = w.n
       setAudio(a)
@@ -975,6 +942,7 @@ export function Player({ launch }: { launch: Launch }) {
   doneRef.current = async (r: PlayerDone) => {
     const a = away.current
     if (!a || gone.current) return
+    if (r.blind) r = { ...r, elapsed: r.elapsed + (a.from || 0) }
     away.current = null
     boxAway.clear()
     // the sound or subtitles switched in the TV's player: the next file of this release starts with them
@@ -1033,7 +1001,8 @@ export function Player({ launch }: { launch: Launch }) {
       ])
     }
     if (gone.current) return
-    const pos = r.position || 0
+    // a player that cannot answer (blind: VLC on a TV): about where it was, by the clock and where it started
+    const pos = r.position || (r.blind && r.elapsed > 60 + (a.from || 0) && r.elapsed < d * 0.9 ? r.elapsed : 0)
     // a player of the box's: nobody asked for its markers on the way (our TV app's length did)
     const credits = creditsOf(a.hash, cur) ?? await creditsFor(item, ...epOf(cur), pos, d)
     if (gone.current) return

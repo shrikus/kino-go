@@ -105,9 +105,12 @@ var videoExt = map[string]bool{".iso": true, ".mkv": true, ".mp4": true, ".avi":
 	".webm": true, ".m4v": true, ".wmv": true, ".mpg": true, ".mpeg": true, ".vob": true}
 
 var (
-	reSxE     = regexp.MustCompile(`(?i)s(\d{1,2})[ ._-]?e(\d{1,4})`)
-	reXxY     = regexp.MustCompile(`(?:^|[^\d])(\d{1,2})[xх](\d{1,3})(?:[^\d]|$)`)
-	reEpWord  = regexp.MustCompile(`(?i)(?:(\d{1,4})\s*(?:серия|series|эпизод))|(?:(?:серия|episode|эп\.?|ep\.?|e)\s*(\d{1,4}))`)
+	reSxE    = regexp.MustCompile(`(?i)s(\d{1,2})[ ._-]?e(\d{1,4})`)
+	reXxY    = regexp.MustCompile(`(?:^|[^\d])(\d{1,2})[xх](\d{1,3})(?:[^\d]|$)`)
+	reEpWord = regexp.MustCompile(`(?i)(?:(\d{1,4})\s*(?:серия|series|эпизод))|(?:(?:серия|episode|(?:^|[^\p{L}])(?:эп\.?|ep\.?|e))\s*(\d{1,4}))`)
+	// anime: «[Group] Title 01 [BDRip 1080p].mkv» — the group in brackets, a two-digit number before the brackets or the end
+	reGroup   = regexp.MustCompile(`^\s*\[[^\]]*\][ ._-]*`)
+	reTail    = regexp.MustCompile(`^(.*[^\d.,])(\d{2,3})(?:v\d)?(?:[ ._-]*[\[(].*)?$`)
 	reSeason  = regexp.MustCompile(`(?i)(?:season|сезон|s)[ ._-]?(\d{1,2})(?:[^\d]|$)`)
 	reLeading = regexp.MustCompile(`^(\d{1,3})(?:[ ._-]|$)`)
 	reSample  = regexp.MustCompile(`(?i)sample|trailer|трейлер`)
@@ -116,12 +119,15 @@ var (
 // describe names the files and finds season/episode numbers in their names and folders.
 func describe(files []tsFile) []File {
 	out := make([]File, 0, len(files))
+	type tail struct{ file, n int }
+	tails := map[string][]tail{}
 	for _, f := range files {
 		name := path.Base(strings.ReplaceAll(f.Path, "\\", "/"))
 		dir := path.Dir(strings.ReplaceAll(f.Path, "\\", "/"))
 		x := File{ID: f.ID, Name: name, Path: f.Path, Size: f.Length,
 			Video: videoExt[strings.ToLower(path.Ext(name))] && !reSample.MatchString(f.Path)}
 		base := strings.TrimSuffix(name, path.Ext(name))
+		bare := reGroup.ReplaceAllString(base, "") // without the group's name before the title
 		switch {
 		case reSxE.MatchString(base):
 			m := reSxE.FindStringSubmatch(base)
@@ -132,8 +138,12 @@ func describe(files []tsFile) []File {
 		case reEpWord.MatchString(base):
 			m := reEpWord.FindStringSubmatch(base)
 			x.Episode = atoi(m[1] + m[2])
-		case reLeading.MatchString(base):
-			x.Episode = atoi(reLeading.FindStringSubmatch(base)[1])
+		case reLeading.MatchString(bare):
+			x.Episode = atoi(reLeading.FindStringSubmatch(bare)[1])
+		case x.Video && reTail.MatchString(bare):
+			m := reTail.FindStringSubmatch(bare)
+			key := dir + "/" + m[1]
+			tails[key] = append(tails[key], tail{len(out), atoi(m[2])})
 		}
 		if x.Season == 0 {
 			if m := reSeason.FindStringSubmatch(dir); m != nil {
@@ -141,6 +151,14 @@ func describe(files []tsFile) []File {
 			}
 		}
 		out = append(out, x)
+	}
+	// such a number is an episode's only when the name goes on in other files beside it (a film may end in one too)
+	for _, l := range tails {
+		if len(l) > 1 {
+			for _, t := range l {
+				out[t.file].Episode = t.n
+			}
+		}
 	}
 	return out
 }
