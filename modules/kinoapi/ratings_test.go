@@ -35,3 +35,33 @@ func TestKPStream(t *testing.T) {
 		t.Fatal("yandexStream")
 	}
 }
+
+// The sound in a playlist apart goes along with the picked quality, every address through the server.
+func TestOneVariant(t *testing.T) {
+	master := `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="ru",URI="/v/a.m3u8?x=1"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="b",NAME="ru",URI="/v/b.m3u8"
+#EXT-X-STREAM-INF:RESOLUTION=1280x720,AUDIO="b"
+/v/720.m3u8
+#EXT-X-STREAM-INF:RESOLUTION=1920x1080,AUDIO="a"
+/v/1080.m3u8
+#EXT-X-STREAM-INF:RESOLUTION=3840x2160,AUDIO="a"
+/v/2160.m3u8
+`
+	got := oneVariant(master, "https://strm.yandex.ru/m.m3u8")
+	want := `#EXTM3U
+#EXT-X-VERSION:4
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="ru",URI="/m/ratings/kp/list?u=https%3A%2F%2Fstrm.yandex.ru%2Fv%2Fa.m3u8%3Fx%3D1"
+#EXT-X-STREAM-INF:RESOLUTION=1920x1080,AUDIO="a"
+/m/ratings/kp/list?u=https%3A%2F%2Fstrm.yandex.ru%2Fv%2F1080.m3u8
+`
+	if got != want {
+		t.Fatal(got)
+	}
+	if oneVariant("#EXTM3U\n", "https://strm.yandex.ru/m.m3u8") != "" {
+		t.Fatal("a quality out of nothing")
+	}
+	if l := throughUs("#EXT-X-MAP:URI=\"i.mp4\"\n", "https://strm.yandex.ru/v/1.m3u8"); !strings.Contains(l, `URI="/m/ratings/kp/hls?u=https%3A%2F%2Fstrm.yandex.ru%2Fv%2Fi.mp4"`) {
+		t.Fatal(l)
+	}
+}

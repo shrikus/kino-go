@@ -247,6 +247,7 @@ func TestKindOf(t *testing.T) {
 // TestAutoNameTV: a TV's own browser is named by the TV, not by the "Safari" in its User-Agent
 func TestAutoNameTV(t *testing.T) {
 	for ua, want := range map[string]string{
+		"KinoGo/0.7.8 (Apple TV; tvOS)": "Apple TV · приложение",
 		"Mozilla/5.0 (SMART-TV; LINUX; Tizen 9.0) AppleWebKit/537.36 (KHTML, like Gecko) 120.0.6099.5/9.0 TV Safari/537.36":           "Телевизор Samsung",
 		"Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/108.0.5359.211 Safari/537.36 WebAppManager": "Телевизор LG",
 	} {

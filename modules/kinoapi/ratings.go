@@ -78,6 +78,8 @@ func (m *Module) routeRatings(r *core.Router) {
 	r.HandleRootFunc("GET /m/ratings/kp/collection/{name}", m.handleKPCollection)
 	r.HandleRootFunc("GET /m/ratings/kp/trailers/{id}", m.handleKPTrailers)
 	r.HandleRootFunc("GET /m/ratings/kp/trailer/{tid}/index.m3u8", m.handleKPTrailer)
+	r.HandleRootFunc("GET /m/ratings/kp/trailer/{tid}/master.m3u8", m.handleKPTrailerMaster)
+	r.HandleRootFunc("GET /m/ratings/kp/list", m.handleKPList)
 	r.HandleRootFunc("GET /m/ratings/kp/hls", m.handleKPHLS)
 }
 
@@ -447,6 +449,8 @@ var (
 	kpWidgetID  = regexp.MustCompile(`/discovery/trailer/(\d+)`)
 	kpStreamURL = regexp.MustCompile(`%22streamUrl%22:%22(https.*?)%22`)
 	hlsWidth    = regexp.MustCompile(`RESOLUTION=(\d+)x\d+`)
+	hlsAudio    = regexp.MustCompile(`AUDIO="([^"]*)"`)
+	hlsURI      = regexp.MustCompile(`URI="([^"]*)"`)
 )
 
 type kpTrailerRef struct {
@@ -577,7 +581,15 @@ func streamOfWidget(page string) (string, error) {
 
 // pickVariant: of a master playlist's qualities the widest up to 1280 (the narrowest if all are wider); "" — none
 func pickVariant(master string) string {
-	best, bestW, narrow, narrowW := "", 0, "", 1<<30
+	_, v := variantUpTo(master, 1280)
+	return v
+}
+
+// variantUpTo: a master playlist's quality the widest up to max (the narrowest if all are wider): its #EXT-X-STREAM-INF
+// line and its address
+func variantUpTo(master string, max int) (inf, addr string) {
+	var best, narrow [2]string
+	bestW, narrowW := 0, 1<<30
 	lines := strings.Split(master, "\n")
 	for i := 0; i < len(lines)-1; i++ {
 		l := strings.TrimSpace(lines[i])
@@ -589,17 +601,45 @@ func pickVariant(master string) string {
 		if m := hlsWidth.FindStringSubmatch(l); m != nil {
 			w, _ = strconv.Atoi(m[1])
 		}
-		if w <= 1280 && w > bestW {
-			best, bestW = next, w
+		if w <= max && w > bestW {
+			best, bestW = [2]string{l, next}, w
 		}
 		if w < narrowW {
-			narrow, narrowW = next, w
+			narrow, narrowW = [2]string{l, next}, w
 		}
 	}
-	if best == "" {
-		return narrow
+	if best[1] == "" {
+		best = narrow
 	}
-	return best
+	return best[0], best[1]
+}
+
+// oneVariant: a master playlist of one quality, up to 1920 wide, with its own sound — some trailers have it in a
+// playlist apart, and a quality alone is silent (AVPlayer does not start it at all). The addresses go through
+// /kp/list. "" — no quality in it
+func oneVariant(master, base string) string {
+	inf, addr := variantUpTo(master, 1920)
+	b, err := url.Parse(base)
+	if addr == "" || err != nil {
+		return ""
+	}
+	list := func(ref string) string {
+		u, err := b.Parse(ref)
+		if err != nil {
+			return ref
+		}
+		return "/m/ratings/kp/list?u=" + url.QueryEscape(u.String())
+	}
+	out := "#EXTM3U\n#EXT-X-VERSION:4\n"
+	if g := hlsAudio.FindStringSubmatch(inf); g != nil {
+		for _, l := range strings.Split(master, "\n") {
+			l = strings.TrimSpace(l)
+			if strings.HasPrefix(l, "#EXT-X-MEDIA:") && strings.Contains(l, "TYPE=AUDIO") && strings.Contains(l, `GROUP-ID="`+g[1]+`"`) {
+				out += hlsURI.ReplaceAllStringFunc(l, func(m string) string { return `URI="` + list(m[5:len(m)-1]) + `"` }) + "\n"
+			}
+		}
+	}
+	return out + inf + "\n" + list(addr) + "\n"
 }
 
 // throughUs: a media playlist with its segments' (and keys') addresses made absolute and sent through /kp/hls
@@ -610,10 +650,17 @@ func throughUs(playlist, base string) string {
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
 		l := strings.TrimSpace(sc.Text())
-		if l != "" && !strings.HasPrefix(l, "#") {
-			if u, err := b.Parse(l); err == nil {
-				l = "/m/ratings/kp/hls?u=" + url.QueryEscape(u.String())
+		through := func(ref string) string {
+			u, err := b.Parse(ref)
+			if err != nil {
+				return ref
 			}
+			return "/m/ratings/kp/hls?u=" + url.QueryEscape(u.String())
+		}
+		if strings.HasPrefix(l, "#") {
+			l = hlsURI.ReplaceAllStringFunc(l, func(m string) string { return `URI="` + through(m[5:len(m)-1]) + `"` })
+		} else if l != "" {
+			l = through(l)
 		}
 		out.WriteString(l + "\n")
 	}
@@ -630,6 +677,57 @@ func yandexStream(raw string) bool {
 	return h == "strm.yandex.ru" || strings.HasSuffix(h, ".strm.yandex.net") || strings.HasSuffix(h, ".strm.yandex.ru")
 }
 
+// kpMaster: a trailer's master playlist and where it came from
+func (m *Module) kpMaster(ctx context.Context, tid int, fresh bool) (master, at string, err error) {
+	stream, err := m.kpStream(ctx, tid, fresh)
+	if err != nil {
+		return "", "", err
+	}
+	return fetchText(ctx, stream, 1<<20)
+}
+
+func writePlaylist(w http.ResponseWriter, list string) {
+	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+	w.Header().Set("Cache-Control", "no-store") // its addresses are signed for a while
+	io.WriteString(w, list)
+}
+
+// handleKPTrailerMaster: a trailer with its sound, for a player that takes a master playlist (the Apple TV app's)
+func (m *Module) handleKPTrailerMaster(w http.ResponseWriter, r *http.Request) {
+	tid, err := strconv.Atoi(r.PathValue("tid"))
+	if err != nil || tid <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	for try := 0; try < 2; try++ { // a stream kept past its life: its address read again, once
+		var master, at string
+		if master, at, err = m.kpMaster(r.Context(), tid, try > 0); err != nil {
+			continue
+		}
+		if list := oneVariant(master, at); list != "" {
+			writePlaylist(w, list)
+			return
+		}
+		err = errors.New("no quality in the stream")
+	}
+	http.Error(w, err.Error(), http.StatusBadGateway)
+}
+
+// handleKPList: a media playlist of a trailer's master (oneVariant)
+func (m *Module) handleKPList(w http.ResponseWriter, r *http.Request) {
+	u := r.URL.Query().Get("u")
+	if !yandexStream(u) {
+		http.Error(w, "not a Yandex stream", http.StatusForbidden)
+		return
+	}
+	media, at, err := fetchText(r.Context(), u, 1<<20)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	writePlaylist(w, throughUs(media, at))
+}
+
 func (m *Module) handleKPTrailer(w http.ResponseWriter, r *http.Request) {
 	tid, err := strconv.Atoi(r.PathValue("tid"))
 	if err != nil || tid <= 0 {
@@ -638,11 +736,8 @@ func (m *Module) handleKPTrailer(w http.ResponseWriter, r *http.Request) {
 	}
 	var list string
 	for try := 0; try < 2; try++ { // a stream kept past its life: its address read again, once
-		var stream, master, at string
-		if stream, err = m.kpStream(r.Context(), tid, try > 0); err != nil {
-			continue
-		}
-		if master, at, err = fetchText(r.Context(), stream, 1<<20); err != nil {
+		var master, at string
+		if master, at, err = m.kpMaster(r.Context(), tid, try > 0); err != nil {
 			continue
 		}
 		v := pickVariant(master)
@@ -667,9 +762,7 @@ func (m *Module) handleKPTrailer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
-	w.Header().Set("Cache-Control", "no-store") // its addresses are signed for a while
-	io.WriteString(w, list)
+	writePlaylist(w, list)
 }
 
 func (m *Module) handleKPHLS(w http.ResponseWriter, r *http.Request) {

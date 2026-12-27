@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- a viewer's TorrServer (and an own KinoGo at home) is plain http at an address nobody knows ahead -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Чтобы смотреть через TorrServer в вашей домашней сети.</string>
+	<!-- the radio goes on while the viewer looks elsewhere -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
+	<!-- Infuse plays the video: whether it is installed, and the way back from it (kinogo://…) -->
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>infuse</string>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>kinogo</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>kinogo</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

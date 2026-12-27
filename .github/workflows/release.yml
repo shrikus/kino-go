@@ -60,6 +60,19 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: {name: android-unsigned, path: apk/*.apk, if-no-files-found: error, retention-days: 1}
 
+  # the Apple TV app, unsigned: each viewer signs it for their own box (appletv/README.md)
+  appletv:
+    runs-on: macos-15
+    permissions: {contents: read}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: {persist-credentials: false}
+      - run: |
+          KINOGO_VERSION=${GITHUB_REF_NAME#v} bash appletv/build.sh
+          cp build/appletv/KinoGo.ipa kinogo-appletv.ipa
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: {name: release-appletv, path: kinogo-appletv.ipa, if-no-files-found: error}
+
   sign:
     needs: android
     runs-on: ubuntu-latest
@@ -121,7 +134,7 @@ jobs:
         with: {name: release-android, path: out/*.apk, if-no-files-found: error}
 
   publish:
-    needs: [server, sign]
+    needs: [server, sign, appletv]
     runs-on: ubuntu-latest
     permissions: {contents: write}
     steps:

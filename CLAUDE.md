@@ -47,6 +47,8 @@ Docs: [README.md](README.md), installation — [docs/install.md](docs/install.md
 - `android/` — the Android TV app: a WebView with the client and the `AndroidJS` bridge to the box's player.
 - `tizen/` — the Samsung TV app: the client in a frame, AVPlay playing with its own player UI (`client/src/shell.ts`
   is the client's side of their messages).
+- `appletv/` — the Apple TV app (SwiftUI: tvOS has no web view), given out unsigned; Infuse plays the video
+  (`Infuse.swift`), the viewer's data follows the web client's rules (`Library.swift` ↔ `client/src/store.ts`).
 - `install/` — Docker, Proxmox, Debian; `.github/` — CI and releases.
 
 ## Working rules

@@ -122,6 +122,9 @@ func autoName(ua string) string {
 		model = strings.TrimSpace(m[1])
 	}
 	if app {
+		if strings.Contains(ua, "Apple TV") {
+			return "Apple TV · приложение"
+		}
 		if model != "" {
 			return model + " · приложение"
 		}

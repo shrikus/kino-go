@@ -102,6 +102,8 @@ TorrServer; на своём сервере KinoGo её тоже можно вк�
   [релизах](https://github.com/shrikus/kino-go/releases). Обновляется само.
 - **Телевизоры Samsung** (Tizen): `kinogo-tizen.wgt` в релизах. Ставится через Apps2Samsung, Tizen Studio не нужен,
   см. [tizen/README.md](tizen/README.md).
+- **Apple TV** (tvOS 17 и новее): `kinogo-appletv.ipa` в релизах. Ставится со своим Apple ID, видео открывает в Infuse,
+  см. [appletv/README.md](appletv/README.md).
 - **Сервер** — один файл `kino-linux-amd64` или `kino-linux-arm64` (веб-клиент встроен), образ
   `ghcr.io/shrikus/kino-go` или установщик, см. [docs/install.md](docs/install.md).
 - **Браузер:** просто откройте адрес сервера. На iPhone удобнее [поставить сайт на экран «Домой»](https://kinom.net/apps#iphone):
@@ -128,8 +130,8 @@ Proxmox VE (LXC-контейнер одной командой), Debian/Ubuntu, 
 ## Разработка
 
 Сервер на Go (`cmd/`, `core/`, `modules/`). Клиент на Preact + TypeScript + Vite (`client/`). Android-приложение на
-Kotlin (`android/`, см. [docs/android.md](docs/android.md)), приложение для Samsung лежит в `tizen/`. Как устроены
-модули и как написать свой — в [docs/modules.md](docs/modules.md). Как присылать изменения — в
+Kotlin (`android/`, см. [docs/android.md](docs/android.md)), приложение для Samsung лежит в `tizen/`, для
+Apple TV (Swift) — в `appletv/`. Как устроены модули и как написать свой — в [docs/modules.md](docs/modules.md). Как присылать изменения — в
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```sh
