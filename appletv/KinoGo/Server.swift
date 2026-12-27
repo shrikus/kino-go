@@ -48,6 +48,8 @@ struct TorrServerPage: View {
     @State private var more = false // «Дополнительно» unfolded
 
     private var own: [String: Any] { device.settings["device_ts"] as? [String: Any] ?? [:] }
+    /// A guest has no settings on the server: their TorrServer is this device's, in the same lines as everybody's.
+    private var guest: Bool { app.auth?.user?.guest == true }
     private var ownURL: String { own["url"] as? String ?? "" }
 
     private enum Via { case device, rent, mine, none }
@@ -56,7 +58,7 @@ struct TorrServerPage: View {
     private var via: Via { !ownURL.isEmpty ? .device : !(ts?.rented ?? "").isEmpty ? .rent : !(ts?.url ?? "").isEmpty ? .mine : .none }
     private var name: String {
         switch via {
-        case .device: "TorrServer только этого устройства, " + Self.plain(ownURL)
+        case .device: (guest ? "ваш TorrServer, " : "TorrServer только этого устройства, ") + Self.plain(ownURL)
         case .rent: "арендованный сервер «\(ts?.rented ?? "")»"
         case .mine: "ваш TorrServer, " + Self.plain(ts?.url ?? "")
         case .none: ""
@@ -71,10 +73,10 @@ struct TorrServerPage: View {
     /// In plain words for somebody who never heard of it: does it work and through what, then the two ways to have one —
     /// the rented and one's own; all the rest is folded in «Дополнительно» (as the web client's page).
     var body: some View {
-        if ts == nil && trouble.isEmpty { Wait() } else {
+        if ts == nil && trouble.isEmpty && !guest { Wait() } else {
             now
             if !ownURL.isEmpty { here }
-            if let ts {
+            if guest { if ownURL.isEmpty { mine(TsSettings()) } } else if let ts {
                 let has = !(ts.url ?? "").isEmpty
                 // moved, not made anew, when the rented one is switched: the focus stays on its line
                 ForEach(has && via != .rent ? [false, true] : [true, false], id: \.self) { rented in
@@ -89,7 +91,7 @@ struct TorrServerPage: View {
                     details(ts)
                     backup(ts)
                 }
-                another
+                if !guest || !ownURL.isEmpty { another }
                 tuning
             }
         }
@@ -102,7 +104,7 @@ struct TorrServerPage: View {
         Params {
             if via == .none {
                 Param(name: "Пока не подключён", value: "Выбрать", descr: "TorrServer — программа, которая превращает раздачу в видео: без неё фильмы не идут. Подключается один раз. Нажмите — поможем выбрать", warn: true, alert: true, start: true) {
-                    shell.start(address: { if let ts { address(ts) } }, closed: { Task { await reload() } })
+                    shell.start(address: { if guest { ownAddress() } else if let ts { address(ts) } }, closed: { Task { await reload() } })
                 }
             } else if let seen {
                 if failed {
@@ -132,7 +134,7 @@ struct TorrServerPage: View {
         Params(title: url.isEmpty ? "Свой TorrServer — бесплатно" : "Свой TorrServer") {
             if url.isEmpty {
                 find
-                Param(name: "Ввести адрес вручную", descr: "Если вы его знаете: например, 192.168.1.5:8090") { address(ts) }
+                Param(name: "Ввести адрес вручную", descr: "Если вы его знаете: например, 192.168.1.5:8090") { if guest { ownAddress() } else { address(ts) } }
                 guide
             } else {
                 Param(name: "Адрес", value: Self.plain(url), descr: via == .rent ? "Сейчас вместо него — арендованный" : "Работает на всех ваших устройствах. Нажмите, чтобы изменить") { address(ts) }
@@ -220,7 +222,7 @@ struct TorrServerPage: View {
     // MARK: this device's
 
     private func ownAddress() {
-        shell.type("TorrServer этого устройства", ownURL, hint: "192.168.1.5:8090", note: "Как его видит эта Apple TV. Пусто — общий для всех устройств", keys: .URL, clear: Self.clear(ownURL)) { try await setOwn(["url": await TorrServer.shared.scheme($0)]) }
+        shell.type(guest ? "Адрес TorrServer" : "TorrServer этого устройства", ownURL, hint: "192.168.1.5:8090", note: guest ? "Например, 192.168.1.5:8090. Его показывает сам TorrServer" : "Как его видит эта Apple TV. Пусто — общий для всех устройств", keys: .URL, clear: Self.clear(ownURL)) { try await setOwn(["url": await TorrServer.shared.scheme($0)]) }
     }
 
     @ViewBuilder private var ownLogin: some View {
@@ -231,17 +233,19 @@ struct TorrServerPage: View {
     }
 
     private var here: some View {
-        Params(title: "Только на этом устройстве") {
-            Param(name: "Адрес", value: Self.plain(ownURL), descr: "На других ваших устройствах — общий") { ownAddress() }
+        Params(title: guest ? "Свой TorrServer" : "Только на этом устройстве") {
+            Param(name: "Адрес", value: Self.plain(ownURL), descr: guest ? "Запомнен на этой Apple TV. Нажмите, чтобы изменить" : "На других ваших устройствах — общий") { ownAddress() }
             if locked { ownLogin }
-            Param(name: "Вернуть общий", descr: "Смотреть здесь так же, как на остальных ваших устройствах") {
-                shell.ask("Забыть TorrServer этого устройства и вернуться к общему?", yes: "Вернуть") { shell.run("Теперь общий TorrServer") { try await setOwn(["url": ""]) } }
+            if !guest {
+                Param(name: "Вернуть общий", descr: "Смотреть здесь так же, как на остальных ваших устройствах") {
+                    shell.ask("Забыть TorrServer этого устройства и вернуться к общему?", yes: "Вернуть") { shell.run("Теперь общий TorrServer") { try await setOwn(["url": ""]) } }
+                }
             }
         }
     }
 
     private var another: some View {
-        Params(title: "Другой TorrServer только на этом устройстве") {
+        Params(title: guest ? "Свой TorrServer" : "Другой TorrServer только на этом устройстве") {
             if ownURL.isEmpty {
                 Param(name: "Адрес", value: "Нет", descr: "Нужен редко: например, для приставки в другом доме") { ownAddress() }
                 if !(ts?.url ?? "").isEmpty { find }
@@ -338,7 +342,7 @@ struct TorrServerPage: View {
     }
 
     private func reload() async {
-        do { ts = try await API.shared.get("/m/torrserver/settings") } catch { trouble = error.localizedDescription }
+        if !guest { do { ts = try await API.shared.get("/m/torrserver/settings") } catch { trouble = error.localizedDescription } }
         await look()
     }
 

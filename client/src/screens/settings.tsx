@@ -627,10 +627,12 @@ export function Settings({ section, active = true }: { section?: SettingsSection
   // addresses, the backup, this device's own one and TorrServer's own settings are folded in «Дополнительно» (tsMore)
   const tsPage = (ts: TsSettings) => {
     const known = !!own && !!(own.version || own.error)
+    // a guest has no settings on the server: their TorrServer is this device's, in the same lines as everybody's
+    const guest = !!(auth && auth.user && auth.user.guest)
     const plain = (u: string) => u.replace(/^https?:\/\//, '')
     // through what the films go on this device
     const via = dts.url ? 'device' : byTorrServe() ? 'app' : ts.rented ? 'rent' : ts.url ? 'mine' : 'none'
-    const name = { device: 'TorrServer только этого устройства, ' + plain(dts.url || ''), app: 'приложение TorrServe на этой приставке', rent: 'арендованный сервер «' + ts.rented + '»', mine: 'ваш TorrServer, ' + plain(ts.url), none: '' }[via]
+    const name = { device: (guest ? 'ваш TorrServer, ' : 'TorrServer только этого устройства, ') + plain(dts.url || ''), app: 'приложение TorrServe на этой приставке', rent: 'арендованный сервер «' + ts.rented + '»', mine: 'ваш TorrServer, ' + plain(ts.url), none: '' }[via]
     const locked = known && !!own!.error && /логин|парол|401/i.test(own!.error) // it asks for a login: those lines come up
     const again = async () => { torrReset(); await loadOwn() }
     // a line of the user's own TorrServer: its value typed in a window, saved on the server
@@ -661,7 +663,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
         <Param name="Пароль" value={dts.password ? '••••••' : 'Нет'} onClick={() => setDevice('Пароль TorrServer', 'password', '')} />
       </>
     )
-    const address = () => setAsk({
+    const address = () => guest ? setDevice('Адрес TorrServer', 'url', 'Например, 192.168.1.5:8090. Его показывает сам TorrServer') : setAsk({
       kind: 'input', title: 'Адрес TorrServer', value: ts.url, clear: ts.default_url ? undefined : 'Очистить',
       hint: ts.default_url ? 'Пусто — по умолчанию (' + ts.default_url + ')' : 'Например, 192.168.1.5:8090. Его показывает сам TorrServer',
       onSave: async (v) => {
@@ -751,21 +753,21 @@ export function Settings({ section, active = true }: { section?: SettingsSection
         ) : null}
         {dts.url ? (
           <>
-            <div class="params__title">Только на этом устройстве</div>
-            <Param name="Адрес" value={plain(dts.url)} descr="На других ваших устройствах — общий"
-              onClick={() => setDevice('TorrServer этого устройства', 'url', 'Как его видит это устройство: http://192.168.1.5:8090. Пусто — общий для всех устройств')} />
+            <div class="params__title">{guest ? 'Свой TorrServer' : 'Только на этом устройстве'}</div>
+            <Param name="Адрес" value={plain(dts.url)} descr={guest ? 'Запомнен на этом устройстве. Нажмите, чтобы изменить' : 'На других ваших устройствах — общий'}
+              onClick={guest ? address : () => setDevice('TorrServer этого устройства', 'url', 'Как его видит это устройство: http://192.168.1.5:8090. Пусто — общий для всех устройств')} />
             {locked ? deviceLogin : null}
-            <Param name="Вернуть общий" descr="Смотреть здесь так же, как на остальных ваших устройствах"
+            {guest ? null : <Param name="Вернуть общий" descr="Смотреть здесь так же, как на остальных ваших устройствах"
               onClick={() => pick('Забыть TorrServer этого устройства и вернуться к общему?', [{ label: 'Вернуть', value: true }, { label: 'Отмена', value: false }], false,
                 async (yes) => {
                   if (!yes) return
                   deviceTS.set({ url: '' })
                   await deviceChanged()
                   flash('Теперь общий TorrServer')
-                }, true)} />
+                }, true)} />}
           </>
         ) : null}
-        {ts.error ? null : ts.url && !ts.rented ? <>{ownBlock}{rent}</> : <>{rent}{ownBlock}</>}
+        {guest ? (dts.url ? null : ownBlock) : ts.error ? null : ts.url && !ts.rented ? <>{ownBlock}{rent}</> : <>{rent}{ownBlock}</>}
         <div class="params__title">Остальное</div>
         <Param name="Дополнительно" value={tsMore ? 'Свернуть' : 'Показать'} descr="Для тех, кто разбирается. Если всё работает, сюда можно не заходить"
           onClick={() => setTsMore(!tsMore)} />
@@ -800,8 +802,8 @@ export function Settings({ section, active = true }: { section?: SettingsSection
                 ) : null}
               </>
             ) : null}
-            <div class="params__title">Другой TorrServer только на этом устройстве</div>
-            {!dts.url ? (
+            {guest && !dts.url ? null : <div class="params__title">{guest ? 'Свой TorrServer' : 'Другой TorrServer только на этом устройстве'}</div>}
+            {guest && !dts.url ? null : !dts.url ? (
               <>
                 <Param name="Адрес" value="Нет" descr="Нужен редко: например, для приставки в другом доме"
                   onClick={() => setDevice('TorrServer этого устройства', 'url', 'Как его видит это устройство: http://192.168.1.5:8090. Пусто — общий для всех устройств')} />
@@ -1228,7 +1230,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
             onClick={() => (window as any).AndroidJS.checkUpdate()} />
         ) : null}
         {inBrowser ? (
-          <Param name="Приложения для телевизора" descr="Как поставить на Android TV и Samsung и подключить" onClick={() => go({ name: 'guide' })} />
+          <Param name="Приложения для телевизора" descr="Как поставить на Android TV, Samsung и Apple TV и подключить" onClick={() => go({ name: 'guide' })} />
         ) : null}
         {/* settings.reset: the user's half (synced: every device of theirs) and this device's look and player */}
         <Param name="Сбросить настройки" descr="Ваши настройки — на всех ваших устройствах, и вид этого устройства — по умолчанию. Закладки и история остаются"

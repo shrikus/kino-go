@@ -514,7 +514,8 @@ final class TorrServer {
 }
 
 /// This device's own settings on the server (/api/device), as the web client keeps them: its TorrServer (device_ts), its
-/// TV playlists (tv_playlists). A user can change them from another device too.
+/// TV playlists (tv_playlists). A user can change them from another device too. The server keeps none of a guest's: they
+/// stay here.
 @MainActor
 final class Device: ObservableObject {
     static let shared = Device()
@@ -532,8 +533,16 @@ final class Device: ObservableObject {
     @Published private(set) var settings: [String: Any] = [:]
     @Published private(set) var refused = "" // why the server does not take them
     private(set) var id = ""
+    private var guest = false
+
+    func open(guest g: Bool) {
+        if g { settings = UserDefaults.standard.dictionary(forKey: "guest-device") ?? [:] } else if guest { settings = [:] }
+        if g || guest { refused = "" }
+        guest = g
+    }
 
     func load() async {
+        if guest { return }
         guard let d = try? await API.shared.send("GET", "/api/device"), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return }
         settings = j["settings"] as? [String: Any] ?? [:]
         id = j["id"] as? String ?? ""
@@ -543,6 +552,10 @@ final class Device: ObservableObject {
     }
 
     func set(_ key: String, _ value: Any?) async throws {
+        if guest {
+            settings[key] = value
+            return UserDefaults.standard.set(settings, forKey: "guest-device")
+        }
         // changed from elsewhere meanwhile
         if let d = try? await API.shared.send("GET", "/api/device"), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { settings = j["settings"] as? [String: Any] ?? [:] }
         var s = settings

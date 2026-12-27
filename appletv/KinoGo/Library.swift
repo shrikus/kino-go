@@ -264,6 +264,7 @@ final class Library: ObservableObject {
     func open(user: String, guest: Bool) async {
         self.user = user
         self.guest = guest
+        Device.shared.open(guest: guest)
         docs = [:]
         server = [:]
         versions = [:]
