@@ -103,7 +103,7 @@ TorrServer; на своём сервере KinoGo её тоже можно вк�
 - **Телевизоры Samsung** (Tizen): `kinogo-tizen.wgt` в релизах. Ставится через Apps2Samsung, Tizen Studio не нужен,
   см. [tizen/README.md](tizen/README.md).
 - **Apple TV** (tvOS 17 и новее): `kinogo-appletv.ipa` в релизах. Ставится со своим Apple ID, видео открывает в Infuse,
-  см. [appletv/README.md](appletv/README.md).
+  по шагам: [kinom.net/apps#appletv](https://kinom.net/apps#appletv), подробнее в [appletv/README.md](appletv/README.md).
 - **Сервер** — один файл `kino-linux-amd64` или `kino-linux-arm64` (веб-клиент встроен), образ
   `ghcr.io/shrikus/kino-go` или установщик, см. [docs/install.md](docs/install.md).
 - **Браузер:** просто откройте адрес сервера. На iPhone удобнее [поставить сайт на экран «Домой»](https://kinom.net/apps#iphone):

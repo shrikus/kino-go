@@ -14,7 +14,7 @@
     try { if (window.parent.document.documentElement.classList.contains('theme-light')) root.classList.add('light'); } catch (e) {}
     all('a[href]').forEach(function (a) {
       if (a.origin !== location.origin) a.target = '_blank';
-      else if (a.pathname === '/apk' || a.pathname === '/wgt') a.target = '_top';
+      else if (a.pathname === '/apk' || a.pathname === '/wgt' || a.pathname === '/ipa') a.target = '_top';
     });
     document.addEventListener('click', function (e) {
       var a = e.target.closest('a[href]');

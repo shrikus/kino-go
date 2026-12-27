@@ -6,11 +6,11 @@
 <meta name="theme-color" content="#0e1014" />
 <meta name="referrer" content="no-referrer" />
 <title>KinoGo</title>
-<meta name="description" content="Как поставить приложение на Android TV и Samsung, установить TorrServer и подключить их" />
+<meta name="description" content="Как поставить приложение на Android TV, Samsung и Apple TV, установить TorrServer и подключить их" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="KinoGo" />
 <meta property="og:title" content="KinoGo" />
-<meta property="og:description" content="Как поставить приложение на Android TV и Samsung, установить TorrServer и подключить их" />
+<meta property="og:description" content="Как поставить приложение на Android TV, Samsung и Apple TV, установить TorrServer и подключить их" />
 <meta property="og:image" content="/icon-512.png" />
 <link rel="icon" type="image/png" href="/favicon.png" />
 <link rel="apple-touch-icon" href="/icon-192.png" />
@@ -28,7 +28,7 @@
 <main>
   <section class="wrap hero">
     <h1>Как смотреть <span data-host>kinom.net</span> на телевизоре</h1>
-    <p class="lead">Поставьте приложение KinoGo, введите в нём адрес сайта и подключите TorrServer: через него идёт видео. Для установки на Samsung понадобится ещё компьютер или телефон с Android.</p>
+    <p class="lead">Поставьте приложение KinoGo, введите в нём адрес сайта и подключите TorrServer: через него идёт видео. Для установки на Samsung и Apple TV понадобится ещё компьютер, а для Samsung подойдёт и телефон с Android.</p>
     <div class="address">
       <span>Адрес для приложения:</span> <b data-host>kinom.net</b>
       <button class="btn btn--quiet" data-copy type="button" hidden>Скопировать</button>
@@ -38,6 +38,7 @@
   <nav class="tabs" aria-label="Разделы"><div class="wrap">
     <a href="#android">Android TV</a>
     <a href="#samsung">Samsung</a>
+    <a href="#appletv">Apple TV</a>
     <a href="#iphone">iPhone и iPad</a>
     <a href="#phone">Телефон и компьютер</a>
     <a href="#torrserver">TorrServer</a>
@@ -157,6 +158,147 @@
         <p>Откройте «Настройки» → «TorrServer» → «Адрес» и введите его адрес, например <b>http://192.168.1.10:8090</b>. Теперь можно открыть фильм и нажать «Смотреть».</p>
       </div></li>
     </ol>
+  </section>
+
+  <section class="wrap guide" id="appletv">
+    <h2>Apple TV</h2>
+    <p class="need">Нужна Apple TV с tvOS 17.4 или новее и компьютер в той же домашней сети: Windows 10 или 11, Mac или Linux. В App Store приложения KinoGo нет, поэтому его ставит бесплатная программа atvloadly. Хватит обычного бесплатного Apple ID.</p>
+    <ol class="steps">
+      <li class="plain"><div>
+        <h3>Поставьте Infuse на Apple TV</h3>
+        <p>Откройте на Apple TV магазин App Store, найдите <b>Infuse</b> и установите. KinoGo показывает в нём фильмы и серии.</p>
+        <p class="note">Часть форматов видео и звука Infuse открывает только в платной версии.</p>
+      </div></li>
+      <li class="plain"><div>
+        <h3>Поставьте atvloadly на компьютер</h3>
+        <p><b>Windows.</b> На <a href="https://github.com/bitxeno/atvloadly/releases/latest" target="_blank" rel="noopener">странице программы</a> скачайте файл с окончанием <b>amd64-setup.exe</b> и запустите его. Для компьютера с процессором ARM нужен <b>arm64-setup.exe</b>.</p>
+        <p><b>Mac.</b> Если у вас есть Homebrew, выполните в Терминале:</p>
+        <pre class="cmd" id="cmd-atv-mac">brew install --cask bitxeno/tap/atvloadly</pre>
+        <p><button class="btn btn--quiet btn--copy" data-copy="cmd-atv-mac" type="button" hidden>Скопировать</button></p>
+        <p>Homebrew нет? Скачайте на той же странице программы файл <b>.dmg</b>. Как его установить, написано там же, в описании версии.</p>
+        <p><b>Linux и NAS.</b> На самом устройстве должна работать служба avahi-daemon. Запустите контейнер:</p>
+        <pre class="cmd" id="cmd-atv-docker">docker run -d --name=atvloadly --restart=always --security-opt seccomp:unconfined -p 5533:80 -v ~/atvloadly:/data -v /var/run/dbus:/var/run/dbus -v /var/run/avahi-daemon:/var/run/avahi-daemon bitxeno/atvloadly:latest</pre>
+        <p><button class="btn btn--quiet btn--copy" data-copy="cmd-atv-docker" type="button" hidden>Скопировать</button></p>
+        <p>Программа работает в браузере. На Windows и Mac страница откроется сама, её адрес <b>http://127.0.0.1:5533</b>. Для Linux и NAS вместо 127.0.0.1 подставьте адрес устройства.</p>
+        <p class="note">Пароля у этой страницы нет, поэтому не открывайте порт 5533 в интернет.</p>
+      </div></li>
+      <li>
+        <div>
+          <h3>Откройте на Apple TV экран подключения</h3>
+          <p>На Apple TV зайдите в «Настройки» → «Пульты и устройства» → «Приложение Remote и устройства».</p>
+          <p>Не уходите с этого экрана до конца следующего шага: пока он открыт, компьютер видит Apple TV.</p>
+        </div>
+        <figure>
+          <div class="sketch" role="img" aria-label="Схема: «Настройки», затем «Пульты и устройства», затем «Приложение Remote и устройства»">
+            <div class="sketch__row"><span>Настройки</span><span>›</span></div>
+            <div class="sketch__row"><span>Пульты и устройства</span><span>›</span></div>
+            <div class="sketch__row"><code>Приложение Remote и устройства</code><span>›</span></div>
+          </div>
+          <figcaption>Схема. Названия могут немного отличаться в разных версиях tvOS.</figcaption>
+        </figure>
+      </li>
+      <li>
+        <div>
+          <h3>Соедините компьютер с Apple TV</h3>
+          <ul>
+            <li>В atvloadly нажмите на свою Apple TV с пометкой «Доступно для сопряжения».</li>
+            <li>Нажмите «Начать сопряжение».</li>
+            <li>На телевизоре появится код. Введите его на компьютере и нажмите «Подтвердить».</li>
+          </ul>
+          <p class="note">Apple TV нет в списке? Выключите VPN, проверьте, что компьютер и Apple TV в одной сети, перезапустите Apple TV и снова откройте на ней тот же экран.</p>
+        </div>
+        <figure>
+          <div class="sketch" role="img" aria-label="Схема: Apple TV доступна для сопряжения, введите код с телевизора и нажмите «Подтвердить»">
+            <div class="sketch__row"><span class="sketch__title">Apple TV</span><span>Доступно для сопряжения</span></div>
+            <div class="sketch__row"><span>Код с телевизора</span><code>123456</code></div>
+            <div class="sketch__row"><span></span><span class="sketch__btn">Подтвердить</span></div>
+          </div>
+          <figcaption>Схема окна atvloadly. Код будет свой.</figcaption>
+        </figure>
+      </li>
+      <li>
+        <div>
+          <h3>Добавьте Apple ID</h3>
+          <p>В atvloadly откройте «Аккаунты» → «Добавить аккаунт», введите Apple ID и пароль. Apple пришлёт код подтверждения на ваш iPhone или по SMS, введите его там же.</p>
+          <p>Этим Apple ID подписывается приложение. Лучше завести для этого отдельный бесплатный, а не свой основной: так советует и сама программа.</p>
+          <p class="note">Пароль вводится в atvloadly на вашем компьютере. KinoGo его не получает.</p>
+        </div>
+        <figure>
+          <div class="sketch" role="img" aria-label="Схема окна «Вход в Apple-аккаунт»: почта, пароль и кнопка «Войти»">
+            <div class="sketch__row"><span class="sketch__title">Вход в Apple-аккаунт</span></div>
+            <div class="sketch__row"><span>Apple-аккаунт</span><code>name@example.com</code></div>
+            <div class="sketch__row"><span>Пароль Apple</span><code>••••••••</code></div>
+            <div class="sketch__row"><span></span><span class="sketch__btn">Войти</span></div>
+          </div>
+          <figcaption>Схема окна atvloadly.</figcaption>
+        </figure>
+      </li>
+      <li>
+        <div>
+          <h3>Установите KinoGo</h3>
+          <ul>
+            <li>Нажмите в atvloadly на свою Apple TV и выберите вкладку «Источник».</li>
+            <li>Впишите <b class="type">shrikus/kino-go</b> и нажмите «Загрузить». Найдётся файл kinogo-appletv.ipa.</li>
+            <li>Выберите ниже свой Apple ID.</li>
+            <li>Включите «Устанавливать обновления автоматически».</li>
+            <li>Нажмите «Установить» и дождитесь конца.</li>
+          </ul>
+          <p class="note">Можно и по-другому: <a href="/ipa">скачать файл</a> и выбрать его на вкладке «Файл IPA». Но тогда новые версии придётся ставить самому.</p>
+        </div>
+        <figure>
+          <div class="sketch" role="img" aria-label="Схема: вкладка «Источник», shrikus/kino-go, «Загрузить», автоматические обновления включены, «Установить»">
+            <div class="sketch__row sketch__tabs"><span>Файл IPA</span><span>Ссылка на IPA</span><span class="sketch__on">Источник</span></div>
+            <div class="sketch__row"><code>shrikus/kino-go</code><span>Загрузить</span></div>
+            <div class="sketch__row"><span>Apple ID или сертификат</span><span>name@example.com</span></div>
+            <div class="sketch__row"><span>Устанавливать обновления автоматически</span><span class="switch"><i></i></span></div>
+            <div class="sketch__row"><span></span><span class="sketch__btn">Установить</span></div>
+          </div>
+          <figcaption>Схема окна atvloadly.</figcaption>
+        </figure>
+      </li>
+      <li>
+        <div>
+          <h3>Откройте KinoGo</h3>
+          <p>На главном экране Apple TV появится KinoGo. Его можно передвинуть в верхний ряд: задержите нажатие на значке и выберите перемещение.</p>
+        </div>
+        <figure><img src="/apps/appletv-home.jpg" width="1260" height="709" loading="lazy" alt="Главный экран Apple TV: KinoGo в верхнем ряду, рядом Infuse" /></figure>
+      </li>
+      <li>
+        <div>
+          <h3>Войдите</h3>
+          <ul>
+            <li data-if="telegram" hidden><b>Через Telegram.</b> Выберите «Войти через Telegram» и наведите камеру телефона на QR-код. Если аккаунта ещё нет, уйдёт заявка администратору.</li>
+            <li><b>С телефона, где вы уже вошли.</b> Наведите его камеру на QR-код и подтвердите.</li>
+            <li><b>По имени и паролю.</b> Если аккаунта нет, а на экране есть кнопка «Создать аккаунт», выберите её.</li>
+            <li data-if="guest" hidden><b>Гостем.</b> Без регистрации, но история и настройки останутся только на этом устройстве.</li>
+          </ul>
+          <p class="note">Внизу написано, к какому серверу подключено приложение. Если там не <span data-host>kinom.net</span>, нажмите «Другой сервер» и введите <span data-host>kinom.net</span>.</p>
+        </div>
+        <figure><img src="/apps/appletv-login.jpg" width="1260" height="760" loading="lazy" alt="Экран входа на Apple TV: имя, пароль, вход гостем, «Другой сервер» и QR-код для входа с телефона" /></figure>
+      </li>
+      <li>
+        <div>
+          <h3>Подключите TorrServer</h3>
+          <p>Через него идёт видео. На саму Apple TV его не поставить, поэтому он должен работать на другом устройстве дома: на компьютере, NAS или приставке с Android. <a href="#torrserver">Как поставить TorrServer</a></p>
+          <p>Затем откройте на Apple TV «Настройки» → «TorrServer» → «Найти автоматически». Если не нашёлся, выберите «Ввести адрес вручную».</p>
+          <p class="note">Вошли гостем, а этих строк нет? В версии 0.7.9 гость не может подключить TorrServer. Войдите в свой аккаунт или дождитесь следующей версии.</p>
+          <p data-if="rent" hidden>Не хотите ставить? <a href="#rent">Арендуйте TorrServer</a>, тогда адрес вводить не нужно.</p>
+        </div>
+        <figure><img src="/apps/appletv-torrserver.jpg" width="1260" height="451" loading="lazy" alt="Настройки TorrServer на Apple TV: «Найти автоматически» и «Ввести адрес вручную»" /></figure>
+      </li>
+      <li>
+        <div>
+          <h3>Смотрите</h3>
+          <p>Выберите фильм, нажмите «Смотреть» и выберите раздачу: видео откроется в Infuse. В первый раз Apple TV спросит разрешение открыть другое приложение, согласитесь.</p>
+          <p>Выходите из видео кнопкой «Назад» на пульте, тогда KinoGo запомнит, где вы остановились. Кнопка с телевизором сразу уводит на главный экран, и место не сохранится.</p>
+        </div>
+        <figure><img src="/apps/appletv-main.jpg" width="1260" height="709" loading="lazy" alt="Главная KinoGo на Apple TV: ряды «Сейчас смотрят» и «Новинки в цифре»" /></figure>
+      </li>
+    </ol>
+    <details><summary>Почему KinoGo может перестать открываться через неделю</summary><p>С бесплатным Apple ID подпись действует 7 дней. Программа atvloadly продлевает её сама, обычно ночью с 3 до 6 часов в последний день. Поэтому компьютер с ней в это время должен быть включён. Если он бывает выключен, раз в несколько дней откройте atvloadly и нажмите у KinoGo «Продлить».</p></details>
+    <details><summary>Не удаётся войти в Apple ID</summary><p>Пароли приложений не подходят, нужен обычный пароль и код подтверждения. Если Apple всё равно отказывает, создайте другой Apple ID и попробуйте с ним.</p></details>
+    <details><summary>После обновления Apple TV установка не работает</summary><p>Соедините компьютер с Apple TV заново, шаги 3 и 4. Самую новую версию tvOS atvloadly может поддержать не сразу, поэтому автоматическое обновление системы лучше выключить.</p></details>
+    <details><summary>Сколько приложений можно поставить так</summary><p>С бесплатным Apple ID одновременно работают три приложения. Если поставить четвёртое, одно из прежних перестанет открываться.</p></details>
   </section>
 
   <section class="wrap guide" id="iphone">
@@ -340,7 +482,7 @@
         <div>
           <h4>Введите адрес на сайте</h4>
           <p>Откройте <a href="/" data-host>kinom.net</a>, войдите и перейдите в «Настройки» → «TorrServer» → «Адрес». Введите тот же адрес вместе с <b>http://</b> и портом.</p>
-          <p>Он заработает на всех ваших устройствах сразу. Гость вводит адрес на каждом устройстве, в строке «Свой TorrServer».</p>
+          <p>Он заработает на всех ваших устройствах сразу. Гость вводит адрес на каждом устройстве отдельно.</p>
         </div>
         <figure><img src="/apps/torrserver-address.jpg" width="1200" height="560" loading="lazy" alt="Окно «Адрес TorrServer» с адресом http://192.168.1.10:8090" /></figure>
       </li>
@@ -359,7 +501,7 @@
     <details><summary>На телевизоре работает, а в браузере нет</summary><p>Сайт открыт по https, а TorrServer работает по http, и браузер такое соединение блокирует. Включите https у TorrServer (порт 8091). После этого «Настройки» → «TorrServer» на сайте предложат «Перейти на https»: нажмите и примите сертификат. В Chrome иногда достаточно разрешить доступ к локальной сети.</p></details>
     <details><summary>Можно ли смотреть не из дома</summary><p>Да, но не открывайте порт 8090 в интернет без пароля: вашим TorrServer сможет пользоваться кто угодно. Безопаснее подключаться к домашней сети через VPN.</p></details>
     <details><summary>Сколько нужно места на диске</summary><p>По умолчанию TorrServer держит кеш в оперативной памяти и не сохраняет фильмы на диск. Размер кеша меняется в «Настройки» → «TorrServer».</p></details>
-    <details><summary>Как обновить приложение</summary><p>На Android оно само предложит новую версию. На Samsung скачайте новый файл с этой страницы и поставьте его через Apps2Samsung поверх старого.</p></details>
+    <details><summary>Как обновить приложение</summary><p>На Android оно само предложит новую версию. На Samsung скачайте новый файл с этой страницы и поставьте его через Apps2Samsung поверх старого. На Apple TV новую версию сам поставит atvloadly, если при установке вы включили «Устанавливать обновления автоматически».</p></details>
   </section>
 </main>
 <footer class="wrap foot">

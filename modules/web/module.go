@@ -74,6 +74,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	r.HandleRootFunc("GET /brand/logo", m.handleLogo)
 	r.HandleRootFunc("GET /apk", latest("kinogo.apk")) // short enough to type with a remote (the page /apps)
 	r.HandleRootFunc("GET /wgt", latest("kinogo-tizen.wgt"))
+	r.HandleRootFunc("GET /ipa", latest("kinogo-appletv.ipa"))
 	r.HandleRoot("GET /", m.static)
 	return nil
 }
