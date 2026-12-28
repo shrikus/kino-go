@@ -75,5 +75,15 @@ func (nnmclub) Download(ctx context.Context, s *Session, ref string) (*Download,
 	if m := p.Doc.Find(`a[href^="magnet:"]`).First().AttrOr("href", ""); m != "" {
 		return &Download{Magnet: m}, nil
 	}
+	// the topic closed to guests (taken down, moved to a closed section), while the site itself is open to them: there is
+	// no account here to read it with
+	if nnmLogin(p) {
+		if home, err := s.Get(ctx, "forum/index.php", ""); err == nil && !nnmLogin(home) {
+			return nil, ErrGone
+		}
+	}
 	return nil, fmt.Errorf("no magnet on topic %s", ref)
 }
+
+// nnmLogin: the site led to its login page instead of the one asked for
+func nnmLogin(p *Page) bool { return strings.HasSuffix(p.URL.Path, "/login.php") }

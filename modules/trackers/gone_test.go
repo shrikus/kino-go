@@ -196,3 +196,25 @@ func TestGoneToMaster(t *testing.T) {
 		t.Fatalf("%d calls, %v", mm.calls, mm.got)
 	}
 }
+
+// NNM-Club leads a guest from a closed topic to its login page: gone when only the topic is closed, not the whole site.
+func TestNNMClosedTopic(t *testing.T) {
+	for _, siteClosed := range []bool{false, true} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/forum/viewtopic.php" || siteClosed && r.URL.Path == "/forum/index.php" {
+				http.Redirect(w, r, "/forum/login.php?redirect=x", http.StatusFound)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Write([]byte("<title>NNM-Club</title>"))
+		}))
+		_, st := testIndex(t)
+		tr := userTracker(t, st, "noname-club", "public")
+		base, _ := url.Parse(srv.URL + "/")
+		tr.s.base.Store(base)
+		if _, err := (nnmclub{}).Download(context.Background(), tr.s, "12"); errors.Is(err, ErrGone) == siteClosed || err == nil {
+			t.Errorf("the site closed %v: %v", siteClosed, err)
+		}
+		srv.Close()
+	}
+}
