@@ -13,8 +13,10 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/text/encoding/charmap"
@@ -146,6 +148,72 @@ func (t *Tracker) markGone(ctx context.Context, ref string) {
 	}
 	t.log.Info("the release is no more on the tracker: out of the index", "ref", ref)
 	noteGone(t.info.ID, ref, t.log)
+}
+
+// GoneRow: a release its tracker said is no more, as the master takes it
+type GoneRow struct {
+	Tracker string `json:"tracker"`
+	Ref     string `json:"ref"`
+}
+
+const (
+	goneBatch = 100
+	goneMax   = 1000 // waiting at most (the master not answering: no more are kept)
+)
+
+var gones struct {
+	sync.Mutex
+	pending map[GoneRow]bool
+	log     *slog.Logger
+}
+
+// noteGone: to be told to the master, with the seeders' round (seeds.go)
+func noteGone(tracker, ref string, log *slog.Logger) {
+	if theMaster() == nil {
+		return
+	}
+	gones.Lock()
+	if gones.pending == nil {
+		gones.pending = map[GoneRow]bool{}
+	}
+	if len(gones.pending) < goneMax {
+		gones.pending[GoneRow{tracker, ref}] = true
+	}
+	gones.log = log
+	gones.Unlock()
+	seeds.once.Do(func() { go seedsLoop() })
+}
+
+// sendGone: the releases gone, to the master, a batch a round; one it fails waits for the next round, one it refuses
+// (over its hourly limit) or does not know of (an older master) is dropped
+func sendGone(ctx context.Context) {
+	mm := theMaster()
+	gones.Lock()
+	var rows []GoneRow
+	for r := range gones.pending {
+		if len(rows) == goneBatch {
+			break
+		}
+		rows = append(rows, r)
+	}
+	log := gones.log
+	gones.Unlock()
+	if mm == nil || len(rows) == 0 {
+		return
+	}
+	c, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	n, err := mm.Gone(c, rows)
+	if err != nil && !errors.Is(err, ErrNoCall) {
+		log.Warn("releases gone, to the master", "rows", len(rows), "err", err)
+		return
+	}
+	gones.Lock()
+	for _, r := range rows {
+		delete(gones.pending, r)
+	}
+	gones.Unlock()
+	log.Info("releases gone, to the master", "rows", len(rows), "dropped", n)
 }
 
 const (

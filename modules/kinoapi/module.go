@@ -228,6 +228,12 @@ func (r releases) Releases(ctx context.Context, rows []trackers.ReleaseRow) (int
 	return n, err
 }
 
+func (r releases) Gone(ctx context.Context, rows []trackers.GoneRow) (int, error) {
+	var n int
+	_, err := r.m.hand(ctx, "submit_gone", map[string]any{"p_rows": rows}, &n)
+	return n, noCall(err)
+}
+
 func (r releases) Codes(ctx context.Context) ([]trackers.CodeAsked, error) {
 	var out []trackers.CodeAsked
 	err := api.RPC(ctx, "tracker_codes", map[string]any{}, &out)

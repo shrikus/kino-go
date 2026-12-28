@@ -167,3 +167,32 @@ func TestDriversSayGone(t *testing.T) {
 		srv.Close()
 	}
 }
+
+// goneMaster: a master that fails its first answer
+type goneMaster struct {
+	Master
+	calls int
+	got   []GoneRow
+}
+
+func (m *goneMaster) Gone(_ context.Context, rows []GoneRow) (int, error) {
+	if m.calls++; m.calls == 1 {
+		return 0, errors.New("down")
+	}
+	m.got = append(m.got, rows...)
+	return len(rows), nil
+}
+
+func TestGoneToMaster(t *testing.T) {
+	mm := &goneMaster{}
+	SetMaster(mm)
+	defer SetMaster(nil)
+	w, _, _, _ := goneWorld(t)
+	noteGone("kinozal", "2107584", w.pub.log)
+	for range 3 { // failed, sent, nothing left
+		sendGone(context.Background())
+	}
+	if mm.calls != 2 || len(mm.got) != 1 || mm.got[0] != (GoneRow{"kinozal", "2107584"}) {
+		t.Fatalf("%d calls, %v", mm.calls, mm.got)
+	}
+}

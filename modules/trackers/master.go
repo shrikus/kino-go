@@ -28,6 +28,8 @@ type Master interface {
 	Seeds(ctx context.Context, rows []SeedRow) (int, error)
 	// Releases: the releases a live search here found (submit.go): the master adds the ones it lacks -> how many
 	Releases(ctx context.Context, rows []ReleaseRow) (int, error)
+	// Gone: the releases their trackers said are no more (gone.go): the master drops them -> how many
+	Gone(ctx context.Context, rows []GoneRow) (int, error)
 	// Codes: the trackers that asked the master's walk for a code from a picture (told to its admin's KinoGo only); ErrNoCall: an
 	// older master
 	Codes(ctx context.Context) ([]CodeAsked, error)
