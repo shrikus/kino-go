@@ -105,6 +105,9 @@ func (megapeer) List(ctx context.Context, s *Session, listing, cursor string) ([
 func (megapeer) Download(ctx context.Context, s *Session, ref string) (*Download, error) {
 	data, _, err := s.Fetch(ctx, "download/"+ref)
 	if err != nil {
+		if saysGone(data, "Раздача удалена") {
+			return nil, ErrGone
+		}
 		return nil, err
 	}
 	return &Download{Torrent: data}, nil

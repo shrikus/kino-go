@@ -151,6 +151,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 			indexCats: tc.IndexCats,
 			dlSecret:  m.dlSecret,
 			lend:      &m.lends,
+			others:    func(id string) *Tracker { return m.byID[id] },
 		}
 		if len(t.indexCats) == 0 {
 			t.indexCats = m.cfg.Index.Cats
@@ -286,7 +287,7 @@ func (m *Module) handleDownload(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errTooOften):
 		http.Error(w, err.Error(), http.StatusTooManyRequests)
 		return
-	case errors.Is(err, errNotFound):
+	case errors.Is(err, errNotFound), errors.Is(err, ErrGone):
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	case err != nil:

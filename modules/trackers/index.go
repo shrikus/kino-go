@@ -23,6 +23,9 @@ type Index struct {
 	// so the searches' reads queued behind them: 6-15 s a search, "database is locked" past the busy timeout
 	wmu sync.Mutex
 	log *slog.Logger // nil: no log (tests)
+
+	goneMu sync.RWMutex
+	gone   map[string]time.Time // "tracker|ref": said to be no more, when (gone.go)
 }
 
 // searchTimes: where an index search's time went (a slow one is logged with them)
@@ -73,10 +76,14 @@ func openIndex(db *sql.DB) (*Index, error) {
 		db.Exec(`DROP TRIGGER IF EXISTS trackers_releases_ai; DROP TRIGGER IF EXISTS trackers_releases_ad;
 DROP TRIGGER IF EXISTS trackers_releases_au; DROP TABLE IF EXISTS trackers_releases_fts; DROP TABLE IF EXISTS trackers_releases;`)
 	}
-	if _, err := db.Exec(indexSchema); err != nil {
+	if _, err := db.Exec(indexSchema + goneSchema); err != nil {
 		return nil, fmt.Errorf("index schema: %w", err)
 	}
-	return &Index{db: db}, nil
+	x := &Index{db: db}
+	if err := x.loadGone(); err != nil {
+		return nil, fmt.Errorf("the releases gone: %w", err)
+	}
+	return x, nil
 }
 
 // Upsert stores releases. What a source doesn't know doesn't erase what we know: an empty magnet, category,
@@ -251,14 +258,16 @@ func (x *Index) Clear(ctx context.Context) error {
 // series' new episode) changes its title, and so the file behind the same ref.
 func (x *Index) Title(ctx context.Context, tracker, ref string) string {
 	var t string
-	x.db.QueryRowContext(ctx, `SELECT title FROM trackers_releases WHERE tracker = ? AND ref = ?`, tracker, ref).Scan(&t)
+	x.db.QueryRowContext(ctx, `SELECT title FROM trackers_releases WHERE tracker = ?1 AND ref = ?2
+UNION ALL SELECT title FROM trackers_gone WHERE tracker = ?1 AND ref = ?2 LIMIT 1`, tracker, ref).Scan(&t)
 	return t
 }
 
 // Magnet: a release's magnet as the index has it (made of its info hash when it keeps only that), "" when neither
 func (x *Index) Magnet(ctx context.Context, tracker, ref string) string {
 	var magnet, hash string
-	x.db.QueryRowContext(ctx, `SELECT magnet, infohash FROM trackers_releases WHERE tracker = ? AND ref = ?`, tracker, ref).Scan(&magnet, &hash)
+	x.db.QueryRowContext(ctx, `SELECT magnet, infohash FROM trackers_releases WHERE tracker = ?1 AND ref = ?2
+UNION ALL SELECT magnet, infohash FROM trackers_gone WHERE tracker = ?1 AND ref = ?2 LIMIT 1`, tracker, ref).Scan(&magnet, &hash)
 	if magnet == "" && hash != "" {
 		magnet = "magnet:?xt=urn:btih:" + strings.ToLower(hash)
 	}

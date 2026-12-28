@@ -424,7 +424,7 @@ func (s *Session) postRaw(ctx context.Context, path string, form url.Values, hdr
 	return body, nil
 }
 
-// Fetch downloads a file (a .torrent) as raw bytes.
+// Fetch downloads a file (a .torrent) as raw bytes. An HTTP error comes with its page's bytes.
 func (s *Session) Fetch(ctx context.Context, path string) ([]byte, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.URL(path), nil)
 	if err != nil {
@@ -436,7 +436,7 @@ func (s *Session) Fetch(ctx context.Context, path string) ([]byte, string, error
 		return nil, "", err
 	}
 	if resp.StatusCode >= 400 {
-		return nil, "", fmt.Errorf("%s: HTTP %d", req.URL.Path, resp.StatusCode)
+		return body, "", fmt.Errorf("%s: HTTP %d", req.URL.Path, resp.StatusCode)
 	}
 	return body, resp.Header.Get("Content-Type"), nil
 }

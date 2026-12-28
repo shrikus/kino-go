@@ -133,6 +133,9 @@ func (rutracker) Download(ctx context.Context, s *Session, ref string) (*Downloa
 	if !rutrackerLoggedIn(p) {
 		return nil, ErrLoggedOut
 	}
+	if saysGone(p.Body, "Тема не найдена") || saysGone(p.Body, "Тема находится в мусорке") {
+		return nil, ErrGone
+	}
 	data, _, err := s.Fetch(ctx, "forum/dl.php?t="+url.QueryEscape(ref))
 	if err != nil {
 		return nil, fmt.Errorf("no magnet on the topic page, .torrent: %w", err)

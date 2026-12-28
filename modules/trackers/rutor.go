@@ -97,6 +97,9 @@ func rutorDate(s string) time.Time {
 
 func (rutor) Download(ctx context.Context, s *Session, ref string) (*Download, error) {
 	data, _, err := s.Fetch(ctx, "https://d.rutor.info/download/"+ref)
+	if saysGone(data, "Раздача не существует") {
+		return nil, ErrGone
+	}
 	if err != nil {
 		return nil, err
 	}

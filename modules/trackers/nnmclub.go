@@ -67,6 +67,9 @@ func (nnmclub) Search(ctx context.Context, s *Session, q Query) ([]Release, erro
 func (nnmclub) Download(ctx context.Context, s *Session, ref string) (*Download, error) {
 	p, err := s.Get(ctx, "forum/viewtopic.php", "t="+url.QueryEscape(ref))
 	if err != nil {
+		if p != nil && p.Status == 404 && saysGone(p.Body, "Темы, которую вы запросили, не существует") {
+			return nil, ErrGone
+		}
 		return nil, err
 	}
 	if m := p.Doc.Find(`a[href^="magnet:"]`).First().AttrOr("href", ""); m != "" {

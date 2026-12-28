@@ -54,6 +54,7 @@ type Tracker struct {
 	cats   map[string][]int // tracker category -> Newznab categories
 
 	index     *Index
+	others    func(id string) *Tracker       // the other trackers (gone.go); nil in a test
 	indexOn   bool                           // this tracker is indexed (the config)
 	useIndex  func(ctx context.Context) bool // whether the searching user takes the index's releases (their own switch)
 	indexCats []int
@@ -150,6 +151,9 @@ func (t *Tracker) Search(ctx context.Context, q source.Query) ([]source.Item, er
 	flOnly := t.flOnlyFor(ctx)
 	items := make([]source.Item, 0, len(rels))
 	for _, r := range rels {
+		if t.index.Gone(t.info.ID, r.Ref) {
+			continue // still in the site's search or in the cache, its page says it is no more (gone.go)
+		}
 		if flOnly && r.Extra["fl"] == "" {
 			continue // the user takes only what does not cost them ratio here
 		}
@@ -390,6 +394,7 @@ func (t *Tracker) fetch(ctx context.Context, a *acct, q Query, shared bool) ([]R
 		return nil, err
 	}
 	a.s.saveCookies(ctx)
+	rels = t.index.dropGone(t.info.ID, rels)
 	t.log.Debug("search", "query", q.Text, "cats", len(q.Cats), "results", len(rels), "ms", time.Since(start).Milliseconds())
 	if t.indexed() && shared {
 		// every live search teaches the index (titles users look for are covered before the walk gets there)
@@ -406,12 +411,35 @@ func (t *Tracker) fetch(ctx context.Context, a *acct, q Query, shared bool) ([]R
 	return rels, nil
 }
 
-// download returns the .torrent or magnet for ref, with ctx's user's account (a private tracker's file carries the
+// download returns the .torrent or magnet for ref: the tracker's own file, else the same torrent from another tracker
+// (gone.go), else the index's magnet — the site gives no file (the release removed there, the site down or resting), but
+// its peers may still be there. The last is not kept in the cache: the file is asked for again the next time. A private
+// tracker's torrent works only with a file, its own or a public tracker's.
+func (t *Tracker) download(ctx context.Context, ref string) (*Download, error) {
+	d, err := t.file(ctx, ref)
+	if err == nil || errors.Is(err, errTooOften) || errors.Is(err, errNotFound) || errors.Is(err, errBadRef) {
+		return d, err
+	}
+	if d := t.elsewhere(ctx, ref); d != nil {
+		return d, nil
+	}
+	if !t.private() {
+		if m := t.indexMagnet(ctx, ref); m != "" {
+			t.log.Info("no file from the site, the magnet instead", "ref", ref, "err", err)
+			return &Download{Magnet: m}, nil
+		}
+	}
+	return nil, err
+}
+
+var errBadRef = errors.New("bad ref")
+
+// file: the tracker's own .torrent or magnet for ref, with ctx's user's account (a private tracker's file carries the
 // passkey of whoever downloads it); .torrent files are cached on disk, per user and per the release's title as the
 // index has it: a release updated in place (a new episode) gets a new title and so is fetched again, not the old file.
-func (t *Tracker) download(ctx context.Context, ref string) (*Download, error) {
+func (t *Tracker) file(ctx context.Context, ref string) (*Download, error) {
 	if strings.ContainsAny(ref, "@#|") {
-		return nil, errors.New("bad ref") // no tracker has such: it would read as another's key of the cache below
+		return nil, errBadRef // no tracker has such: it would read as another's key of the cache below
 	}
 	a := t.side(ctx)
 	key := ref
@@ -423,6 +451,12 @@ func (t *Tracker) download(ctx context.Context, ref string) (*Download, error) {
 	}
 	if a.user != "" {
 		key += "@" + a.user // last: dropCached finds a user's files by it
+	}
+	if t.index.Gone(t.info.ID, ref) { // the site is not asked again: a file kept here, or none
+		if data, _, ok := t.files.Peek(key, t.dlPol); ok {
+			return asDownload(data), nil
+		}
+		return nil, ErrGone
 	}
 	if t.mayAskCode() && !t.private() {
 		// a site that may ask for a code is spared: a file kept here, else the index's magnet, and only then its file
@@ -458,6 +492,9 @@ func (t *Tracker) download(ctx context.Context, ref string) (*Download, error) {
 		}
 		if err != nil {
 			t.log.Warn("download failed", "ref", ref, "err", err)
+			if errors.Is(err, ErrGone) {
+				t.markGone(ctx, ref)
+			}
 			return nil, err
 		}
 		if d.Magnet != "" {
@@ -470,15 +507,6 @@ func (t *Tracker) download(ctx context.Context, ref string) (*Download, error) {
 		return d.Torrent, nil
 	})
 	if err != nil {
-		// the site gives no file (the release removed there, the site down or resting): its peers may still be there, and
-		// the magnet finds them. Not kept in the cache: the file is asked for again the next time. A private tracker's
-		// torrent works only with its own file.
-		if !t.private() {
-			if m := t.indexMagnet(ctx, ref); m != "" {
-				t.log.Info("no file from the site, the magnet instead", "ref", ref, "err", err)
-				return &Download{Magnet: m}, nil
-			}
-		}
 		return nil, err
 	}
 	return asDownload(data), nil

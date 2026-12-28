@@ -209,6 +209,9 @@ func (bitru) Download(ctx context.Context, s *Session, ref string) (*Download, e
 		return nil, fmt.Errorf("bad ref %q", ref)
 	}
 	data, _, err := s.Fetch(ctx, "api.php?download="+ref)
+	if saysGone(data, "torrent file not found") {
+		return nil, ErrGone
+	}
 	if err != nil {
 		return nil, err
 	}

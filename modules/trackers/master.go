@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -165,6 +166,7 @@ func (x *Index) fromMaster(ctx context.Context, tracker, text string, tm *search
 		failed(len(rows), err)
 		return nil
 	}
+	rows = slices.DeleteFunc(rows, func(r syncRow) bool { return x.Gone(tracker, r.Ref) }) // gone.go: not back
 	for i := range rows {
 		rows[i].Tracker = tracker
 	}

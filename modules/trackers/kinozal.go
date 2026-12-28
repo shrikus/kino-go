@@ -133,6 +133,9 @@ func (kinozal) Download(ctx context.Context, s *Session, ref string) (*Download,
 		if !kinozalLoggedIn(p) && strings.Contains(string(p.Body), "takelogin") {
 			return nil, ErrLoggedOut
 		}
+		if strings.Contains(string(p.Body), "Торрент файл не найден") {
+			return nil, ErrGone
+		}
 		return nil, fmt.Errorf("no .torrent (%v) and no info hash", err)
 	}
 	return &Download{Magnet: "magnet:?xt=urn:btih:" + h + "&tr=http%3A%2F%2Fretracker.local%2Fannounce"}, nil

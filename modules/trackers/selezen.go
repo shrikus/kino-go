@@ -151,6 +151,9 @@ func (selezen) List(ctx context.Context, s *Session, listing, cursor string) ([]
 func (selezen) Download(ctx context.Context, s *Session, ref string) (*Download, error) {
 	p, err := s.Get(ctx, "index.php", "newsid="+url.QueryEscape(ref))
 	if err != nil {
+		if p != nil && p.Status == 404 && saysGone(p.Body, "dle_") { // the site's own page, not a gate's before it
+			return nil, ErrGone
+		}
 		return nil, err
 	}
 	m := selezenMagnet.FindSubmatch(p.Body)

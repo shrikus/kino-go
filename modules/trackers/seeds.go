@@ -60,6 +60,17 @@ func noteSeeds(tracker string, rels []Release, log *slog.Logger) {
 	s.once.Do(func() { go seedsLoop() })
 }
 
+// noteGone: a release its tracker has no more: no seeders there, whatever its search said a moment ago (gone.go)
+func noteGone(tracker, ref string, log *slog.Logger) {
+	if theMaster() == nil {
+		return
+	}
+	seeds.Lock()
+	delete(seeds.sent, tracker+"|"+ref)
+	seeds.Unlock()
+	noteSeeds(tracker, []Release{{Ref: ref}}, log)
+}
+
 func seedsLoop() {
 	for range time.Tick(seedsEvery) {
 		sendSeeds(context.Background())
