@@ -3,23 +3,11 @@
 // (KinoDB's schedule), else — no date known, or the series is over — the last one of its card's last season. A new
 // episode out takes the check away again.
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { allOut, type Next } from '../airing'
 import { api, type Item } from '../api'
 import { readKept, writeKept } from '../kept'
 import { quiet } from '../quiet'
 import { history, seenMarks, whereIn, type Watched } from '../store'
-
-type Next = { date?: string; s?: number; e?: number; ended?: boolean }
-
-// caughtUp: the series' finished episode is the last one out — the next airs later
-export function caughtUp(w: { season?: number; episode?: number }, next?: Next): boolean {
-  if (!next || !w.episode) return false
-  const today = new Date().toISOString().slice(0, 10)
-  if (next.date && next.date > today && next.s && next.e) {
-    const s = w.season || next.s
-    return s > next.s || (s === next.s && w.episode >= next.e - 1)
-  }
-  return false
-}
 
 // what was asked of the series: the next episode, kept for an hour; the card's last episode, for a day (a card is a
 // large answer, and a series with a date ahead is told by the date)
@@ -45,20 +33,14 @@ const remember = () => writeKept('series', { nexts: [...nexts].map(([id, x]) => 
 
 const key = (i: { type: string; id: number | string }) => i.type + ':' + i.id
 
-// seriesDone: every episode out is watched (undefined — not known yet: isSeen asks)
-export function seriesDone(w: Watched): boolean | undefined {
+// seriesDone: every episode out is watched (undefined — not known yet: isSeen asks). old: an answer past its time will do —
+// «Продолжить просмотр» does not wait for the next one with the series in or out of the row
+export function seriesDone(w: Watched, old = false): boolean | undefined {
   recall()
   const id = String(w.item.id)
-  const n = nexts.get(id)
-  if (!fresh(n)) return undefined
-  if (n!.v && n!.v.date && caughtUp(w, n!.v)) return true
-  const today = new Date().toISOString().slice(0, 10)
-  if (n!.v && n!.v.date && n!.v.date > today) return false // the next one airs later and this is not the one before
-  const l = lasts.get(id)
-  if (!fresh(l, DAY)) return undefined
-  if (!l!.v || !w.episode) return false
-  const s = w.season || 1
-  return s > l!.v[0] || (s === l!.v[0] && w.episode >= l!.v[1])
+  const n = nexts.get(id), l = lasts.get(id)
+  if (!n || !(old || fresh(n))) return undefined
+  return allOut(w, n.v, l && (old || fresh(l, DAY)) ? l.v || null : undefined)
 }
 
 // ask: the series not known yet — their next episodes in one request, then the cards of those with no date ahead
@@ -106,7 +88,7 @@ function index(): Set<string> {
     else if (typeof w.item.id === 'number' || String(w.item.id).startsWith('kp-')) series.push(w)
   }
   let unknown: Watched[] = []
-  for (const w of series.slice(0, 30)) {
+  for (const w of series.slice(0, 60)) {
     const d = seriesDone(w)
     if (d) set.add(key(w.item))
     else if (d === undefined) unknown.push(w)

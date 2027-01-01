@@ -130,6 +130,9 @@ func TestReady(t *testing.T) {
 	if m.rented(ctx, "ann") != nil {
 		t.Fatal("sent to a server that does not know her")
 	}
+	if until, trial := m.term("ann"); until != m.terms["ann"].Until || !trial {
+		t.Fatal("she rents all the same", until, trial)
+	}
 	sync()
 	if m.rented(ctx, "ann") == nil {
 		t.Fatal("known, and not sent")

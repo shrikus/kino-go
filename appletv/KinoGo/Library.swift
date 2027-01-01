@@ -163,7 +163,13 @@ enum Rules {
             doc["settings"] = s
         case ("tv", .tv):
             var t = doc["tv"] as? Doc ?? [:]
-            if c.season == 1 { t["last"] = c.text } else if c.season == 2 { t["group"] = c.text } else {
+            if c.season == 3 { // a playlist of the account's: text — the address it was under, release — as it is now (none: deleted)
+                var l = t["playlists"] as? [Doc] ?? []
+                let n = l.firstIndex { $0["url"] as? String == c.text }
+                let p = c.release.flatMap { try? JSONSerialization.jsonObject(with: $0) as? Doc }
+                if let n, let p { l[n] = p } else if let n { l.remove(at: n) } else if let p { l.append(p) }
+                t["playlists"] = l
+            } else if c.season == 1 { t["last"] = c.text } else if c.season == 2 { t["group"] = c.text } else {
                 let list = (t["fav"] as? [String] ?? []).filter { $0 != c.text }
                 t["fav"] = c.on ? list + [c.text] : list
             }
@@ -594,6 +600,8 @@ final class Library: ObservableObject {
 
     var favourites: [String] { (docs["tv"]?["tv"] as? [String: Any])?["fav"] as? [String] ?? [] }
     var lastChannel: String? { (docs["tv"]?["tv"] as? [String: Any])?["last"] as? String }
+    /// The account's playlists: on all the user's devices (client/src/playlists.ts).
+    var playlists: [[String: Any]] { (docs["tv"]?["tv"] as? [String: Any])?["playlists"] as? [[String: Any]] ?? [] }
     var channelGroup: String? { (docs["tv"]?["tv"] as? [String: Any])?["group"] as? String }
 
     // MARK: what is watched (client/src/ui/seen.ts)
@@ -634,13 +642,20 @@ final class Library: ObservableObject {
         if all != seen { seen = all }
     }
 
-    private var doneSeries: [Watched] { Array(history.lazy.filter { $0.item.isSeries }.map { self.reached($0) }.filter { $0.done }.prefix(30)) }
+    private var doneSeries: [Watched] { Array(history.lazy.filter { $0.item.isSeries }.map { self.reached($0) }.filter { $0.done }.prefix(60)) }
 
     /// Every episode out is watched; nil: not known yet.
     private func through(_ w: Watched) -> Bool? {
         let id = w.item.id.description
         guard asked.contains(id) else { return nil }
-        if let n = next[id], let d = n.date, d > Day.today { return caughtUp(w, n) }
+        if let n = next[id], let d = n.date {
+            if d > Day.today { return caughtUp(w, n) }
+            // out already, and after the finished one; on its day the schedule may still name the very episode just watched
+            if let ns = n.s, let ne = n.e, let e = w.episode {
+                let s = w.season ?? ns
+                if ns > s || (ns == s && ne > e) { return false }
+            }
+        }
         guard let l = ends[id]?.last else { return nil }
         guard l.count == 2, let e = w.episode else { return false }
         let s = w.season ?? 1
@@ -665,7 +680,7 @@ final class Library: ObservableObject {
     private func ask() async {
         let done = doneSeries
         var ids = done.map(\.item.id)
-        ids = Array((ids + recentSeries.filter { !ids.contains($0) }).prefix(90))
+        ids = Array((ids + recentSeries.filter { !ids.contains($0) }).prefix(100))
         guard !ids.isEmpty, let n = try? await API.shared.next(ids) else { return }
         objectWillChange.send()
         next = n
@@ -800,8 +815,7 @@ final class Library: ObservableObject {
             if w.done {
                 let id = w.item.id.description
                 guard w.item.isSeries, asked.contains(id) else { return false }
-                guard let n = next[id] else { return true } // goes on, the date is not known
-                return !caughtUp(w, n) && (n.ended != true || (!isSeen(w.item) && through(w) == false))
+                return !isSeen(w.item) && through(w) == false // out until it is known that episodes are left
             }
             let tc = timecode(w.hash, w.file)
             if let tc, tc.d > 0, tc.t / tc.d > 0.92, !w.item.isSeries { return false }
@@ -883,6 +897,15 @@ final class Library: ObservableObject {
         var c = Change(.tv)
         c.text = group
         c.season = 2 // the group, not a favourite
+        add(c)
+    }
+
+    /// A playlist of the account's put in (under: the address it had), or taken out.
+    func playlist(_ p: [String: Any]?, under url: String) {
+        var c = Change(.tv)
+        c.text = url
+        c.season = 3
+        c.release = p.flatMap { try? JSONSerialization.data(withJSONObject: $0) }
         add(c)
     }
 

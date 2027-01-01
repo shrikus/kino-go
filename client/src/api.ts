@@ -420,8 +420,8 @@ export interface TsSettings {
   has_password?: boolean
   save_db: boolean
   rented?: string // the rented server in use instead of the address above (its name)
+  rented_until?: number // they rent until then, whether it is in use now or not
   rented_trial?: boolean // a free try, not a rental
-  rented_until?: number
   error?: string
 }
 

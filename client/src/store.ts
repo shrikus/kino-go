@@ -3,7 +3,7 @@
 // and writes changes back a moment later, merged with what other devices wrote meanwhile (docsync.ts, merge.ts).
 // A guest's stays on the device only (the server keeps nothing for guests).
 // The device's own settings live on the server too, with the device (/api/device), whoever uses it: its TorrServer
-// (deviceTS), its IPTV playlists (tvPlaylists), whether it syncs what is watched (deviceSync), and the settings in
+// (deviceTS), the IPTV playlists of its own (tvPlaylists), whether it syncs what is watched (deviceSync), and the settings in
 // deviceKeys (which player a box opens, the interface size, animation, background pictures) — they depend on the
 // screen, the box and the home it stands in, not on the person; a user can change them from another device. With
 // syncing off, the history and resume points stay on the device. The TV/desktop view and the volume stay local.
@@ -12,6 +12,7 @@ import { docSync } from './docsync'
 import type { External } from './external'
 import { mergeDoc } from './merge'
 import { framed } from './shell'
+import { joined, parted, type TvPlaylist } from './playlists'
 import { reached } from './reached'
 
 // With syncing off, the history and the resume points stay on the device, per user (kg_history@anna): one who
@@ -411,6 +412,7 @@ export interface TvState {
   fav: string[]
   last?: string
   group?: string
+  playlists?: TvPlaylist[] // the account's (tvPlaylists)
 }
 
 export const tv = {
@@ -571,20 +573,16 @@ export const deviceTS = {
   },
 }
 
-// IPTV playlists: this device's (a subscription goes with the home and the box). The server loads them when the TV
-// opens (keyed by the address); the channels' ids start with that key.
-export interface TvPlaylist {
-  id: string // the server's key for the address
-  name: string
-  url: string
-  epg: string
-  on: boolean
-}
-
+// IPTV playlists: the account's (on all the user's devices, in the tv document) and this device's own (a subscription
+// may go with the home and the box), as one list (playlists.ts). The server loads them when the TV opens (keyed by the
+// address); the channels' ids start with that key.
 export const tvPlaylists = {
-  list: () => read<TvPlaylist[]>('tv_playlists', []),
+  list: () => joined(tv.get().playlists || [], read<TvPlaylist[]>('tv_playlists', [])),
   set(list: TvPlaylist[]) {
-    write('tv_playlists', list)
+    const was = { account: tv.get().playlists || [], device: read<TvPlaylist[]>('tv_playlists', []) }
+    const now = parted(list, was)
+    if (JSON.stringify(now.account) !== JSON.stringify(was.account)) tv.set({ playlists: now.account })
+    if (JSON.stringify(now.device) !== JSON.stringify(was.device)) write('tv_playlists', now.device)
     window.dispatchEvent(new Event('kg-tv'))
   },
 }
@@ -743,7 +741,7 @@ const docs = docSync({
       window.dispatchEvent(new Event('kg-look'))
       window.dispatchEvent(new Event('kg-settings'))
       window.dispatchEvent(new Event('kg-menu'))
-    } else if (kind !== 'tv') window.dispatchEvent(new Event('kg-seen'))
+    } else window.dispatchEvent(new Event(kind === 'tv' ? 'kg-tv' : 'kg-seen'))
   },
   stranger: () => window.dispatchEvent(new Event('kg-auth')),
 }, parts)
@@ -805,6 +803,7 @@ export async function sync(user: { name: string; guest?: boolean }) {
   if (!user.guest) await docs.start()
   ready = true
   window.dispatchEvent(new Event('kg-menu')) // the user's menu came with their settings
+  window.dispatchEvent(new Event('kg-tv')) // and their playlists
 }
 
 // the server no longer reads the device's TorrServer from a cookie: drop the one older builds set

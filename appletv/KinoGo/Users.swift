@@ -86,7 +86,7 @@ final class People: ObservableObject {
 
     func kind(_ name: String) -> Kind? {
         guard let t = servers[name] else { return nil }
-        if !(t.rented ?? "").isEmpty { return t.rented_trial == true ? .trial : .rent }
+        if (t.rented_until ?? 0) > 0 { return t.rented_trial == true ? .trial : .rent }
         return !(t.url ?? "").isEmpty || !own(name).isEmpty ? .own : Kind.none
     }
 
@@ -239,7 +239,7 @@ struct UsersPage: View {
 
     private func row(_ u: Users.One) -> some View {
         let t = people.servers[u.name], own = people.own(u.name), tg = people.telegram(u.name)?.text ?? ""
-        let server = t == nil ? "…" : !(t!.rented ?? "").isEmpty ? People.rent(t!) + " (\(t!.rented!))" : (t!.url ?? "").nonempty ?? own.nonempty ?? "не задан"
+        let server = t == nil ? "…" : (t!.rented_until ?? 0) > 0 ? People.rent(t!) + " (\(t!.rented ?? "сейчас не используется"))" : (t!.url ?? "").nonempty ?? own.nonempty ?? "не задан"
         let meta = [u.kids == true ? "до \(u.limit)+" : "", people.lent[u.name] == true ? "делится аккаунтами" : "", tg.isEmpty ? "" : "Telegram: " + tg].filter { !$0.isEmpty }
         let visits = (u.me ? "сейчас здесь" : (u.seen ?? 0) > 0 ? "вход " + When.ago(u.seen!) : "входов не видно") + " · регистрация " + When.short(u.created)
         let none = people.kind(u.name) == People.Kind.none
@@ -524,7 +524,7 @@ private struct UserWindow: View {
     private func share(_ path: String, _ on: Bool) async throws { try await API.shared.send("POST", path, body: ["user": name, "on": on]) }
 
     private func server(_ u: Users.One) -> some View {
-        let t = people.servers[u.name], own = people.own(u.name), url = t?.url ?? "", rented = t?.rented ?? ""
+        let t = people.servers[u.name], own = people.own(u.name), url = t?.url ?? "", rented = (t?.rented_until ?? 0) > 0 ? t?.rented ?? "сейчас не используется" : ""
         let title = t == nil ? "Загрузка…" : !rented.isEmpty ? Self.big(People.rent(t!)) + " · " + rented : !url.isEmpty ? url + (u.owner == true && url == t!.default_url ? " (из конфига)" : "") : own.isEmpty ? "Не задан" : Self.big(own)
         let note = !rented.isEmpty ? (url.isEmpty ? "Своего нет, нажмите, чтобы задать" : "Его собственный: " + url) + ". Изменить срок: Администрирование → Аренда TorrServer"
             : !url.isEmpty ? "На всех его устройствах, где не задан свой" + ((t?.backup_url ?? "").isEmpty ? "" : " · запасной: " + t!.backup_url!)

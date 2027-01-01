@@ -72,7 +72,9 @@ function mergePart(part: string, base: unknown, mine: unknown, theirs: unknown, 
       return mergeMap(obj(base), obj(mine), obj(theirs), (b, m, t) => later(b, m, t) ?? merge3(b, m, t))
     case 'tv': {
       const b = obj(base), m = obj(mine), t = obj(theirs)
-      return { ...mergeMap(b, m, t), fav: mergeList(list(b.fav), list(m.fav), list(t.fav), String) }
+      const playlists = mergeList(list(b.playlists), list(m.playlists), list(t.playlists), (p) => String(p.url))
+      const { playlists: _, ...rest } = mergeMap(b, m, t)
+      return { ...rest, fav: mergeList(list(b.fav), list(m.fav), list(t.fav), String), ...(playlists.length ? { playlists } : {}) }
     }
   }
   return mergeMap(obj(base), obj(mine), obj(theirs))

@@ -6,7 +6,8 @@
 import { useEffect, useState } from 'preact/hooks'
 import { enterModal } from '../nav'
 import { api, needsPin, type DeviceInfo } from '../api'
-import { applyDevice, flushDevice, movedTS, type TvPlaylist } from '../store'
+import type { TvPlaylist } from '../playlists'
+import { applyDevice, flushDevice, movedTS } from '../store'
 import { withScheme } from '../torr'
 import { IconLaptop, IconPhone, IconTablet, IconTv } from '../ui/icons'
 import { Button, Field, Modal, PinAsk, SecretInput, Spinner } from '../ui/parts'
@@ -187,7 +188,7 @@ function DeviceWindow({ d, all, of, flash, onChanged, onClose }: {
           </div>
           <div class="devw__row">
             <span class="devw__label">ТВ</span>
-            <span class="devw__value">{pls.length ? pls.map((p) => p.name + (p.on ? '' : ' (выкл)')).join(', ') : 'Плейлистов нет'}</span>
+            <span class="devw__value">{pls.length ? pls.map((p) => p.name + (p.on ? '' : ' (выкл)')).join(', ') : 'Своих плейлистов нет'}</span>
             <Button onClick={() => setStep('tv')}>Изменить</Button>
           </div>
           {error ? <div class="error">{error}</div> : null}

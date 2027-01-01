@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ownServer, pages, passes, pick, type Filter, type Known, type Sort } from '../src/userlist.ts'
+import { ownServer, pages, passes, pick, tsKind, type Filter, type Known, type Sort } from '../src/userlist.ts'
 
 const day = 86400, now = 1000 * day
 const user = (name: string, created: number, seen: number, more = {}) => ({ name, admin: false, me: false, created: now - created * day, seen: seen < 0 ? 0 : now - seen * day, ...more })
@@ -45,4 +45,12 @@ test('what the devices watch by: an address of their own or the TorrServe app', 
   assert.equal(ownServer([app]), 'приложение TorrServe на устройстве')
   assert.equal(ownServer([own]), 'свой на устройстве, http://box:8090') // the address says more
   assert.equal(ownServer([own, app, none]), 'свой на устройствах: 1 из 3, приложение TorrServe на устройствах: 1 из 3')
+})
+
+test('who rents is a renter, not one without a server, also while the rented one is not in use', () => {
+  assert.equal(tsKind({ url: '', rented_until: 42 }, false), 'rent')
+  assert.equal(tsKind({ url: '', rented_until: 42, rented_trial: true }, false), 'trial')
+  assert.equal(tsKind({ url: 'http://box:8090' }, false), 'own')
+  assert.equal(tsKind({ url: '' }, true), 'own')
+  assert.equal(tsKind({ url: '' }, false), 'none')
 })

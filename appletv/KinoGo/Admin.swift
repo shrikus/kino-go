@@ -460,10 +460,10 @@ struct SharedPage: View {
             let mine = device.playlists, others = shared.filter { x in !mine.contains { $0.id == x.key } }
             Hint("Общий плейлист — у пользователей, с которыми вы делитесь ТВ (Администрирование → Пользователи → «Делиться плейлистами ТВ»); ссылка на подписку им не видна, каналы идут через сервер.")
             if mine.isEmpty {
-                Hint("На этом устройстве нет плейлистов: добавьте свой в «Настройки → ТВ».")
+                Hint("Плейлистов нет: добавьте свой в «Настройки → ТВ».")
                 Params { Param(name: "Настройки · ТВ", descr: SettingsPage.television.hint, start: others.isEmpty) { shell.go(.page(.television)) } }
             } else {
-                Params(title: "Плейлисты этого устройства") {
+                Params(title: "Ваши плейлисты") {
                     ForEach(mine) { p in
                         let on = shared.contains { $0.key == p.id }
                         Param(name: p.name, value: on ? "общий" : "только мой", on: on, descr: on ? "Нажмите, чтобы перестать делиться" : "Нажмите, чтобы сделать общим", start: p.id == mine.first?.id) { toggle(p.name, p.url, p.epg, !on) }

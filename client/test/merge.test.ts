@@ -39,3 +39,9 @@ test('live TV: favourites as a set, searches without doubles', () => {
 test('a broken document breaks nothing', () => {
   assert.deepEqual(mergeDoc(['bookmarks'], {}, { bookmarks: [b(1)] }, { bookmarks: 'x' }), { bookmarks: [b(1)] })
 })
+
+test('playlists of the account added on two devices are both kept, a deleted one stays deleted', () => {
+  const p = (url: string) => ({ id: url, name: url, url, epg: '', on: true })
+  const out = mergeDoc(['tv'], { tv: { fav: [], playlists: [p('a')] } }, { tv: { fav: [], playlists: [p('a'), p('b')] } }, { tv: { fav: [], playlists: [p('c')] } })
+  assert.deepEqual((out.tv as { playlists: { url: string }[] }).playlists.map((x) => x.url), ['b', 'c'])
+})

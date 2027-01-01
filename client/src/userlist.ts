@@ -9,6 +9,9 @@ export const perPage = 20
 // Known: what the page knows of a user beyond the server's entry. ts undefined: not loaded yet — neither filter of
 // TorrServer takes them
 export interface Known { ts?: 'none' | 'own' | 'rent' | 'trial'; tg?: boolean }
+// tsKind: what a user watches by. Who rents is a renter also while the rented server is not in use
+export const tsKind = (t: { url?: string; rented_until?: number; rented_trial?: boolean }, ownDevice: boolean): NonNullable<Known['ts']> =>
+  t.rented_until ? (t.rented_trial ? 'trial' : 'rent') : t.url || ownDevice ? 'own' : 'none'
 export type Filter = 'never' | 'away' | 'new' | 'nots' | 'rent' | 'trial' | 'notg' | 'nopass' | 'admin' | 'kids'
 export type Sort = 'seen' | 'created' | 'name'
 

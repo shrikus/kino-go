@@ -207,7 +207,7 @@ struct ChannelsView: View {
         shell.open(bare: true) { ChannelPlayer(channel: c, list: l, group: g, keys: k, air: a) { watching = $0 } }
     }
 
-    /// This device's playlists, opened on the server, and the ones an admin shares.
+    /// The playlists here (the account's and this device's), opened on the server, and the ones an admin shares.
     private func load() async {
         error = ""
         await Device.shared.load()

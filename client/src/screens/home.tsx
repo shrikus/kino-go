@@ -10,7 +10,8 @@ import { go } from '../router'
 import { rowsMoved } from '../nav'
 import { resumeOf } from './card'
 import { readKept, writeKept } from '../kept'
-import { caughtUp, isSeen, markSeen, seriesDone } from '../ui/seen'
+import { caughtUp } from '../airing'
+import { isSeen, markSeen, seriesDone } from '../ui/seen'
 
 // Home is the home screen, or a catalog section (cat): rows of posters over the background gradient
 
@@ -158,10 +159,9 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
     if (w.hidden || w.at < old) return false
     if (w.done && w.item.type === 'tv' && (!answered.has(String(w.item.id)) || caughtUp(w, upcoming[w.item.id]))) return false
     if (w.done && w.item.type !== 'tv') return false
-    if (w.done) { // a series with episodes left; one that is over stays out until it is known that it has (isSeen asks)
-      const n = upcoming[w.item.id]
-      return !(n && n.ended) || (!isSeen(w.item) && seriesDone(w) === false)
-    }
+    // a series with episodes left; out until it is known that it has (isSeen asks): the schedule may name no next one,
+    // or on its day the very episode just watched
+    if (w.done) return !isSeen(w.item) && seriesDone(w, true) === false
     const tc = w.hash && w.file !== undefined ? timecodes.get(w.hash, w.file) : undefined
     if (tc && tc.d && tc.t / tc.d > 0.92 && w.item.type !== 'tv') return false
     // a series being watched stays, however short the last start was
@@ -235,7 +235,7 @@ export function Home({ active, cat, genre, title }: { active: boolean; cat?: str
     const t = window.setTimeout(() => setLate(true), 2500)
     return () => window.clearTimeout(t)
   }, [])
-  const unsure = !cat && !late && !upc && lateTv.some((w) => w.done)
+  const unsure = !cat && !late && lateTv.some((w) => w.done && (!upc || seriesDone(w, true) === undefined))
 
   // rows that came late all the same (a document, the calendar, a collection): the focus and the page follow (nav.ts)
   const root = useRef<HTMLDivElement>(null)

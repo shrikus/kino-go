@@ -13,8 +13,9 @@ import { Pager, usePages } from '../ui/pager'
 import { Devices } from './devices'
 import { Avatar, AvatarPicker, WhoWatches } from '../ui/avatar'
 import { homeIP, local, reset as torrReset, target, torr, tsFetch, withScheme, type TsStatus, httpsTwin, loginOf } from '../torr'
-import { defaults, deviceSaveError, deviceTS, downloadLimit, probeOn, settings, settle, trailerDelay, tvPlaylists, type DeviceTS, type Settings as S, type TvPlaylist } from '../store'
-import { openAll, renameChannels } from '../tvlist'
+import { defaults, deviceSaveError, deviceTS, downloadLimit, probeOn, settings, settle, trailerDelay, tvPlaylists, type DeviceTS, type Settings as S } from '../store'
+import { samePlaylist, type TvPlaylist } from '../playlists'
+import { dropCopies, openAll, renameChannels } from '../tvlist'
 import { canOpenLinks, externals, openLink } from '../external'
 import { arrange, arrangeBy, FIXED, footItems, homeRows, menuItems, withUnlisted } from '../menu'
 import { titleLevels } from '../titles'
@@ -1554,7 +1555,6 @@ function TrackerAsk({ account, onClose }: { account: TrackerAccount; onClose: (c
   )
 }
 
-// TvSettings: this device's IPTV playlists (a subscription goes with the home and the box), and the frames option
 // radioCompact: a stations file with only what the server reads (Radio Record's list is a megabyte of drawings —
 // over a reverse proxy's default body limit); not JSON or no list: as it is, the server says what is wrong
 const radioKeys = ['id', 'prefix', 'stationuuid', 'title', 'name', 'short_title', 'tooltip', 'description', 'icon_fill_colored', 'icon_fill_white',
@@ -1627,6 +1627,8 @@ function RadioStations({ flash, ask }: { flash: (t: string) => void; ask: (a: As
   )
 }
 
+// TvSettings: the IPTV playlists — the account's, on all the user's devices, and this device's own — and the frames
+// option; or another device's own ones (list)
 export function TvSettings({ flash, list: given, onList, admin }: {
   flash: (t: string) => void
   admin?: boolean // this device's user is an admin: which of their playlists are shared is in Администрирование → Общие плейлисты ТВ
@@ -1645,8 +1647,18 @@ export function TvSettings({ flash, list: given, onList, admin }: {
   const setList = (next: TvPlaylist[]) => {
     setListState(next)
     if (onList) onList(next)
-    else tvPlaylists.set(next)
+    else {
+      tvPlaylists.set(next)
+      setListState(tvPlaylists.list())
+    }
   }
+  // the account's changed on another device
+  useEffect(() => {
+    if (remote) return
+    const again = () => setListState(tvPlaylists.list())
+    window.addEventListener('kg-tv', again)
+    return () => window.removeEventListener('kg-tv', again)
+  }, [])
   // the server's state of each, the switched-off ones too (loads the ones it has not yet). Nothing is saved from
   // here but a playlist's new key, into this list (this device's, or the device the window is about)
   const look = (l = list) => openAll(l.map((p) => ({ ...p, on: true })), false).then((r) => {
@@ -1669,11 +1681,11 @@ export function TvSettings({ flash, list: given, onList, admin }: {
           const s = sources[p.id]
           return (
             <Param key={p.id} name={p.name} value={!p.on ? 'выключен' : !s ? '…' : s.error && !s.channels ? 'ошибка' : s.channels ? s.channels + ' каналов' : 'загружается…'}
-              descr={s && s.error ? s.error : s && s.loaded ? 'Обновлён ' + when(s.loaded) : ''}
+              descr={[remote ? '' : p.all ? 'На всех ваших устройствах' : 'Только на этом устройстве', s && s.error ? s.error : s && s.loaded ? 'обновлён ' + when(s.loaded) : ''].filter(Boolean).join(' · ')}
               onClick={() => setEdit(p)} />
           )
         })}
-        <Param name="Добавить плейлист" descr={'Ссылка M3U от IPTV-провайдера. Плейлист — ' + (remote ? 'этого' : 'этого устройства') + ': на других свои'}
+        <Param name="Добавить плейлист" descr={'Ссылка M3U от IPTV-провайдера. ' + (remote ? 'Только для этого устройства; общий для всех добавляют в «Настройки → ТВ»' : 'Можно сразу на все ваши устройства или только на это')}
           onClick={() => setEdit('new')} />
       </div>
       {!remote && !admin && shared.length ? (
@@ -1690,17 +1702,22 @@ export function TvSettings({ flash, list: given, onList, admin }: {
         </div>
       ) : null}
       {edit ? (
-        <PlaylistAsk playlist={edit === 'new' ? null : edit}
+        <PlaylistAsk playlist={edit === 'new' ? null : edit} everywhere={!remote}
+          taken={(url) => list.find((p) => p.url === url && !(edit !== 'new' && samePlaylist(p, edit)))}
           onClose={(next) => {
           setEdit(null)
           if (next === undefined) return
           const cur = edit === 'new' ? null : edit
           let l = list
-          if (next === null) l = list.filter((p) => p !== cur)
-          else if (cur) l = list.map((p) => (p === cur ? next : p))
+          if (next === null) l = list.filter((p) => !samePlaylist(p, cur!))
+          else if (cur) l = list.map((p) => (samePlaylist(p, cur) ? next : p))
           else l = [...list, next]
           setList(l)
           look(l)
+          // no longer the account's under this address: its copies on the other devices go too
+          if (cur && cur.all && !(next && next.all && next.url === cur.url)) {
+            dropCopies(cur.url).catch((e) => flash('На других устройствах плейлист мог остаться: ' + String(e.message || e)))
+          }
           flash(next === null ? 'Плейлист удалён' : 'Сохранено')
         }} />
       ) : null}
@@ -1708,7 +1725,7 @@ export function TvSettings({ flash, list: given, onList, admin }: {
   )
 }
 
-// TvShared: which of this admin's playlists (this device's) are shared with the users they share TV with
+// TvShared: which of this admin's playlists are shared with the users they share TV with
 // (Администрирование → Общие плейлисты ТВ): the users get their channels through the server, never the link
 function TvShared({ flash, ask }: { flash: (t: string) => void; ask: (a: Ask) => void }) {
   const [shared, setShared] = useState<{ key: string; name: string; url?: string; epg?: string }[] | null>(null)
@@ -1732,7 +1749,7 @@ function TvShared({ flash, ask }: { flash: (t: string) => void; ask: (a: Ask) =>
     <div class="params">
       <div class="uadmin__hint muted">Общий плейлист — у пользователей, с которыми вы делитесь ТВ (Администрирование → Пользователи →
         «Делиться плейлистами ТВ»); ссылка на подписку им не видна, каналы идут через сервер.</div>
-      {mine.length ? <div class="params__title">Плейлисты этого устройства</div> : null}
+      {mine.length ? <div class="params__title">Ваши плейлисты</div> : null}
       {mine.map((p) => {
         const on = shared.some((x) => x.key === p.id)
         return (
@@ -1743,7 +1760,7 @@ function TvShared({ flash, ask }: { flash: (t: string) => void; ask: (a: Ask) =>
           </div>
         )
       })}
-      {!mine.length ? <div class="uadmin__hint muted">На этом устройстве нет плейлистов: добавьте свой в «Настройки → ТВ».</div> : null}
+      {!mine.length ? <div class="uadmin__hint muted">Плейлистов нет: добавьте свой в «Настройки → ТВ».</div> : null}
       {others.length ? <div class="params__title">Общие с других ваших устройств</div> : null}
       {others.map((p) => (
         <Param key={p.key} name={p.name} value="общий" descr="Нажмите, чтобы перестать делиться"
@@ -1755,14 +1772,17 @@ function TvShared({ flash, ask }: { flash: (t: string) => void; ask: (a: Ask) =>
 
 // PlaylistAsk: add a playlist, or change, refresh, switch off, delete one; closes with the playlist as it is now
 // (null: deleted, undefined: nothing changed)
-function PlaylistAsk({ playlist, onClose, shared, onShare }: {
+function PlaylistAsk({ playlist, onClose, everywhere, taken, shared, onShare }: {
   playlist: TvPlaylist | null; onClose: (next?: TvPlaylist | null) => void
+  everywhere?: boolean // may be the account's (all the user's devices), not this device's alone
+  taken: (url: string) => TvPlaylist | undefined // another one with this address
   shared?: boolean // an admin's own playlist: whether it is shared with the users (undefined: not theirs to share)
   onShare?: (p: TvPlaylist, on: boolean) => void
 }) {
   const [name, setName] = useState(playlist ? playlist.name : '')
   const [url, setUrl] = useState(playlist ? playlist.url : '')
   const [epg, setEpg] = useState(playlist ? playlist.epg || '' : '')
+  const [all, setAll] = useState(playlist ? !!playlist.all : !!everywhere)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
   const [sure, setSure] = useState(false)
@@ -1777,9 +1797,11 @@ function PlaylistAsk({ playlist, onClose, shared, onShare }: {
     setBusy('save')
     setError('')
     try {
+      const twin = taken(url.trim())
+      if (twin) throw new Error('Этот плейлист уже есть: «' + twin.name + '»')
       const s = await api.tvOpen(url.trim(), epg.trim())
       if (s.error && !s.channels) throw new Error(s.error)
-      onClose({ id: s.key, name: name.trim() || 'IPTV', url: url.trim(), epg: epg.trim(), on })
+      onClose({ id: s.key, name: name.trim() || 'IPTV', url: url.trim(), epg: epg.trim(), on, ...(all ? { all } : {}) })
     } catch (e) {
       setError(String((e as Error).message || e))
     } finally {
@@ -1806,7 +1828,7 @@ function PlaylistAsk({ playlist, onClose, shared, onShare }: {
   if (playlist && sure) {
     return (
       <Modal settings title={'Удалить «' + playlist.name + '»?'} onClose={() => setSure(false)}>
-        <div class="muted">Его каналы пропадут из раздела ТВ на этом устройстве.</div>
+        <div class="muted">Его каналы пропадут из раздела ТВ {playlist.all ? 'на всех ваших устройствах' : 'на этом устройстве'}.</div>
         <div class="settings__buttons">
           <Button primary onClick={() => onClose(null)}>Удалить</Button>
           <Button autofocus onClick={() => setSure(false)}>Отмена</Button>
@@ -1819,6 +1841,14 @@ function PlaylistAsk({ playlist, onClose, shared, onShare }: {
       {field('Название', 'Например, имя провайдера', name, setName, !playlist)}
       {field('Ссылка на плейлист', 'https://….m3u', url, setUrl)}
       {field('Программа передач (XMLTV)', 'Пусто — из плейлиста', epg, setEpg)}
+      {everywhere ? (
+        <Field label="Где показывать" hint={all ? 'Появится в разделе ТВ везде, где вы вошли под своим именем' : 'Например, подписка только для этого дома или приставки'}>
+          <div class="ucard__chips">
+            <button class={'chip' + (all ? ' chip--on' : '')} data-f tabIndex={-1} aria-pressed={all} onClick={() => setAll(true)}>На всех моих устройствах</button>
+            <button class={'chip' + (!all ? ' chip--on' : '')} data-f tabIndex={-1} aria-pressed={!all} onClick={() => setAll(false)}>Только на этом</button>
+          </div>
+        </Field>
+      ) : null}
       {!playlist ? <div class="muted">Каналы по запросу (фильмы, сериалы) из плейлиста пока не показываются — только эфир.</div> : null}
       {error ? <div class="error">{error}</div> : null}
       <div class="settings__buttons">

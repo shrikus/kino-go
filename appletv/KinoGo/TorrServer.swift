@@ -526,6 +526,16 @@ final class Device: ObservableObject {
         var url: String
         var epg: String
         var on: Bool
+        var all = false // the account's: on all the user's devices
+
+        init(id: String, name: String, url: String, epg: String, on: Bool, all: Bool = false) {
+            (self.id, self.name, self.url, self.epg, self.on, self.all) = (id, name, url, epg, on, all)
+        }
+
+        init?(_ d: [String: Any], all: Bool = false) {
+            guard let url = d["url"] as? String, !url.isEmpty else { return nil }
+            self.init(id: d["id"] as? String ?? url, name: d["name"] as? String ?? "", url: url, epg: d["epg"] as? String ?? "", on: d["on"] as? Bool ?? true, all: all)
+        }
 
         var dict: [String: Any] { ["id": id, "name": name, "url": url, "epg": epg, "on": on] }
     }
@@ -569,10 +579,33 @@ final class Device: ObservableObject {
         Library.shared.sync(off: s["device_sync"] as? String == "off")
     }
 
+    private var ownPlaylists: [Playlist] { (settings["tv_playlists"] as? [[String: Any]] ?? []).compactMap { Playlist($0) } }
+
+    /// The account's playlists and this device's own; its copy of one of the account's is hidden (client/src/playlists.ts).
     var playlists: [Playlist] {
-        (settings["tv_playlists"] as? [[String: Any]] ?? []).compactMap { d in
-            guard let url = d["url"] as? String, !url.isEmpty else { return nil }
-            return Playlist(id: d["id"] as? String ?? url, name: d["name"] as? String ?? "", url: url, epg: d["epg"] as? String ?? "", on: d["on"] as? Bool ?? true)
+        let account = Library.shared.playlists.compactMap { Playlist($0, all: true) }
+        return account + ownPlaylists.filter { p in !account.contains { $0.url == p.url } }
+    }
+
+    /// A playlist added (was: nil), changed, or deleted (p: nil). One no longer the account's under its address goes from
+    /// the user's other devices too: they would show the copies it hid.
+    func put(_ p: Playlist?, was: Playlist?) async throws {
+        let old = ownPlaylists
+        var own = old
+        if let was, !was.all, let n = own.firstIndex(where: { $0.url == was.url }) {
+            if let p, !p.all { own[n] = p } else { own.remove(at: n) }
+        } else if let p, !p.all { own = own.filter { $0.url != p.url } + [p] }
+        let left = was.map { $0.all && !(p?.all == true && p?.url == $0.url) } ?? false
+        if left, let was { own = own.filter { $0.url != was.url || $0.url == p?.url } }
+        // the device's part first: it may be refused
+        if own.map(\.url) != old.map(\.url) || was?.all == false || p?.all == false { try await set("tv_playlists", own.map(\.dict)) }
+        if let was, was.all { Library.shared.playlist(p?.all == true ? p!.dict : nil, under: was.url) } else if let p, p.all { Library.shared.playlist(p.dict, under: p.url) }
+        objectWillChange.send()
+        guard left, let was else { return }
+        for d in try await DeviceInfo.all(everybody: false) where !d.current && d.playlists.contains(where: { $0["url"] as? String == was.url }) {
+            var s = d.settings
+            s["tv_playlists"] = d.playlists.filter { $0["url"] as? String != was.url }
+            try await API.shared.send("POST", "/api/devices/" + d.id, body: ["settings": s])
         }
     }
 }

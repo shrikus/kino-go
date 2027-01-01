@@ -63,7 +63,7 @@ export function Tv({ active }: { active: boolean }) {
     return () => clearInterval(t)
   }, [previews, active])
 
-  // this device's playlists: opened on the server (loaded there if they are not yet), then their channels
+  // the playlists here (the account's and this device's): opened on the server (loaded there if they are not yet), then their channels
   const [keys, setKeys] = useState<string[]>([])
   useEffect(() => {
     openAll().then(async ({ keys: own, sources }) => {

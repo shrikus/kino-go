@@ -8,7 +8,7 @@ import type { Watched } from '../store'
 import { Button, Field, Modal, SecretInput, Spinner, SwitchMark, Toggle } from '../ui/parts'
 import { Avatar, AvatarPicker } from '../ui/avatar'
 import { Pager, usePages } from '../ui/pager'
-import { filterNames, ownServer, passes, pick, sortNames, type Filter, type Known, type Sort } from '../userlist'
+import { filterNames, ownServer, passes, pick, sortNames, tsKind, type Filter, type Known, type Sort } from '../userlist'
 import { ago, byApp, Devices, tsOf as tsOfDevice } from './devices'
 
 type Edit = { kind: 'add' | 'pin' | 'hosts' } | { kind: 'rename' | 'password' | 'remove' | 'role' | 'kids'; user: UserEntry }
@@ -100,7 +100,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
 
   const known = (name: string): Known & { tgName?: string } => {
     const t = tsOf[name], g = tgOf(name)
-    return { ts: !t ? undefined : t.rented ? (t.rented_trial ? 'trial' : 'rent') : t.url || ownTs(name) ? 'own' : 'none', tg: g ? !!g.text : undefined, tgName: g?.text }
+    return { ts: !t ? undefined : tsKind(t, !!ownTs(name)), tg: g ? !!g.text : undefined, tgName: g?.text }
   }
   const now = Date.now() / 1000
   const found = pick(list?.users || [], { text, filters, ...order, now }, known)
@@ -153,12 +153,12 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
           </>
         ) : null}
         <div class="ucard__label">TorrServer</div>
-        <button class={'ucard__ts' + (tsOf[u.name] && !tsOf[u.name].url && !tsOf[u.name].rented && !ownTs(u.name) ? ' ucard__ts--none' : '')} data-f tabIndex={-1} onClick={() => setTsEdit(u)}>
-          <span class="ucard__lend-title">{!tsOf[u.name] ? 'Загрузка…' : tsOf[u.name].rented ? rentWord(tsOf[u.name]).replace(/^./, (c) => c.toUpperCase()) + ' · ' + tsOf[u.name].rented : tsOf[u.name].url
+        <button class={'ucard__ts' + (tsOf[u.name] && tsKind(tsOf[u.name], !!ownTs(u.name)) === 'none' ? ' ucard__ts--none' : '')} data-f tabIndex={-1} onClick={() => setTsEdit(u)}>
+          <span class="ucard__lend-title">{!tsOf[u.name] ? 'Загрузка…' : tsOf[u.name].rented_until ? rentWord(tsOf[u.name]).replace(/^./, (c) => c.toUpperCase()) + ' · ' + (tsOf[u.name].rented || 'сейчас не используется') : tsOf[u.name].url
             ? tsOf[u.name].url + (u.owner && tsOf[u.name].url === tsOf[u.name].default_url ? ' (из конфига)' : '')
             : ownTs(u.name) ? ownTs(u.name)[0].toUpperCase() + ownTs(u.name).slice(1) : 'Не задан'}</span>
           <span class="ucard__lend-note">
-            {tsOf[u.name]?.rented
+            {tsOf[u.name]?.rented_until
               ? (tsOf[u.name].url ? 'Его собственный: ' + tsOf[u.name].url : 'Своего нет, нажмите, чтобы задать') + '. Изменить срок: Администрирование → Аренда TorrServer'
               : tsOf[u.name]?.url
               ? 'На всех его устройствах, где не задан свой' + (tsOf[u.name].backup_url ? ' · запасной: ' + tsOf[u.name].backup_url : '')
@@ -272,7 +272,7 @@ export function UsersAdmin({ auth, onAuth, flash }: { auth: AuthState; onAuth: (
             lend[u.name] ? 'делится аккаунтами' : '',
             tgOf(u.name)?.text ? 'Telegram: ' + tgOf(u.name)!.text : '',
           ].filter(Boolean).join(' · ')
-          const server = 'TorrServer: ' + (!t ? '…' : t.rented ? rentWord(t) + ' (' + t.rented + ')' : t.url || ownTs(u.name) || 'не задан')
+          const server = 'TorrServer: ' + (!t ? '…' : t.rented_until ? rentWord(t) + ' (' + (t.rented || 'сейчас не используется') + ')' : t.url || ownTs(u.name) || 'не задан')
           const visits = [u.me ? 'сейчас здесь' : u.seen ? 'вход ' + ago(u.seen) : 'входов не видно', 'регистрация ' + new Date(u.created * 1000).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: '2-digit' })].join(' · ')
           return (
             <button key={u.name} class="dev urow" data-f tabIndex={-1} onClick={() => setOpen(u.name)}>

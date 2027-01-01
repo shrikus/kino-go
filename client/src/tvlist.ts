@@ -1,7 +1,8 @@
-// This device's IPTV playlists, opened on the server: it loads each (once, cached by address) and answers with its
+// The IPTV playlists here (the account's and this device's), opened on the server: it loads each (once, cached by address) and answers with its
 // key; the channels of the device are those of the keys of its switched-on playlists.
 import { api, type TvSource } from './api'
-import { tv, tvPlaylists, type TvPlaylist } from './store'
+import type { TvPlaylist } from './playlists'
+import { tv, tvPlaylists } from './store'
 
 // openAll: the server's state of each switched-on playlist of the list (loaded there now if it is not yet). A key
 // the server gives anew (the channels' ids start with it) is kept: persist — renamed in this device's own list (and
@@ -46,6 +47,15 @@ export function renameChannels(rename: Record<string, string>) {
   tv.set({ fav: (s.fav || []).map((id) => re(id)!), last: re(s.last) })
 }
 
+// dropCopies: an account's playlist deleted, or kept on this device alone: the user's other devices lose the copies of
+// it they had of their own (hidden by it till now: playlists.ts) — else they would show them again
+export async function dropCopies(url: string) {
+  for (const d of await api.devices(false)) {
+    const has = (s?: Record<string, any> | null) => ((s && s.tv_playlists) || []).some((p: TvPlaylist) => p.url === url)
+    if (!d.current && has(d.settings)) await api.editDevice(d.id, false, (s) => { s.tv_playlists = s.tv_playlists.filter((p: TvPlaylist) => p.url !== url) })
+  }
+}
+
 // importLegacy: the playlists the server kept for this user before they became the device's come here once (with
 // the favourites and the last channel renamed to the new ids)
 export async function importLegacy() {
@@ -71,5 +81,3 @@ export async function importLegacy() {
   tvPlaylists.set(list)
   renameChannels(rename)
 }
-
-export const newPlaylist = (name: string, url: string, epg: string): TvPlaylist => ({ id: '', name, url, epg, on: true })

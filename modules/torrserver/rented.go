@@ -19,6 +19,19 @@ var rentedFn atomic.Pointer[func(ctx context.Context, user string) *Rented]
 // SetRented: who tells the TorrServer a user rents (nil from it: none, or they chose their own)
 func SetRented(fn func(ctx context.Context, user string) *Rented) { rentedFn.Store(&fn) }
 
+var termFn atomic.Pointer[func(user string) (until int64, trial bool)]
+
+// SetTerm: who tells until when a user's rental runs (0: none) — also while its server is not the one in use: switched
+// off by the user, or not ready for them yet
+func SetTerm(fn func(user string) (until int64, trial bool)) { termFn.Store(&fn) }
+
+func termOf(user string) (until int64, trial bool) {
+	if fn := termFn.Load(); fn != nil && *fn != nil && user != "" {
+		return (*fn)(user)
+	}
+	return 0, false
+}
+
 func rentedOf(ctx context.Context, user string) *Rented {
 	fn := rentedFn.Load()
 	if fn == nil || *fn == nil || user == "" {

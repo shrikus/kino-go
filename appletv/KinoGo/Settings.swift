@@ -443,6 +443,7 @@ private struct TelevisionPage: View {
     }
 
     @ObservedObject private var device = Device.shared
+    @ObservedObject private var lib = Library.shared // the account's playlists
     @EnvironmentObject private var app: AppState
     @EnvironmentObject private var shell: Shell
     @EnvironmentObject private var health: Health
@@ -454,9 +455,11 @@ private struct TelevisionPage: View {
             ForEach(device.playlists) { p in
                 let s = states[p.id], bad = !(s?.error ?? "").isEmpty
                 Param(name: Self.name(p), value: !p.on ? "выключен" : s == nil ? "…" : (s?.channels ?? 0) > 0 ? "\(s!.channels!) каналов" : bad ? "ошибка" : "загружается…",
-                      descr: bad ? s!.error! : (s?.loaded ?? 0) > 0 ? "Обновлён " + When.hour(s!.loaded!) : "", start: p.id == device.playlists.first?.id) { open(p) }
+                      descr: [p.all ? "На всех ваших устройствах" : "Только на этом устройстве", bad ? s!.error! : (s?.loaded ?? 0) > 0 ? "обновлён " + When.hour(s!.loaded!) : ""].filter { !$0.isEmpty }.joined(separator: " · "), start: p.id == device.playlists.first?.id) { open(p) }
             }
-            Param(name: "Добавить плейлист", descr: "Ссылка M3U от IPTV-провайдера. Плейлист — этого устройства: на других свои", start: device.playlists.isEmpty) { edit(nil) }
+            Param(name: "Добавить плейлист", descr: "Ссылка M3U от IPTV-провайдера. Можно сразу на все ваши устройства или только на это", start: device.playlists.isEmpty) {
+                shell.pick("Где показывать плейлист", [(true, "На всех моих устройствах"), (false, "Только на этом устройстве")], true) { edit(nil, all: $0) }
+            }
         }
         if !shared.isEmpty {
             Params(title: "От администратора") {
@@ -480,29 +483,32 @@ private struct TelevisionPage: View {
     private static func name(_ p: Device.Playlist) -> String { p.name.isEmpty ? URL(string: p.url)?.host ?? "Плейлист" : p.name }
 
     private func open(_ p: Device.Playlist) {
-        shell.pick(Self.name(p), [(0, "Изменить"), (1, p.on ? "Выключить" : "Включить"), (2, "Обновить"), (3, "Удалить плейлист")], note: p.url) { v in
+        shell.pick(Self.name(p), [(0, "Изменить"), (4, p.all ? "Оставить только на этом устройстве" : "Показывать на всех моих устройствах"), (1, p.on ? "Выключить" : "Включить"), (2, "Обновить"), (3, "Удалить плейлист")], note: p.url) { v in
             switch v {
             case 0: edit(p)
-            case 1: shell.run { try await put(device.playlists.map { var x = $0; if x.id == p.id { x.on.toggle() }; return x }) }
+            case 1, 4: shell.run("Сохранено") {
+                var x = p
+                if v == 1 { x.on.toggle() } else { x.all.toggle() }
+                try await put(x, was: p)
+            }
             case 2: shell.run("Обновлён") {
                 let s: API.Source = try await API.shared.post("/m/iptv/refresh", ["key": p.id])
                 if let e = s.error, !e.isEmpty { throw APIError(message: e, status: 0) }
                 await look()
             }
-            default: shell.ask("Удалить «\(Self.name(p))»?", "Его каналы пропадут из раздела ТВ на этом устройстве.", yes: "Удалить") { shell.run("Плейлист удалён") { try await put(device.playlists.filter { $0.id != p.id }) } }
+            default: shell.ask("Удалить «\(Self.name(p))»?", "Его каналы пропадут из раздела ТВ " + (p.all ? "на всех ваших устройствах." : "на этом устройстве."), yes: "Удалить") { shell.run("Плейлист удалён") { try await put(nil, was: p) } }
             }
         }
     }
 
-    private func edit(_ p: Device.Playlist?) {
+    private func edit(_ p: Device.Playlist?, all: Bool = true) {
         shell.open {
             Blank(title: p.map(Self.name) ?? "Новый плейлист", note: (p == nil ? "Каналы по запросу (фильмы, сериалы) из плейлиста пока не показываются — только эфир. " : "") + "Длинный адрес удобнее вводить с iPhone: рядом с Apple TV на нём появится клавиатура.", entries: PlaylistWindow.entries(p), yes: p == nil ? "Добавить" : "Сохранить") { v in
-                var n = try await PlaylistWindow.opened(v), l = device.playlists.filter { $0.id != n.id || $0.id == p?.id }
-                if let p, let i = l.firstIndex(where: { $0.id == p.id }) {
-                    n.on = p.on
-                    l[i] = n
-                } else { l.append(n) }
-                try await put(l)
+                var n = try await PlaylistWindow.opened(v)
+                if let twin = device.playlists.first(where: { $0.url == n.url && $0.url != p?.url }) { throw APIError(message: "Этот плейлист уже есть: «\(Self.name(twin))»", status: 0) }
+                n.on = p?.on ?? true
+                n.all = p?.all ?? all
+                try await put(n, was: p)
                 shell.say("Сохранено")
             }
         }
@@ -514,8 +520,8 @@ private struct TelevisionPage: View {
         await health.check()
     }
 
-    private func put(_ l: [Device.Playlist]) async throws {
-        try await device.set("tv_playlists", l.map(\.dict))
+    private func put(_ p: Device.Playlist?, was: Device.Playlist?) async throws {
+        try await device.put(p, was: was)
         await look()
     }
 }

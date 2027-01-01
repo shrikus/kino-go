@@ -83,7 +83,7 @@ const menu: { id: string; title: string; icon: () => JSX.Element; route: Route; 
   { id: 'status', title: 'Состояние', icon: IconPulse, route: { name: 'status' }, match: (r) => r.name === 'status', group: 2 },
 ]
 
-// hasTv: this device has a switched-on playlist, or an admin shares theirs with this user (the menu shows ТВ only
+// hasTv: there is a switched-on playlist here, or an admin shares theirs with this user (the menu shows ТВ only
 // then); Settings → ТВ says when it changes
 function useHasTv() {
   const [on, setOn] = useState(false)

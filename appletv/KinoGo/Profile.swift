@@ -535,7 +535,7 @@ private struct DevicePlaylists: View {
     @State private var states: [String: API.Source] = [:]
 
     var body: some View {
-        Box(title: "Плейлисты ТВ", note: "У каждого устройства свои", width: 44) {
+        Box(title: "Плейлисты ТВ", note: "Свои у этого устройства", width: 44) {
             Fit(max: 30) {
                 VStack(spacing: rem(0.4)) {
                     ForEach(Array(list.enumerated()), id: \.offset) { n, p in
@@ -543,7 +543,7 @@ private struct DevicePlaylists: View {
                         MoreRow(name: Self.name(p), descr: bad ? s!.error! : (s?.loaded ?? 0) > 0 ? "Обновлён " + When.hour(s!.loaded!) : "",
                                 value: !on ? "выключен" : s == nil ? "…" : (s?.channels ?? 0) > 0 ? "\(s!.channels!) каналов" : bad ? "ошибка" : "загружается…", start: n == 0) { open(n, p, on) }
                     }
-                    MoreRow(name: "Добавить плейлист", descr: "Ссылка M3U от IPTV-провайдера. Плейлист — этого: на других свои", start: list.isEmpty) { edit(nil) }
+                    MoreRow(name: "Добавить плейлист", descr: "Ссылка M3U от IPTV-провайдера. Только для этого устройства; общий для всех добавляют в «Настройки → ТВ»", start: list.isEmpty) { edit(nil) }
                 }
                 .padding(rem(0.2))
             }

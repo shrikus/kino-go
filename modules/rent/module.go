@@ -156,6 +156,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	core.OnUserRemoved(m.removed)
 	core.OnUserRenamed(m.rename)
 	torrserver.SetRented(m.rented)
+	torrserver.SetTerm(m.term)
 	telegram.SetSeller(seller{m})
 	r := h.HTTP()
 	r.HandleFunc("GET /me", m.handleMe)
@@ -435,7 +436,6 @@ func (m *Module) place(ctx context.Context, t term) (main, backup *server) {
 	return &s, nil
 }
 
-// rented: torrserver's question — the user's rented server in use now (nil: none)
 // ready (m.mu held): every gate at work took the term's login. Before that a server knows nobody by it and would ask for
 // a password. A gate not heard since our own start knew it before.
 func (m *Module) ready(t term) bool {
@@ -465,6 +465,17 @@ func (m *Module) await(ctx context.Context, user string) {
 	}
 }
 
+// term: torrserver's other question — until when the user's rental runs, in use or not (0: none)
+func (m *Module) term(user string) (until int64, trial bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if t, ok := m.terms[user]; ok && t.active() {
+		return t.Until, t.trial()
+	}
+	return 0, false
+}
+
+// rented: torrserver's question — the user's rented server in use now (nil: none)
 func (m *Module) rented(ctx context.Context, user string) *torrserver.Rented {
 	m.mu.Lock()
 	defer m.mu.Unlock()
