@@ -131,6 +131,8 @@ type Module struct {
 	store *core.Store
 	acc   accounts
 	http  *http.Client
+	// public: the config's public_url
+	public string
 
 	cmdMu    sync.Mutex // commands
 	mu       sync.Mutex
@@ -168,7 +170,7 @@ func (m *Module) Init(ctx context.Context, h *core.Host) error {
 	}
 	m.log, m.store, m.acc = h.Log(), h.Store(), h.Accounts()
 	m.http = &http.Client{Timeout: 45 * time.Second}
-	m.ctx = ctx
+	m.ctx, m.public = ctx, h.PublicURL()
 	m.load(ctx)
 	m.noPasswords(ctx)
 	core.OnUserRenamed(m.renamed)

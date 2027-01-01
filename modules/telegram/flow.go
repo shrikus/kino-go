@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"fmt"
+	"html"
 	"strconv"
 	"strings"
 	"time"
@@ -220,7 +221,7 @@ func (m *Module) handle(ctx context.Context, api *botAPI, u tgUpdate) {
 			m.help(ctx, api, msg, text)
 			return
 		}
-		m.sayRows(ctx, api, msg.Chat.ID, m.hello(msg.From.ID), menu(m.shop(ctx)))
+		m.show(ctx, api, msg.From.ID, 0, m.homeScreen)
 	case u.Callback != nil:
 		if m.floods(u.Callback.From.ID) {
 			return
@@ -251,22 +252,22 @@ func (m *Module) say(ctx context.Context, api *botAPI, chat int64, text string, 
 	return id
 }
 
-// hello: what the bot says to a Start without a link, or to anything else
+// hello: what the bot says to a Start without a link, or to anything else (HTML)
 func (m *Module) hello(id int64) string {
 	m.mu.Lock()
 	user := m.byTG[id]
 	m.mu.Unlock()
 	if user != "" {
-		return "Вы — " + user + ". Чтобы войти на устройстве, нажмите там «Войти через Telegram»."
+		return "Вы вошли как <b>" + html.EscapeString(user) + "</b>.\nЧтобы войти на другом устройстве, нажмите там «Войти через Telegram»."
 	}
 	return "Я пока не знаю, на каком устройстве вы входите: сообщение пришло без ссылки с экрана входа.\n\n" +
 		"1. Откройте сайт и нажмите «Войти через Telegram».\n" +
 		"2. Нажмите там «Открыть Telegram» или наведите камеру телефона на QR-код.\n" +
 		"3. Здесь, внизу чата, нажмите кнопку «Запустить» (Start). Набирать /start руками не нужно.\n\n" +
-		"Ваш id в Telegram: " + strconv.FormatInt(id, 10) + "."
+		"Ваш id в Telegram: <code>" + strconv.FormatInt(id, 10) + "</code>"
 }
 
-// question: what the bot asks before a code takes effect (m.mu held): x is set to wait for tg's answer
+// question: what the bot asks (HTML) before a code takes effect (m.mu held): x is set to wait for tg's answer
 func (m *Module) question(c string, x *code, tg int64, user string) (string, []button) {
 	x.user, x.tg, x.state = user, tg, "confirm"
 	m.holdOne(tg, c)
@@ -274,14 +275,22 @@ func (m *Module) question(c string, x *code, tg int64, user string) (string, []b
 	if dev == "" {
 		dev = "неизвестное устройство"
 	}
-	what := "Войти как " + user + " на устройстве?"
+	esc := html.EscapeString
+	what := "🔐 <b>Войти как " + esc(user) + "?</b>"
 	if x.kind == "link" {
-		what = "Привязать этот Telegram к пользователю " + user + "?"
+		what = "🔗 <b>Привязать этот Telegram к пользователю " + esc(user) + "?</b>"
 	}
-	text := what + "\n\nУстройство: " + dev + "\nАдрес: " + x.ip + "\nЗапрошено: " + x.created.Format("02.01 15:04") +
-		"\nКод на экране: " + x.check +
+	text := what + "\n\nКод на экране: <b>" + x.check + "</b>\nУстройство: " + esc(dev) + "\nАдрес: " + esc(x.ip) +
+		"\nЗапрошено: " + x.created.Format("02.01 15:04") +
 		"\n\nСверьте код с экраном. Если вы не нажимали «Войти через Telegram» сами или код другой — нажмите «Это не я»."
-	return text, []button{{Text: "Да, это я", Data: "y:" + c}, {Text: "Это не я", Data: "n:" + c}}
+	return text, []button{{Text: "✅ Да, это я", Data: "y:" + c, Style: "success"}, {Text: "Это не я", Data: "n:" + c, Style: "danger"}}
+}
+
+// ask sends a question
+func (m *Module) ask(ctx context.Context, api *botAPI, chat int64, text string, buttons []button) {
+	if _, err := api.sendHTML(ctx, chat, text, [][]button{buttons}); err != nil {
+		m.log.Warn("telegram: send", "err", err)
+	}
 }
 
 // start: a Start with a code — a login (a question, or a request) or binding a Telegram (a question)
@@ -303,7 +312,7 @@ func (m *Module) start(ctx context.Context, api *botAPI, from tgUser, chat int64
 			m.mu.Unlock()
 			m.claimed(ctx, api, l, strings.ToLower(from.Username))
 			if valid {
-				m.say(ctx, api, chat, text, buttons...)
+				m.ask(ctx, api, chat, text, buttons)
 			} else {
 				m.say(ctx, api, chat, "Telegram привязан к пользователю "+user+". Чтобы войти, нажмите «Войти через Telegram» на устройстве.")
 			}
@@ -313,7 +322,7 @@ func (m *Module) start(ctx context.Context, api *botAPI, from tgUser, chat int64
 	if !valid {
 		m.mu.Unlock()
 		if c == "" {
-			m.sayRows(ctx, api, chat, m.hello(from.ID), menu(m.shop(ctx)))
+			m.show(ctx, api, chat, 0, m.homeScreen)
 		} else {
 			m.say(ctx, api, chat, "Эта ссылка устарела. Нажмите «Войти через Telegram» на устройстве ещё раз.")
 		}
@@ -329,7 +338,7 @@ func (m *Module) start(ctx context.Context, api *botAPI, from tgUser, chat int64
 		}
 		text, buttons := m.question(c, x, from.ID, user)
 		m.mu.Unlock()
-		m.say(ctx, api, chat, text, buttons...)
+		m.ask(ctx, api, chat, text, buttons)
 		return
 	}
 	// a login
@@ -346,7 +355,7 @@ func (m *Module) start(ctx context.Context, api *botAPI, from tgUser, chat int64
 			if fresh != nil {
 				m.persist(ctx, []string{user}, nil, nil)
 			}
-			m.say(ctx, api, chat, text, buttons...)
+			m.ask(ctx, api, chat, text, buttons)
 			return
 		}
 	}
@@ -385,12 +394,12 @@ func (m *Module) start(ctx context.Context, api *botAPI, from tgUser, chat int64
 	if auto && m.letInAuto(ctx, api, from) {
 		return
 	}
-	m.sayRows(ctx, api, chat, "Заявка отправлена. Как только администратор её одобрит, я напишу сюда.", menu(m.shop(ctx)))
+	m.sayRows(ctx, api, chat, "Заявка отправлена. Как только администратор её одобрит, я напишу сюда.", m.menu(ctx))
 	text := "Заявка на вход: " + from.name() + "."
 	id := strconv.FormatInt(from.ID, 10)
 	notes := []note{}
 	for _, a := range admins {
-		if msg := m.say(ctx, api, a, text, button{Text: "Пустить", Data: "ok:" + id}, button{Text: "Отклонить", Data: "no:" + id}); msg != 0 {
+		if msg := m.say(ctx, api, a, text, button{Text: "✅ Пустить", Data: "ok:" + id, Style: "success"}, button{Text: "Отклонить", Data: "no:" + id, Style: "danger"}); msg != 0 {
 			notes = append(notes, note{Chat: a, Msg: msg})
 		}
 	}
@@ -598,6 +607,16 @@ func (m *Module) notify(ctx context.Context, chat int64, text string, buttons ..
 	}
 }
 
+// askOf: a question, when the bot works
+func (m *Module) askOf(ctx context.Context, chat int64, text string, buttons []button) {
+	m.mu.Lock()
+	api := m.api
+	m.mu.Unlock()
+	if api != nil {
+		m.ask(ctx, api, chat, text, buttons)
+	}
+}
+
 // letIn: a request answered by a link of that Telegram to user (m.mu held) — the device that waits with it gets
 // the question; its text and buttons ("" — no device waits)
 func (m *Module) letIn(q *request, user string) (string, []button) {
@@ -659,7 +678,7 @@ func (m *Module) approve(ctx context.Context, id int64, by string) (string, erro
 	m.decided(ctx, q, "Заявка: "+q.TG.name()+" — пущен как "+user+" ("+by+").")
 	if text != "" {
 		m.notify(ctx, id, done+user+".")
-		m.notify(ctx, id, text, buttons...)
+		m.askOf(ctx, id, text, buttons)
 	} else {
 		m.notify(ctx, id, done+user+". Нажмите «Войти через Telegram» на устройстве ещё раз.")
 	}

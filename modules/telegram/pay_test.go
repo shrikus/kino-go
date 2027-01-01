@@ -8,8 +8,9 @@ import (
 )
 
 type fakeSeller struct {
-	paid []Payment
-	err  error
+	paid  []Payment
+	tries []string
+	err   error
 }
 
 func (s *fakeSeller) Check(_ context.Context, payload string, stars int) string {
@@ -34,6 +35,14 @@ func (s *fakeSeller) Order(_ context.Context, user, data string) (string, error)
 func (s *fakeSeller) Shop(context.Context) *Shop {
 	return &Shop{Site: "https://kino.example.com", Title: "Аренда", About: "Описание", Docs: []Doc{{"terms", "Соглашение", "Условия"}, {"privacy", "Политика", "Данные"}}}
 }
+func (s *fakeSeller) Window(_ context.Context, user string) *Window {
+	return &Window{Active: user == "ann", Plans: []WindowPlan{{Days: 30, Period: "1 месяц", Price: "300 ₽", Pay: "https://kino.example.com/rent/pay?days=30", Stars: 100}}}
+}
+func (s *fakeSeller) Try(_ context.Context, user string) error {
+	s.tries = append(s.tries, user)
+	return s.err
+}
+func (s *fakeSeller) Sums(context.Context) (*Sums, error) { return &Sums{Rented: 7}, nil }
 
 func TestPayments(t *testing.T) {
 	w, s, bg := newWorld(t), &fakeSeller{}, context.Background()
@@ -69,7 +78,7 @@ func TestPayments(t *testing.T) {
 	}
 
 	say(annTG, "/rent", nil)
-	if l := w.bot.to(annTG.ID); l[len(l)-1].Buttons != 1 {
+	if l := w.bot.to(annTG.ID); len(l[len(l)-1].Rows) != 5 {
 		t.Fatal(l[len(l)-1])
 	}
 	w.press(annTG, "pay:30")

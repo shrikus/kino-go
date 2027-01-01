@@ -28,14 +28,21 @@ func TestShop(t *testing.T) {
 	}
 
 	w.startFrom(newTG, "")
-	rows, _ := json.Marshal(last(newTG.ID).Rows)
-	for _, want := range []string{"m:rent", "m:doc:terms", "m:doc:privacy", "m:help", "https://kino.example.com"} {
-		if !strings.Contains(string(rows), want) {
-			t.Fatal("the menu lacks", want, string(rows))
+	has := func(wants ...string) {
+		t.Helper()
+		rows, _ := json.Marshal(last(newTG.ID).Rows)
+		for _, want := range wants {
+			if !strings.Contains(string(rows), want) {
+				t.Fatal("the menu lacks", want, string(rows))
+			}
 		}
 	}
-	if len(last(newTG.ID).Rows) != 5 {
-		t.Fatal(string(rows))
+	has("m:rent", "m:help", "https://kino.example.com", "https://kino.example.com/tg")
+	w.press(newTG, "m:rent")
+	has("m:doc:terms", "m:doc:privacy", "m:help", "m:about", "m:home")
+	w.press(newTG, "m:about")
+	if !strings.Contains(last(newTG.ID).Text, "Описание") {
+		t.Fatal(last(newTG.ID))
 	}
 	w.press(newTG, "m:doc:privacy")
 	if last(newTG.ID).Text != "Данные" {
@@ -47,7 +54,7 @@ func TestShop(t *testing.T) {
 	}
 	n := len(w.bot.to(newTG.ID))
 	w.startFrom(newTG, "rent")
-	if l := w.bot.to(newTG.ID)[n:]; len(l) != 2 || !strings.Contains(l[0].Text, "Описание") || len(l[1].Rows) != 3 {
+	if l := w.bot.to(newTG.ID)[n:]; len(l) != 1 || !strings.Contains(l[0].Text, "1 месяц") {
 		t.Fatal(l)
 	}
 

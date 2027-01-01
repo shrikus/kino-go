@@ -7,10 +7,14 @@ package telegram
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"html"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
+
+	"kino-go/modules/web"
 )
 
 // Doc: a paper the seller publishes
@@ -41,24 +45,103 @@ func Bot() string {
 	return ""
 }
 
-// menu: the bot's sections, a button on each row (nil — nothing is sold here)
-func menu(s *Shop) [][]button {
-	if s == nil {
-		return nil
+// screen: a page of the bot's menu: the words under the picture (HTML) and the buttons
+type screen func(ctx context.Context, id int64) (string, [][]button)
+
+// show: a screen in the place of message msg, or (0, or it cannot be changed) as a new message
+func (m *Module) show(ctx context.Context, api *botAPI, id, msg int64, page screen) {
+	text, rows := page(ctx, id)
+	if msg != 0 {
+		err := api.caption(ctx, id, msg, text, rows)
+		if err == nil || strings.Contains(err.Error(), "not modified") {
+			return
+		}
+		if !errors.Is(err, ErrRefused) {
+			m.log.Warn("telegram: a screen", "err", err)
+			return
+		}
 	}
-	rows := [][]button{{{Text: s.Title, Data: "m:rent"}}}
-	rows = append(rows, docRows(s)...)
-	if s.Site != "" {
-		rows = append(rows, []button{{Text: "Открыть сайт", URL: s.Site}})
+	err := api.cover(ctx, id, text, rows)
+	if err != nil { // without the picture then
+		_, err = api.sendHTML(ctx, id, text, rows)
+	}
+	if err != nil {
+		m.log.Warn("telegram: a screen", "err", err)
+	}
+}
+
+// menu: where to go from the chat (nil — nowhere)
+func (m *Module) menu(ctx context.Context) (rows [][]button) {
+	site := m.site(ctx)
+	if u := m.appURL(ctx); u != "" {
+		rows = append(rows, []button{{Text: "🚀 Открыть приложение", App: &webApp{u}, Style: "success"}})
+	}
+	if m.shop(ctx) != nil {
+		rows = append(rows, []button{{Text: "🧲 Аренда", Data: "m:rent"}, {Text: "💬 Поддержка", Data: "m:help"}})
+	}
+	if site != "" {
+		rows = append(rows, []button{{Text: "🎬 Сайт", URL: site}, {Text: "📺 Приложения", URL: site + "/apps"}})
 	}
 	return rows
 }
 
-func docRows(s *Shop) (rows [][]button) {
-	for _, d := range s.Docs {
-		rows = append(rows, []button{{Text: d.Title, Data: "m:doc:" + d.ID}})
+// docName: a paper on half a row
+var docName = map[string]string{"terms": "📄 Соглашение", "privacy": "🔒 Политика"}
+
+func (m *Module) homeScreen(ctx context.Context, id int64) (string, [][]button) {
+	name, _ := web.Shown()
+	return "<b>" + html.EscapeString(name) + "</b>\n\n" + m.hello(id), m.menu(ctx)
+}
+
+func (m *Module) rentScreen(ctx context.Context, id int64) (string, [][]button) {
+	back := []button{{Text: "‹ Назад", Data: "m:home"}, {Text: "💬 Поддержка", Data: "m:help"}}
+	s := theSeller()
+	if s == nil {
+		return "Сейчас здесь ничего не продаётся.", [][]button{back[:1]}
 	}
-	return append(rows, []button{{Text: "Поддержка", Data: "m:help"}})
+	user, shop := m.userOf(id), s.Shop(ctx)
+	words, offers := s.Offers(ctx, user)
+	text, site := "", false
+	if shop != nil {
+		text = "🧲 <b>" + html.EscapeString(shop.Title) + "</b>\n\n"
+	}
+	if w := s.Window(ctx, user); w != nil {
+		for _, p := range w.Plans {
+			cost := []string{}
+			if p.Price != "" {
+				cost = append(cost, p.Price)
+			}
+			if p.Stars > 0 {
+				cost = append(cost, strconv.Itoa(p.Stars)+" ⭐")
+			}
+			if len(cost) > 0 {
+				text += p.Period + " — <b>" + strings.Join(cost, " или ") + "</b>\n"
+			}
+			site = site || p.Pay != ""
+		}
+		if len(w.Plans) > 0 {
+			text += "\n"
+		}
+	}
+	rows := offerRows(offers)
+	if shop != nil {
+		if site && shop.Site != "" {
+			rows = append(rows, []button{{Text: "💳 Оплатить на сайте", URL: shop.Site + "/rent", Style: "success"}})
+		}
+		rows = append(rows, []button{{Text: "📖 Подробнее", Data: "m:about"}})
+		papers := []button{}
+		for _, d := range shop.Docs {
+			t := docName[d.ID]
+			if t == "" {
+				t = d.Title
+			}
+			papers = append(papers, button{Text: t, Data: "m:doc:" + d.ID})
+		}
+		if len(papers) > 0 {
+			rows = append(rows, papers)
+		}
+	}
+	return text + html.EscapeString(words), append(rows, back)
 }
 
 func (m *Module) sayRows(ctx context.Context, api *botAPI, chat int64, text string, rows [][]button) int64 {
@@ -100,22 +183,11 @@ func (m *Module) sayLong(ctx context.Context, api *botAPI, chat int64, text stri
 	}
 }
 
-// showRent: the product whole, then its plans to choose from
-func (m *Module) showRent(ctx context.Context, api *botAPI, from, chat int64) {
-	s := theSeller()
-	if s == nil {
-		return
+// showAbout: the product whole, in words
+func (m *Module) showAbout(ctx context.Context, api *botAPI, chat int64) {
+	if s := m.shop(ctx); s != nil {
+		m.sayLong(ctx, api, chat, s.Title+"\n\n"+s.About, [][]button{{{Text: "🧲 Цены", Data: "m:rent"}, {Text: "💬 Поддержка", Data: "m:help"}}})
 	}
-	shop := s.Shop(ctx)
-	if shop != nil {
-		m.sayLong(ctx, api, chat, shop.Title+"\n\n"+shop.About, nil)
-	}
-	words, offers := s.Offers(ctx, m.userOf(from))
-	rows := offerRows(offers)
-	if shop != nil {
-		rows = append(rows, docRows(shop)...)
-	}
-	m.sayRows(ctx, api, chat, words, rows)
 }
 
 func (m *Module) showDoc(ctx context.Context, api *botAPI, chat int64, id string) {
@@ -128,7 +200,7 @@ func (m *Module) showDoc(ctx context.Context, api *botAPI, chat int64, id string
 		if d.ID == id {
 			var rows [][]button
 			if s.Site != "" {
-				rows = [][]button{{{Text: "Открыть на сайте", URL: s.Site + "/rent/" + d.ID}}}
+				rows = [][]button{{{Text: "🌐 Открыть на сайте", URL: s.Site + "/rent/" + d.ID}}}
 			}
 			m.sayLong(ctx, api, chat, d.Text, rows)
 		}
@@ -138,9 +210,17 @@ func (m *Module) showDoc(ctx context.Context, api *botAPI, chat int64, id string
 // menuButton: a press in the menu
 func (m *Module) menuButton(ctx context.Context, api *botAPI, cb *tgCallback) {
 	api.answer(ctx, cb.ID, "")
+	msg := int64(0)
+	if cb.Message != nil && cb.Message.Chat.ID == cb.From.ID {
+		msg = cb.Message.ID
+	}
 	switch act := strings.TrimPrefix(cb.Data, "m:"); {
+	case act == "home":
+		m.show(ctx, api, cb.From.ID, msg, m.homeScreen)
 	case act == "rent":
-		m.showRent(ctx, api, cb.From.ID, cb.From.ID)
+		m.show(ctx, api, cb.From.ID, msg, m.rentScreen)
+	case act == "about":
+		m.showAbout(ctx, api, cb.From.ID)
 	case act == "help":
 		m.askHelp(ctx, api, cb.From.ID)
 	case strings.HasPrefix(act, "doc:"):
@@ -163,7 +243,10 @@ func (m *Module) askHelp(ctx context.Context, api *botAPI, id int64) {
 	}
 	m.helping[id] = time.Now()
 	m.mu.Unlock()
-	m.say(ctx, api, id, "Поддержка на связи. Напишите вопрос следующим сообщением, можно приложить снимок экрана. Ответ придёт сюда, в этот чат.")
+	if _, err := api.sendHTML(ctx, id, "💬 <b>Поддержка на связи</b>\n\nНапишите вопрос следующим сообщением, можно приложить снимок экрана. Ответ придёт сюда, в этот чат.\n\n"+
+		"Если вопрос об оплате, укажите дату и сумму. Пароли и коды входа не присылайте.", nil); err != nil {
+		m.log.Warn("telegram: send", "err", err)
+	}
 }
 
 func (m *Module) helpOpen(id int64) bool {
@@ -257,7 +340,7 @@ func (m *Module) helpReply(ctx context.Context, api *botAPI, msg *tgMessage) boo
 	if acc, ok := m.acc.Get(m.userOf(msg.From.ID)); !ok || !acc.Admin {
 		return false // an admin no more
 	}
-	rows := [][]button{{{Text: "Написать ещё", Data: "m:help"}}}
+	rows := [][]button{{{Text: "💬 Написать ещё", Data: "m:help"}}}
 	var err error
 	if t := strings.TrimSpace(msg.Text); t != "" {
 		for _, p := range pieces("Ответ поддержки:\n\n" + t) {
@@ -287,9 +370,42 @@ func (m *Module) commands(ctx context.Context, api *botAPI) {
 			map[string]string{"command": "privacy", "description": "Политика конфиденциальности"},
 			map[string]string{"command": "support", "description": "Поддержка"})
 	}
-	if err := api.call(ctx, "setMyCommands", map[string]any{"commands": list}, nil); err != nil {
+	err := api.call(ctx, "setMyCommands", map[string]any{"commands": list}, nil)
+	if err != nil {
 		m.log.Warn("telegram: commands", "err", err)
-	} else if api.frozen.Swap(false) {
+		return
+	}
+	if api.frozen.Swap(false) {
 		m.log.Info("telegram: the bot is not frozen any more")
+	}
+	// the button left of the message's field: the mini app, or the commands
+	door := map[string]any{"type": "commands"}
+	if u := m.appURL(ctx); u != "" {
+		door = map[string]any{"type": "web_app", "text": "Открыть", "web_app": webApp{u}}
+	}
+	if err := api.call(ctx, "setChatMenuButton", map[string]any{"menu_button": door}, nil); err != nil {
+		m.log.Warn("telegram: the menu's button", "err", err)
+	}
+	m.describe(ctx, api)
+}
+
+// describe: the bot's words of itself, when its owner gave it none
+func (m *Module) describe(ctx context.Context, api *botAPI) {
+	name, _ := web.Shown()
+	does := "вход без пароля"
+	if m.shop(ctx) != nil {
+		does += ", аренда TorrServer и поддержка"
+	}
+	for _, x := range []struct{ of, field, text string }{
+		{"MyShortDescription", "short_description", name + ": " + does},
+		{"MyDescription", "description", "Бот " + name + ": " + does + ".\n\nНажмите «Запустить», чтобы начать."},
+	} {
+		var has map[string]string
+		if err := api.call(ctx, "get"+x.of, map[string]any{}, &has); err != nil || has[x.field] != "" {
+			continue
+		}
+		if err := api.call(ctx, "set"+x.of, map[string]any{x.field: x.text}, nil); err != nil {
+			m.log.Warn("telegram: the bot's words of itself", "err", err)
+		}
 	}
 }

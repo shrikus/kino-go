@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -22,6 +23,8 @@ type botAPI struct {
 	http  *http.Client
 	// frozen: Telegram froze the bot: it takes the token and gives updates, but does nothing else (FROZEN_METHOD_INVALID)
 	frozen atomic.Bool
+	// picture: the cover's id at Telegram (string), once it was sent there
+	picture atomic.Value
 }
 
 type tgUser struct {
@@ -95,19 +98,30 @@ type tgUpdate struct {
 
 // button: an inline keyboard's button
 type button struct {
-	Text string `json:"text"`
-	Data string `json:"callback_data,omitempty"`
-	URL  string `json:"url,omitempty"` // instead of Data: opens it
+	Text string  `json:"text"`
+	Data string  `json:"callback_data,omitempty"`
+	URL  string  `json:"url,omitempty"`     // instead of Data: opens it
+	App  *webApp `json:"web_app,omitempty"` // instead of both: a page inside Telegram (app.go)
+	// Style: success (green), danger (red), primary (blue); an older Telegram draws a plain one
+	Style string `json:"style,omitempty"`
+}
+
+type webApp struct {
+	URL string `json:"url"`
 }
 
 // call makes one Bot API call; out gets its result
 func (b *botAPI) call(ctx context.Context, method string, in, out any) error {
 	body, _ := json.Marshal(in)
+	return b.post(ctx, method, "application/json", body, out)
+}
+
+func (b *botAPI) post(ctx context.Context, method, kind string, body []byte, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.base+"/bot"+b.token+"/"+method, bytes.NewReader(body))
 	if err != nil {
 		return b.clean(err)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", kind)
 	resp, err := b.http.Do(req)
 	if err != nil {
 		return b.clean(err)
@@ -198,13 +212,59 @@ func (b *botAPI) send(ctx context.Context, chat int64, text string, buttons ...b
 
 // sendRows: send with the buttons in rows
 func (b *botAPI) sendRows(ctx context.Context, chat int64, text string, rows [][]button) (int64, error) {
-	in := map[string]any{"chat_id": chat, "text": text}
+	return b.message(ctx, map[string]any{"chat_id": chat, "text": text}, rows)
+}
+
+// sendHTML: the same with Telegram's own marks in the text (<b>, <code>): whatever a person named goes through html.EscapeString
+func (b *botAPI) sendHTML(ctx context.Context, chat int64, text string, rows [][]button) (int64, error) {
+	return b.message(ctx, map[string]any{"chat_id": chat, "text": text, "parse_mode": "HTML"}, rows)
+}
+
+func (b *botAPI) message(ctx context.Context, in map[string]any, rows [][]button) (int64, error) {
 	if len(rows) > 0 {
 		in["reply_markup"] = map[string]any{"inline_keyboard": rows}
 	}
 	var m tgMessage
 	err := b.call(ctx, "sendMessage", in, &m)
 	return m.ID, err
+}
+
+// cover: a message with the bot's picture over the words (HTML, 1024 characters at most). Sent to Telegram once: then it is known by its id there
+func (b *botAPI) cover(ctx context.Context, chat int64, text string, rows [][]button) error {
+	fields := map[string]any{"chat_id": chat, "caption": text, "parse_mode": "HTML", "reply_markup": map[string]any{"inline_keyboard": rows}}
+	if id, _ := b.picture.Load().(string); id != "" {
+		fields["photo"] = id
+		return b.call(ctx, "sendPhoto", fields, nil)
+	}
+	body := &bytes.Buffer{}
+	form := multipart.NewWriter(body)
+	for k, v := range fields {
+		s, ok := v.(string)
+		if !ok {
+			j, _ := json.Marshal(v)
+			s = string(j)
+		}
+		form.WriteField(k, s)
+	}
+	file, _ := form.CreateFormFile("photo", "cover.jpg")
+	file.Write(coverJPG)
+	form.Close()
+	var m struct {
+		Photo []struct {
+			ID string `json:"file_id"`
+		} `json:"photo"`
+	}
+	err := b.post(ctx, "sendPhoto", form.FormDataContentType(), body.Bytes(), &m)
+	if n := len(m.Photo); err == nil && n > 0 {
+		b.picture.Store(m.Photo[n-1].ID)
+	}
+	return err
+}
+
+// caption: other words and buttons under that picture
+func (b *botAPI) caption(ctx context.Context, chat, msg int64, text string, rows [][]button) error {
+	return b.call(ctx, "editMessageCaption", map[string]any{"chat_id": chat, "message_id": msg, "caption": text, "parse_mode": "HTML",
+		"reply_markup": map[string]any{"inline_keyboard": rows}}, nil)
 }
 
 // copyTo copies a message of any kind to another chat; the copy's id

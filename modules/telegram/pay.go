@@ -48,6 +48,52 @@ type Seller interface {
 	Order(ctx context.Context, user, data string) (link string, err error)
 	// Shop: what anybody may read: the product, the papers (nil — nothing is sold now)
 	Shop(ctx context.Context) *Shop
+	// Window: the same for the mini app (app.go): what the user has and may take (nil — neither)
+	Window(ctx context.Context, user string) *Window
+	// Try: the free try for the user
+	Try(ctx context.Context, user string) error
+	// Sums: how it sells, for the admins (nil — nothing to tell)
+	Sums(ctx context.Context) (*Sums, error)
+}
+
+// Window: what the mini app shows of the product
+type Window struct {
+	Active  bool         `json:"active"`
+	Trial   bool         `json:"trial,omitempty"`
+	Until   int64        `json:"until,omitempty"` // in the past: it was, and ended
+	Streams int          `json:"streams"`
+	IPs     int          `json:"ips"`
+	Plans   []WindowPlan `json:"plans"`
+	Why     string       `json:"why,omitempty"` // no plan can be taken now
+	Try     string       `json:"try,omitempty"` // «1 день»: a free try is there for them
+}
+
+// WindowPlan: days and what they cost
+type WindowPlan struct {
+	Days   int    `json:"days"`
+	Period string `json:"period"`
+	Price  string `json:"price,omitempty"` // «300 ₽»
+	Pay    string `json:"pay,omitempty"`   // where on the site it is paid in roubles
+	Stars  int    `json:"stars,omitempty"` // 0 — not paid by Stars
+}
+
+// Sums: the admins' numbers; the money is of the last 30 days
+type Sums struct {
+	Rented  int   `json:"rented"`
+	Trials  int   `json:"trials"`
+	Servers int   `json:"servers"`
+	Alive   int   `json:"alive"`
+	Stars   int   `json:"stars"`
+	Roubles int   `json:"roubles"`
+	Last    []Sum `json:"last"`
+}
+
+// Sum: a payment
+type Sum struct {
+	User string `json:"user"`
+	For  string `json:"for"`
+	Sum  string `json:"sum"`
+	At   int64  `json:"at"`
 }
 
 var (
@@ -216,7 +262,7 @@ func sendOffers(ctx context.Context, api *botAPI, chat int64, text string, offer
 
 func offerRows(offers []Offer) (rows [][]button) {
 	for _, o := range offers {
-		rows = append(rows, []button{{Text: o.Text, Data: "pay:" + o.Data}})
+		rows = append(rows, []button{{Text: "💳 " + o.Text, Data: "pay:" + o.Data, Style: "success"}})
 	}
 	return rows
 }
@@ -264,7 +310,7 @@ func (m *Module) payCommand(ctx context.Context, api *botAPI, msg *tgMessage, te
 	}
 	switch cmd {
 	case "/rent":
-		m.showRent(ctx, api, msg.From.ID, msg.Chat.ID)
+		m.show(ctx, api, msg.From.ID, 0, m.rentScreen)
 	case "/terms", "/privacy":
 		m.showDoc(ctx, api, msg.Chat.ID, cmd[1:])
 	case "/paysupport", "/support":
@@ -290,7 +336,7 @@ func (m *Module) payButton(ctx context.Context, api *botAPI, cb *tgCallback) {
 		api.answer(ctx, cb.ID, "")
 		var rows [][]button
 		if shop := s.Shop(ctx); shop != nil && shop.Site != "" {
-			rows = [][]button{{{Text: "Открыть сайт", URL: shop.Site}}}
+			rows = [][]button{{{Text: "🎬 Открыть сайт", URL: shop.Site}}}
 		}
 		m.sayRows(ctx, api, cb.From.ID, "Доступ выдаётся аккаунту на сайте, а этот Telegram пока ни к какому не привязан.\n\n"+
 			"1. Откройте сайт и нажмите «Войти через Telegram». Если аккаунт у вас уже есть, войдите и привяжите Telegram: «Настройки» → «Telegram».\n"+
@@ -303,7 +349,7 @@ func (m *Module) payButton(ctx context.Context, api *botAPI, cb *tgCallback) {
 		return
 	}
 	api.answer(ctx, cb.ID, "")
-	m.say(ctx, api, cb.From.ID, "Счёт для пользователя "+user+". Действует час.", button{Text: "Оплатить", URL: link})
+	m.say(ctx, api, cb.From.ID, "Счёт для пользователя "+user+". Действует час.", button{Text: "⭐ Оплатить", URL: link, Style: "success"})
 }
 
 func (m *Module) preCheckout(ctx context.Context, api *botAPI, q *tgPreCheckout) {

@@ -150,7 +150,7 @@ func (m *Module) setTelegram(ctx context.Context, user, value, by string) error 
 			m.decided(ctx, q, "Заявка: "+q.TG.name()+" — привязан к "+user+" ("+by+").")
 			m.notify(ctx, id, "Telegram привязан к пользователю "+user+".")
 			if ask != "" {
-				m.notify(ctx, id, ask, buttons...)
+				m.askOf(ctx, id, ask, buttons)
 			}
 		}
 	}

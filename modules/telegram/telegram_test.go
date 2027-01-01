@@ -29,6 +29,9 @@ type fakeBot struct {
 	answers []string
 	next    int64
 	calls   []map[string]any // the payment methods called, with "method"
+	photos  []any            // of each picture sent or message under one edited (nil): the file's id, "file" — the file itself
+	plain   bool             // pictures are refused
+	about   []map[string]any // the menu's button and the bot's words of itself, with "method"
 	menus   []int            // how many commands each setMyCommands had
 	banned  bool             // Telegram takes the token no more
 	frozen  bool             // Telegram froze the bot: it only reads
@@ -57,8 +60,18 @@ func (f *fakeBot) serve(t *testing.T) *httptest.Server {
 			json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 400, "description": "Bad Request: FROZEN_METHOD_INVALID"})
 			return
 		}
-		var in map[string]any
-		json.NewDecoder(r.Body).Decode(&in)
+		in := map[string]any{}
+		if r.ParseMultipartForm(1<<20) == nil { // a picture
+			for k, v := range r.MultipartForm.Value {
+				in[k] = v[0]
+			}
+			id, _ := strconv.ParseFloat(r.FormValue("chat_id"), 64)
+			var rm map[string]any
+			json.Unmarshal([]byte(r.FormValue("reply_markup")), &rm)
+			in["chat_id"], in["reply_markup"], in["photo"] = id, rm, "file"
+		} else {
+			json.NewDecoder(r.Body).Decode(&in)
+		}
 		f.mu.Lock()
 		hook := f.onSend
 		f.mu.Unlock()
@@ -91,6 +104,23 @@ func (f *fakeBot) serve(t *testing.T) *httptest.Server {
 			f.next++
 			f.sent = append(f.sent, sent{Chat: int64(in["chat_id"].(float64)), Text: in["text"].(string), Buttons: n, ID: f.next, Rows: rows})
 			res = map[string]any{"message_id": f.next, "chat": map[string]any{"id": in["chat_id"], "type": "private"}}
+		case "sendPhoto", "editMessageCaption":
+			if f.plain {
+				json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 400, "description": "Bad Request: no pictures here"})
+				return
+			}
+			f.photos = append(f.photos, in["photo"])
+			f.next++
+			rows, _ := in["reply_markup"].(map[string]any)["inline_keyboard"].([]any)
+			f.sent = append(f.sent, sent{Chat: int64(in["chat_id"].(float64)), Text: in["caption"].(string), ID: f.next, Rows: rows})
+			res = map[string]any{"message_id": f.next, "photo": []any{map[string]any{"file_id": "small"}, map[string]any{"file_id": "big"}}}
+		case "setChatMenuButton", "setMyDescription", "setMyShortDescription":
+			in["method"] = method
+			f.about = append(f.about, in)
+		case "getMyDescription":
+			res = map[string]any{"description": "Свои слова"}
+		case "getMyShortDescription":
+			res = map[string]any{"short_description": ""}
 		case "answerPreCheckoutQuery", "createInvoiceLink", "refundStarPayment":
 			in["method"] = method
 			f.calls = append(f.calls, in)
@@ -389,7 +419,7 @@ func TestLinkedLogin(t *testing.T) {
 	}
 	got := w.bot.to(annTG.ID)
 	q := got[len(got)-1]
-	if q.Buttons != 2 || !strings.Contains(q.Text, "Код на экране: "+check) || !strings.Contains(q.Text, "Chrome · Windows") ||
+	if q.Buttons != 2 || !strings.Contains(q.Text, "Код на экране: <b>"+check) || !strings.Contains(q.Text, "Chrome · Windows") ||
 		!strings.Contains(q.Text, "Войти как ann") {
 		t.Fatalf("the question %+v", q)
 	}
@@ -900,7 +930,7 @@ func TestLinkDenied(t *testing.T) {
 	w.startFrom(annTG, code)
 	q := w.bot.to(annTG.ID)
 	if last := q[len(q)-1]; last.Buttons != 2 || !strings.Contains(last.Text, "Привязать этот Telegram к пользователю ann") ||
-		!strings.Contains(last.Text, "Код на экране: "+out["check"].(string)) {
+		!strings.Contains(last.Text, "Код на экране: <b>"+out["check"].(string)) {
 		t.Fatalf("the question %+v", last)
 	}
 	if w.m.byTG[annTG.ID] != "" {

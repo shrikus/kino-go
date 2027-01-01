@@ -30,6 +30,9 @@ func (m *Module) routesOn(r mounter) {
 	r.root("GET /api/auth/telegram", m.handleState)
 	r.root("POST /api/auth/telegram", m.handleLoginLink)
 	r.root("GET /api/auth/telegram/{token}", m.handleLoginPoll)
+	r.root("GET /tg", m.handleApp)
+	r.root("GET /tg/{file}", m.handleAppFile)
+	r.root("POST /api/tg/{action}", m.handleAppAsk)
 	r.mod("GET /me", m.handleMe)
 	r.mod("POST /link", m.handleLink)
 	r.mod("GET /link/{token}", m.handleLinkPoll)
@@ -279,6 +282,7 @@ func (m *Module) handleAdmin(w http.ResponseWriter, r *http.Request) {
 	if _, ok := admin(w, r); !ok {
 		return
 	}
+	m.noteSite(r.Context(), core.BaseURL("", r))
 	core.WriteJSON(w, 200, m.adminView())
 }
 
@@ -296,6 +300,7 @@ func (m *Module) handleSetAdmin(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "bad request")
 		return
 	}
+	m.noteSite(r.Context(), core.BaseURL("", r))
 	m.mu.Lock()
 	s := m.set
 	m.mu.Unlock()
