@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { api, ApiError, img, sizeText, type Card, type Item, type Probe, type Release, type Track, type WatchResult } from '../api'
+import { api, ApiError, img, sizeText, type Card, type Item, type Probe, type Release, type Track, type TrackerAccount, type WatchResult } from '../api'
+import { calls, callText, stillHushed, whyCalls, type Call } from '../calls'
 import { joinParts, mergeLive, type LivePart } from '../live'
 import { go, onRoute, top } from '../router'
 import { episodes as epMarks, probeOn, settings, started } from '../store'
@@ -430,7 +431,30 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
     io.observe(el)
     return () => io.disconnect()
   }, [shown, list.length, listKey])
-  const failed = res ? (res.sources || []).filter((s) => s.error && !s.results) : []
+  // the trackers that wait for the viewer (calls.ts): asked at once, and again when the live search has told who was
+  // refused, or something was changed in Settings
+  const [accounts, setAccounts] = useState<TrackerAccount[]>([])
+  useEffect(() => {
+    const ask = () => api.accounts().then((l) => {
+      if (!alive.current) return
+      setAccounts(l)
+      const was = settings.get().trackerHush || {}, now = stillHushed(l, was)
+      if (Object.keys(now).length !== Object.keys(was).length) settings.set({ trackerHush: now })
+    }, () => {})
+    ask()
+    window.addEventListener('kg-health', ask)
+    return () => window.removeEventListener('kg-health', ask)
+  }, [live === 'asking'])
+  const waiting = calls(item.adult ? accounts : accounts.filter((a) => !a.adult), settings.get().trackerHush)
+  const hush = (c: Call) => {
+    settings.set({ trackerHush: { ...settings.get().trackerHush, ...Object.fromEntries(c.trackers.map((t) => [t.id, c.why])) } })
+    setAccounts((l) => l.slice())
+  }
+  const switchOff = (c: Call) => Promise.all(c.trackers.map((t) => api.setEnabled(t.id, false)))
+    .then(() => window.dispatchEvent(new Event('kg-health')), (e) => setError(e))
+  // said by the lines above, closed there or switched off there: not said again here
+  const told = new Set(accounts.filter((a) => !a.enabled || whyCalls(a)).map((a) => a.id))
+  const failed = res ? (res.sources || []).filter((s) => s.error && !s.results && !told.has(s.id)) : []
   const failedText = failed.map((s) => (trackerNames[s.id] || s.id) + whyNot(s.error || ''))
 
   const unread = toRead(list).length // what «Узнать озвучки» would read: none — no button
@@ -468,6 +492,16 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
           {res && failed.length && res.items.length ? <div class="watch__stat muted">{failedText.join(' · ')}</div> : null}
         </div>
       </div>
+      {waiting.map((c) => (
+        <div key={c.why} class="watch__call">
+          <div class="watch__call-text">{callText(c)}</div>
+          <div class="watch__call-buttons" data-line>
+            <button class="tab" data-f tabIndex={-1} onClick={() => go({ name: 'settings', section: 'trackers', tracker: c.trackers.length === 1 ? c.trackers[0].id : undefined })}>{c.why === 'code' ? 'Ввести код' : 'Войти'}</button>
+            {c.why === 'login' ? <button class="tab" data-f tabIndex={-1} onClick={() => switchOff(c)}>{c.trackers.length === 1 ? 'Выключить трекер' : 'Выключить их'}</button> : null}
+            <button class="tab" data-f tabIndex={-1} onClick={() => hush(c)}>Скрыть</button>
+          </div>
+        </div>
+      ))}
       {base.length ? (
         <div class="watch__filters" data-line>
           <button class={'tab' + (chosen.length ? ' tab--on' : '')} data-f tabIndex={-1} onClick={() => setFiltering(true)}>
@@ -508,7 +542,7 @@ export function Watch({ item, card, season, episode }: { item: Item; card?: Card
             </>
           ) : !(res.sources || []).length ? (
             <div class="muted">Ни один трекер не включён.</div>
-          ) : failed.length === res.sources.length ? (
+          ) : failed.length && res.sources.every((s) => s.error && !s.results) ? (
             <div class="muted">Ни один трекер не ответил:<br />{failedText.map((t) => <div key={t}>{t}</div>)}</div>
           ) : (
             <div class="muted">Ни один трекер ничего не нашёл по названию.{failed.length ? <><br />{failedText.join(' · ')}</> : null}</div>

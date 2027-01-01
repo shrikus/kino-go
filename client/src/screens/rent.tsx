@@ -92,7 +92,7 @@ function Pay({ plan, rub, by, onPaid, onClose }: { plan: RentPlan; rub: number; 
   )
 }
 
-// Ways: how to pay a plan (no onStars: the bot does not work now). SBP and crypto, while they are to come (no onCard): their buttons say so, nothing is charged
+// Ways: how to pay a plan (no onStars: they are not taken now). SBP and crypto, while they are to come (no onCard): their buttons say so, nothing is charged
 function Ways({ plan, onStars, onCard, onClose }: { plan: RentPlan; onStars?: () => void; onCard?: (by: Way) => void; onClose: () => void }) {
   const [soon, setSoon] = useState('')
   return (
@@ -142,7 +142,7 @@ export function MyRent({ ask, flash, onDevice, changed }: Props & { onDevice: bo
             + (me.active ? '. Дни прибавятся к оставшимся' : '. Заработает сразу после оплаты')}
           onClick={() => ask({
             kind: 'pick', title: me.active ? 'На сколько продлить' : 'На сколько', current: undefined,
-            note: me.card ? 'Способ оплаты — на следующем шаге: СБП' + (noStars ? ' или криптовалюта. Звёзды Telegram временно не принимаются' : ', криптовалюта или звёзды Telegram') : undefined,
+            note: me.card ? 'Способ оплаты — на следующем шаге: СБП' + (noStars ? ' или криптовалюта' : ', криптовалюта или звёзды Telegram') : undefined,
             options: sale.plans.map((p) => ({ label: period(p.days) + ' — ' + cost(p), value: p })),
             onPick: (p: RentPlan) => {
               setBy(undefined)
@@ -367,6 +367,7 @@ export function RentAdminPage({ ask, flash }: Props) {
   })
 
   const sale = a.sale
+  const byStars = a.bot && !sale.no_stars, byCard = a.rolly.on && a.rolly.key && a.rolly.secret // what takes the money now
   const setSale = (body: Partial<RentSale>, done: string) => run(api.rentSale(body), done)
   const number = (title: string, value: number, hint: string, save: (n: number) => Partial<RentSale>) => ask({
     kind: 'input', title, value: String(value), hint,
@@ -436,8 +437,8 @@ export function RentAdminPage({ ask, flash }: Props) {
       ) : null}
       <div class="params__title">Продажа</div>
       <Param name="Продавать" value={sale.on}
-        descr={!a.bot ? 'Бот сервера не работает, платить некому: Администрирование → Telegram-бот'
-          : 'Пользователь платит боту, дни прибавляются сами, о конце срока бот напоминает'}
+        descr={byStars || byCard ? 'Принимаем: ' + [byCard ? 'СБП и криптовалюту' : '', byStars ? 'звёзды Telegram' : ''].filter(Boolean).join(', ') + '. Дни прибавляются сами'
+          : 'Платить сейчас нечем: включите ниже СБП и криптовалюту или звёзды Telegram'}
         onClick={() => setSale({ on: !sale.on }, sale.on ? 'Продажа выключена' : 'Продажа включена')} />
       <Param name="Тарифы" value="Изменить" descr={sale.plans.map((p) => period(p.days) + ' — ' + p.stars + ' ⭐' + (p.roubles ? ' / ' + p.roubles + ' ₽' : '')).join(' · ')} onClick={plans} />
       <Param name="Бесплатный тест" value={sale.try_days ? days(sale.try_days) : 'Нет'} descr="Один раз каждому пользователю"
@@ -448,6 +449,10 @@ export function RentAdminPage({ ask, flash }: Props) {
         onClick={() => number('Оплата вперёд, дней', sale.ahead, '91 — три месяца, 0 — без ограничения. Не меньше самого длинного тарифа', (n) => ({ ahead: Math.round(n) }))} />
       <Param name="Рублей за звезду" value={sale.rub ? String(sale.rub).replace('.', ',') : 'Не показывать'} descr="Для подписи «около 300 ₽» рядом со звёздами. У тарифов с ценой в рублях показывается она, а не эта"
         onClick={() => number('Рублей за звезду', sale.rub, '0 — рубли не показывать', (n) => ({ rub: n }))} />
+      <div class="params__title">Звёзды Telegram — через бота</div>
+      <Param name="Принимать звёзды" value={!sale.no_stars}
+        descr={!a.bot ? 'Бот сервера сейчас не работает, поэтому звёзды не предлагаются: Администрирование → Telegram-бот' : sale.no_stars ? 'Ни сайт, ни бот не предлагают звёзды' : 'Счёт выставляет бот, на сайте и в самом Telegram'}
+        onClick={() => setSale({ no_stars: !sale.no_stars }, sale.no_stars ? 'Оплата звёздами включена' : 'Оплата звёздами выключена')} />
       <div class="params__title">СБП и криптовалюта — RollyPay</div>
       <Param name="Принимать оплату" value={a.rolly.on}
         descr={!a.rolly.key || !a.rolly.secret ? 'Впишите ниже API-ключ и секрет подписи кассы' : a.rolly.tested ? 'Связь проверена ' + new Date(a.rolly.tested * 1000).toLocaleString('ru-RU') : 'Ключи есть, связь ещё не проверена: сделайте тестовый платёж'}

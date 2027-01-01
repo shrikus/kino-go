@@ -627,9 +627,16 @@ struct TrackerAccount: Decodable, Identifiable, Hashable {
     var healthy: Bool?
     var error: String?
     var own: Bool?
+    var login_lost: Bool? // there is a login, and the site takes it no more
     var lent: Bool?
     var site: String?
     var mirrors: [String]?
+
+    var noLogin: Bool { `private` && lent != true && (username ?? "").isEmpty && cookie_set != true && (user_agent ?? "").isEmpty }
+
+    /// Why it waits for the viewer, if it does (client/src/calls.ts).
+    enum Call: String, CaseIterable { case code, lost, login }
+    var call: Call? { !enabled ? nil : captcha_now == true ? .code : noLogin ? .login : login_lost == true ? .lost : nil }
 
     /// The ones this app shows.
     static func all() async throws -> [TrackerAccount] { (try await API.shared.get("/m/trackers/accounts") as [TrackerAccount]).filter { $0.adult != true } }
@@ -694,7 +701,7 @@ struct TrackersPage: View {
     }
 
     private func state(_ a: TrackerAccount) -> String {
-        !a.enabled ? "выключен" : a.captcha_now == true ? "просит код" : a.private && a.lent != true && (a.username ?? "").isEmpty && a.cookie_set != true && (a.user_agent ?? "").isEmpty ? "нужен вход" : a.healthy == true ? "работает" : "сбоит"
+        !a.enabled ? "выключен" : a.captcha_now == true ? "просит код" : a.noLogin ? "нужен вход" : a.login_lost == true ? "войдите снова" : a.healthy == true ? "работает" : "сбоит"
     }
 
     private func descr(_ a: TrackerAccount) -> String {
@@ -704,7 +711,7 @@ struct TrackersPage: View {
     }
 }
 
-private struct TrackerWindow: View {
+struct TrackerWindow: View {
     @State var a: TrackerAccount
     var changed: (TrackerAccount) -> Void
     @EnvironmentObject private var shell: Shell

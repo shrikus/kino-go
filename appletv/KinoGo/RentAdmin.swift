@@ -35,6 +35,7 @@ private struct RentState: Decodable {
         var rub: Double
         var ahead: Int
         var card_soon: Bool?
+        var no_stars: Bool?
         var word: String?
     }
 
@@ -97,6 +98,7 @@ struct RentAdminPage: View {
         } content: { a in
             servers(a)
             sale(a)
+            stars(a)
             rolly(a)
             payments(a)
             who(a)
@@ -179,9 +181,9 @@ struct RentAdminPage: View {
     // MARK: the sale
 
     private func sale(_ a: RentState) -> some View {
-        let s = a.sale, plans = s.plans ?? []
+        let s = a.sale, plans = s.plans ?? [], stars = a.bot && s.no_stars != true, card = a.rolly.on && a.rolly.key && a.rolly.secret
         return Params(title: "Продажа") {
-            Param(name: "Продавать", on: s.on, descr: a.bot ? "Пользователь платит боту, дни прибавляются сами, о конце срока бот напоминает" : "Бот сервера не работает, платить некому: Администрирование → Telegram-бот") {
+            Param(name: "Продавать", on: s.on, descr: stars || card ? "Принимаем: " + [card ? "СБП и криптовалюту" : "", stars ? "звёзды Telegram" : ""].filter { !$0.isEmpty }.joined(separator: ", ") + ". Дни прибавляются сами" : "Платить сейчас нечем: включите ниже СБП и криптовалюту или звёзды Telegram") {
                 run(s.on ? "Продажа выключена" : "Продажа включена", "POST", "/m/rent/sale", ["on": !s.on])
             }
             Param(name: "Тарифы", value: "Изменить", descr: plans.map { Rent.period($0.days) + " — \($0.stars) ⭐" + (($0.roubles ?? 0) > 0 ? " / \($0.roubles!) ₽" : "") }.joined(separator: " · ")) { edit(plans) }
@@ -194,6 +196,15 @@ struct RentAdminPage: View {
             }
             Param(name: "Рублей за звезду", value: s.rub > 0 ? Self.text(s.rub) : "Не показывать", descr: "Для подписи «около 300 ₽» рядом со звёздами. У тарифов с ценой в рублях показывается она, а не эта") {
                 number("Рублей за звезду", s.rub, "0 — рубли не показывать") { ["rub": $0] }
+            }
+        }
+    }
+
+    private func stars(_ a: RentState) -> some View {
+        let off = a.sale.no_stars == true
+        return Params(title: "Звёзды Telegram — через бота") {
+            Param(name: "Принимать звёзды", on: !off, descr: !a.bot ? "Бот сервера сейчас не работает, поэтому звёзды не предлагаются: Администрирование → Telegram-бот" : off ? "Ни сайт, ни бот не предлагают звёзды" : "Счёт выставляет бот, на сайте и в самом Telegram") {
+                run(off ? "Оплата звёздами включена" : "Оплата звёздами выключена", "POST", "/m/rent/sale", ["no_stars": !off])
             }
         }
     }

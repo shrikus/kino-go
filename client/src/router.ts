@@ -8,7 +8,7 @@ import type { Filter } from './screens/filter'
 export type Route =
   | { name: 'home' }
   | { name: 'category'; cat: Category }
-  | { name: 'settings'; section?: SettingsSection }
+  | { name: 'settings'; section?: SettingsSection; tracker?: string /* its window open at once */ }
   | { name: 'persons' }
   | { name: 'person'; id: number | string; title?: string } // a string: Kinopoisk's person ("kp-…")
   | { name: 'catalog' }

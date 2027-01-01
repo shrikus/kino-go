@@ -75,9 +75,12 @@ func (s sale) roubles(stars int) string {
 	return "около " + strconv.Itoa(int(float64(stars)*s.Rub/10+0.5)*10) + " ₽"
 }
 
-// price: in both kinds of money; about what the Stars cost — only while there is no exact price in roubles beside them
+// price: in both kinds of money, or in roubles alone while Stars are switched off; about what the Stars cost — only while there is no exact price in roubles beside them
 func (s sale) price(p Plan) string {
 	if r := s.card(p); s.roubled() && r > 0 {
+		if s.NoStars {
+			return strconv.Itoa(r) + " ₽"
+		}
 		return strconv.Itoa(r) + " ₽ или " + strconv.Itoa(p.Stars) + " ⭐"
 	}
 	out := strconv.Itoa(p.Stars) + " ⭐"

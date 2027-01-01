@@ -379,6 +379,7 @@ export interface TrackerAccount {
   healthy: boolean
   error?: string
   own?: boolean // a private tracker an admin has not opened to this user: their account alone, live searches, no shared cache
+  login_lost?: boolean // there is a login, and the site takes it no more
   lent?: boolean // worked with the server's account an admin lent (none of the user's own)
   site: string // the address it is asked at now
   mirrors?: string[] // the addresses it is known to answer at
@@ -441,7 +442,7 @@ export interface RentMe {
   password?: string
   card_soon?: boolean // the prices in roubles are shown (RentPlan.roubles), SBP and crypto are to come
   card?: boolean // they work already
-  stars_off?: boolean // the server's bot does not work now: no Stars
+  stars_off?: boolean // no Stars: switched off, or the server's bot does not work now
   sale?: { plans: RentPlan[]; try_days?: number; rub: number; full: string } // while it is sold; full: why not now
 }
 export interface RentPlan { days: number; stars: number; roubles?: number }
@@ -450,7 +451,7 @@ export interface RentServer {
   report?: { version: string; up: boolean; videos: number; users: number; mbps: number }
   cert?: { until?: number; error?: string; soon?: boolean } // its https certificate, checked every 6 hours
 }
-export interface RentSale { on: boolean; plans: RentPlan[]; try_days: number; seats: number; rub: number; ahead: number; card_soon?: boolean; word?: string }
+export interface RentSale { on: boolean; plans: RentPlan[]; try_days: number; seats: number; rub: number; ahead: number; card_soon?: boolean; no_stars?: boolean; word?: string }
 // what anybody may see of the rental (the login page)
 export interface RentOffer { on: boolean; price?: string; plans?: { days: number; period: string; price: string; streams: number; ips: number }[]; try?: string; bot?: string; word?: string }
 export interface RentPayment { charge: string; user: string; days: number; stars: number; roubles?: number; name: string; at: number; refunded?: number }
@@ -462,7 +463,7 @@ export interface RentAdmin {
   month: number // Stars of the last 30 days
   month_roubles: number
   rolly: RentRolly
-  bot: boolean // the server's bot works: without it nothing is sold
+  bot: boolean // the server's bot works: without it there are no Stars
 }
 
 export class ApiError extends Error {

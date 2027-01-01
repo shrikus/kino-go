@@ -167,7 +167,7 @@ function Screen({ route, active }: { route: Route; active: boolean }) {
     case 'category':
       return <Home active={active} cat={route.cat} />
     case 'settings':
-      return <Settings section={route.section} active={active} />
+      return <Settings section={route.section} tracker={route.tracker} active={active} />
     case 'tv':
       return <Tv active={active} />
     case 'adult':

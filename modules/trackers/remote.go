@@ -531,6 +531,7 @@ func (m *Module) handleRemoteDone(w http.ResponseWriter, r *http.Request) {
 	a.s.setAccount(acc)
 	t.saveAccount(ctx, a, acc)
 	a.loginBlocked, a.loginAt, a.loginErr = time.Time{}, time.Now(), nil
+	a.lost.Store(false)
 	a.loginMu.Unlock()
 	if a == t.own {
 		t.health.loggedIn()

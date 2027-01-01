@@ -117,7 +117,7 @@ var page = template.Must(template.New("page").Parse(`<!doctype html>
     <button class="btn" name="by" value="crypto">Оплатить криптовалютой</button></form>
     {{else}}<p>Чтобы оплатить по СБП или криптовалютой, сначала войдите на сайт, затем откройте «Настройки» → «TorrServer».</p>
     <a class="btn" href="/">Войти</a>
-    {{end}}    {{if $.Bot}}<a class="btn btn--quiet" href="https://t.me/{{$.Bot}}?start=rent">Звёздами Telegram: {{.Stars}} ⭐</a>{{end}}
+    {{end}}    {{if and $.Bot $.ByStars}}<a class="btn btn--quiet" href="https://t.me/{{$.Bot}}?start=rent">Звёздами Telegram: {{.Stars}} ⭐</a>{{end}}
   </section></div>
   <p class="lead">Оплачивая, вы принимаете <a href="/rent/terms" target="_blank" rel="noopener">пользовательское соглашение</a> и <a href="/rent/privacy" target="_blank" rel="noopener">политику конфиденциальности</a>. <a href="/rent">Другие тарифы</a></p>{{end}}
   {{if .Next}}<div class="buy"><a class="btn" href="{{.Next}}">{{.NextText}}</a></div>{{end}}
@@ -197,7 +197,7 @@ func (m *Module) handleAfter(w http.ResponseWriter, r *http.Request) {
 // show: a page; days — the plan on the payment's, say — a word over it
 func (m *Module) show(w http.ResponseWriter, r *http.Request, days, say string) {
 	m.mu.Lock()
-	on, about, cards, word, paying := m.sale.On, m.sale.about(), m.cards(), m.sale.Word, m.sale.cards
+	on, about, cards, word, paying, stars := m.sale.On, m.sale.about(), m.cards(), m.sale.Word, m.sale.cards, !m.sale.NoStars
 	m.mu.Unlock()
 	if !on {
 		http.NotFound(w, r)
@@ -205,7 +205,7 @@ func (m *Module) show(w http.ResponseWriter, r *http.Request, days, say string) 
 	}
 	base := core.BaseURL(m.public, r) // the page is the asker's own: the address they came by
 	name, logo := web.Shown()
-	in := map[string]any{"Name": name, "Logo": logo, "Word": word, "Bot": telegram.Bot(), "Title": "Аренда TorrServer", "Shop": true,
+	in := map[string]any{"Name": name, "Logo": logo, "Word": word, "Bot": telegram.Bot(), "Title": "Аренда TorrServer", "Shop": true, "ByStars": stars,
 		"Lead": "Готовый сервер для просмотра видео из торрентов: ставить и настраивать ничего не нужно.", "Sections": sections(about), "Offers": cards}
 	if r.URL.Path == "/rent/pay" {
 		var plan *offer

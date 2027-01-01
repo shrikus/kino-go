@@ -118,6 +118,7 @@ final class Found: ObservableObject {
     @Published private(set) var sources: [SourceState] = [] // the trackers as they answered last
     @Published private(set) var fresh = false // the live search came to its end
     private(set) var all = 0, took = 0.0
+    @Published private var accounts: [TrackerAccount] = []
     private var list: [Release] = []
     private var asked: Set<String> = []
 
@@ -128,7 +129,8 @@ final class Found: ObservableObject {
 
     /// The trackers that gave nothing, and why (client/src/screens/watch.tsx whyNot).
     var failed: [String] {
-        sources.filter { !($0.error ?? "").isEmpty && ($0.results ?? 0) == 0 }.map { Release.tracker($0.id) + Self.why($0.error ?? "") }
+        let told = Set(accounts.filter { !$0.enabled || $0.call != nil }.map(\.id)) // said by the lines, closed or switched off there
+        return sources.filter { !told.contains($0.id) }.filter { !($0.error ?? "").isEmpty && ($0.results ?? 0) == 0 }.map { Release.tracker($0.id) + Self.why($0.error ?? "") }
     }
 
     private static func why(_ e: String) -> String {
@@ -138,6 +140,26 @@ final class Found: ObservableObject {
         if let r = e.range(of: "\\b(HTTP|status)\\s*:?\\s*\\d{3}\\b", options: [.regularExpression, .caseInsensitive]) { return " ответил ошибкой " + String(e[r].suffix(3)) }
         return ": " + e
     }
+
+    /// The trackers that wait for the viewer, by reason; not the ones they closed the line of.
+    func waiting(_ lib: Library) -> [(why: TrackerAccount.Call, trackers: [TrackerAccount])] {
+        let hushed = lib.setting("trackerHush", [String: String]())
+        return TrackerAccount.Call.allCases.compactMap { w in
+            let l = accounts.filter { $0.call == w && hushed[$0.id] != w.rawValue }
+            return l.isEmpty ? nil : (w, l)
+        }
+    }
+
+    func ask(_ lib: Library) async {
+        guard let l = try? await TrackerAccount.all() else { return }
+        accounts = l
+        // one that worked since is told of again when it stops (18+ ones are not in this app: theirs are kept)
+        let was = lib.setting("trackerHush", [String: String]())
+        let now = was.filter { k, v in l.first { $0.id == k }.map { $0.call?.rawValue == v } ?? true }
+        if now != was { lib.set("trackerHush", now) }
+    }
+
+    func took(_ a: TrackerAccount) { accounts = accounts.map { $0.id == a.id ? a : $0 } }
 
     private func told(_ l: [SourceState]?) {
         guard let l, !l.isEmpty else { return }
@@ -372,6 +394,7 @@ struct ReleasesView: View {
                 }
             }
             .padding(.bottom, rem(1.5))
+            ForEach(found.waiting(lib), id: \.why) { calling($0.why, $0.trackers) }
             if !found.sets.isEmpty { bar(l) }
             if batch.going != nil, !batch.stopping {
                 Text("TorrServer открывает раздачи и читает их файлы. Под каждой появятся её озвучки и субтитры, выбирать и смотреть можно уже сейчас.").foregroundStyle(Color.muted).padding(.bottom, rem(1))
@@ -390,13 +413,47 @@ struct ReleasesView: View {
         .task {
             guard found.sets.isEmpty else { return }
             picks.open(lib)
+            async let first: Void = found.ask(lib)
             await found.search(lib)
+            await first
+            await found.ask(lib) // the live search told who was refused
         }
         .task { // the launch shows it at once
             if logo == nil, query.item.known { logo = (try? await API.shared.card(query.item))?.logo }
             if let u = API.shared.image(logo, Look.logo) { await Picture.warm(u) }
         }
     }
+
+    /// «Kinozal: нужен вход» and what to do about it.
+    private func calling(_ why: TrackerAccount.Call, _ l: [TrackerAccount]) -> some View {
+        let names = l.map(\.name).joined(separator: ", "), one = l.count == 1
+        let text = switch why {
+        case .code: names + ": сайт просит код с картинки. Пока его не ввели, раздачи берутся только из базы"
+        case .lost: names + ": сайт больше не принимает вход. Войдите снова, чтобы раздачи оттуда находились"
+        case .login: names + ": нужен вход. " + (one ? "Без вашего аккаунта этот трекер не ищет" : "Без ваших аккаунтов эти трекеры не ищут")
+        }
+        return VStack(alignment: .leading, spacing: rem(0.6)) {
+            Text(text).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: rem(0.5)) {
+                TabPill(text: why == .code ? "Как ввести код" : "Войти", boxed: true) {
+                    if one { window(l[0]) } else { shell.pick("Какой трекер", l.map { ($0, $0.name) }) { window($0) } }
+                }
+                if why == .login {
+                    TabPill(text: one ? "Выключить трекер" : "Выключить их", boxed: true) {
+                        shell.run { for a in l { found.took(try await API.shared.post("/m/trackers/enabled", ["id": a.id, "on": false])) } }
+                    }
+                }
+                TabPill(text: "Скрыть", boxed: true) {
+                    lib.set("trackerHush", lib.setting("trackerHush", [String: String]()).merging(l.map { ($0.id, why.rawValue) }) { _, b in b })
+                }
+            }
+        }
+        .padding(.horizontal, rem(1)).padding(.vertical, rem(0.8)).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.surface, in: RoundedRectangle(cornerRadius: rem(0.8)))
+        .padding(.bottom, rem(1)).focusSection()
+    }
+
+    private func window(_ a: TrackerAccount) { shell.open { TrackerWindow(a: a) { found.took($0) } } }
 
     private func bar(_ l: [ReleaseSet]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {

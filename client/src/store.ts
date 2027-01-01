@@ -473,6 +473,7 @@ export interface Settings {
   sideBg?: 'dark' | 'glass' | 'blur' // a TV's side menu: solid dark (unset), see-through, or see-through and blurred (this device's)
   releaseInfo?: 'both' | 'left' // a release's numbers and quality: either side of its name (unset), or both before it
   titles?: 1 | 2 | 3 | 4 // how release titles show (titles.ts): as on the tracker … the names only; 2 when unset
+  trackerHush?: Record<string, string> // the trackers' lines closed on the releases' screen: why each was shown (calls.ts)
   releaseFilter?: Record<string, string> // «Смотреть» → Фильтр: a value per group (watch.tsx), the season left out
   // live TV
   tvPreviews: boolean // tiles show a frame of what is on

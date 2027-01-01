@@ -57,6 +57,7 @@ func (t *Tracker) setSite(u *url.URL) {
 	move := func(a *acct) {
 		a.loginMu.Lock()
 		a.loginBlocked, a.loginErr = time.Time{}, nil
+		a.lost.Store(false)
 		a.loginMu.Unlock()
 	}
 	move(t.own)

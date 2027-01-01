@@ -593,12 +593,19 @@ func (t *Tracker) indexMagnet(ctx context.Context, ref string) string {
 func withLogin[T any](ctx context.Context, t *Tracker, a *acct, fn func() (T, error)) (T, error) {
 	v, err := fn()
 	if !errors.Is(err, ErrLoggedOut) {
+		if err == nil {
+			a.lost.Store(false)
+		}
 		return v, err
 	}
 	if lerr := t.login(ctx, a); lerr != nil {
+		a.lost.Store(true)
 		return v, lerr
 	}
-	return fn()
+	if v, err = fn(); err == nil {
+		a.lost.Store(false)
+	}
+	return v, err
 }
 
 func (t *Tracker) login(ctx context.Context, a *acct) error {
@@ -661,6 +668,7 @@ func (t *Tracker) setSession(ctx context.Context, cookies []*http.Cookie) {
 	a.s.jar.SetCookies(a.s.Base(), cookies)
 	a.s.saveCookies(ctx)
 	a.loginBlocked = time.Time{}
+	a.lost.Store(false)
 	a.loginAt = time.Now()
 	t.health.loggedIn()
 	t.log.Info("session cookies set from outside", "cookies", len(cookies))

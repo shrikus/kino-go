@@ -25,6 +25,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"kino-go/core"
@@ -96,6 +97,9 @@ type acct struct {
 	loginAt      time.Time
 	loginBlocked time.Time
 	loginErr     error
+	// lost: the site took the session no more and logging in again did not work (or there is nothing to log in with);
+	// until an answer comes through, or a new login
+	lost atomic.Bool
 }
 
 // usable: side a can search as itself — it has something to log in with (a login and a password, a cookie, a kept

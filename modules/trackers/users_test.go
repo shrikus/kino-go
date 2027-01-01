@@ -149,3 +149,26 @@ func TestLend(t *testing.T) {
 		t.Fatal("her own account set: hers")
 	}
 }
+
+// whose login the site takes no more: said to them until an answer comes through or they log in again
+func TestLoginLost(t *testing.T) {
+	db, err := core.OpenDB(filepath.Join(t.TempDir(), "kino.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	priv := userTracker(t, core.NewStore(db, t.TempDir(), "trackers"), "priv", "private")
+	anna := core.WithViewer(context.Background(), core.Viewer{Name: "anna"})
+	a := priv.accountSide(anna)
+	refused := func() (int, error) { return 0, ErrLoggedOut }
+	if _, err := withLogin(anna, priv, a, refused); err == nil || priv.accountView(anna).LoginLost {
+		t.Fatal("no account: there is nothing to lose", err)
+	}
+	a.s.setAccount(Account{Cookie: "uid=1"})
+	if withLogin(anna, priv, a, refused); !priv.accountView(anna).LoginLost {
+		t.Fatal("her cookie is taken no more")
+	}
+	if _, err := withLogin(anna, priv, a, func() (int, error) { return 1, nil }); err != nil || priv.accountView(anna).LoginLost {
+		t.Fatal("the site answers again", err)
+	}
+}

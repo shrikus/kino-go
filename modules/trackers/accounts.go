@@ -77,10 +77,11 @@ type accountView struct {
 	Captcha     bool     `json:"captcha,omitempty"`     // the site may ask for a code from a picture, typed in that browser
 	CaptchaNow  bool     `json:"captcha_now,omitempty"` // it does now
 	Error       string   `json:"error,omitempty"`
-	Own         bool     `json:"own,omitempty"`     // a private tracker an admin has not opened to this user: on their own
-	Lent        bool     `json:"lent,omitempty"`    // worked with the server's account (lent to this user, none of their own)
-	Site        string   `json:"site"`              // the address it is asked at now
-	Mirrors     []string `json:"mirrors,omitempty"` // the addresses it is known to answer at (sites.go)
+	LoginLost   bool     `json:"login_lost,omitempty"` // there is a login, and the site takes it no more
+	Own         bool     `json:"own,omitempty"`        // a private tracker an admin has not opened to this user: on their own
+	Lent        bool     `json:"lent,omitempty"`       // worked with the server's account (lent to this user, none of their own)
+	Site        string   `json:"site"`                 // the address it is asked at now
+	Mirrors     []string `json:"mirrors,omitempty"`    // the addresses it is known to answer at (sites.go)
 }
 
 // accountView: the tracker as ctx's user has it
@@ -107,6 +108,7 @@ func (t *Tracker) accountView(ctx context.Context) accountView {
 		// the server's account lent: whose it is stays the owner's business
 		v.Lent, v.Username, v.PasswordSet, v.CookieSet, v.UserAgent = true, "", false, false, ""
 	}
+	v.LoginLost = t.private() && !v.Lent && (acc.Username != "" || acc.Cookie != "" || acc.UserAgent != "") && a.lost.Load()
 	if a != t.own {
 		// a user's own account: their login's state, not the server's
 		v.Healthy, v.Error = loginErr == nil, ""
@@ -186,6 +188,7 @@ func (m *Module) handleSetAccount(w http.ResponseWriter, r *http.Request) {
 	a.s.setAccount(acc)
 	// new credentials: the next login is allowed at once
 	a.loginBlocked, a.loginAt, a.loginErr = time.Time{}, time.Time{}, nil
+	a.lost.Store(false)
 	a.loginMu.Unlock()
 	t.log.Info("account changed from the device", "user", a.user, "username", acc.Username != "", "cookie", acc.Cookie != "")
 

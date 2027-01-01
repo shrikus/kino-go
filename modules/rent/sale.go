@@ -7,7 +7,7 @@ package rent
 //	POST /m/rent/orders              {"days", "by"?} -> {"id", "url", "stars"}  a link to pay a plan, good for an hour; by "sbp", "crypto" — in roubles (card.go)
 //	GET  /m/rent/orders/{id}         {"paid"}  the asker's own
 //	GET  /api/rent/offer             {"on", "price", "try", "plans", "bot", "word"}  open to all: the login page and the guide at /apps name it while it is sold ("bot", the support, stays when it is not)
-//	POST /m/rent/sale                (admin) {"on"?, "plans"?, "try_days"?, "seats"?, "rub"?, "ahead"?}
+//	POST /m/rent/sale                (admin) {"on"?, "no_stars"?, "plans"?, "try_days"?, "seats"?, "rub"?, "ahead"?}
 //	POST /m/rent/payments/refund     (admin) {"charge"}  the Stars go back, what is left of its days goes
 
 import (
@@ -127,11 +127,15 @@ type sale struct {
 	CardSoon bool    `json:"card_soon,omitempty"` // the pages name the prices in roubles: SBP and crypto are to come
 	Word     string  `json:"word,omitempty"`      // a word a payment service asked to put on the site for its check: at the foot of the open pages
 	Ahead    int     `json:"ahead"`               // days a user may have paid for ahead at most (0 — no limit)
+	NoStars  bool    `json:"no_stars,omitempty"`  // not paid by Stars, whether the bot works or not
 	cards    bool    // SBP and crypto work (card.go)
 }
 
 // roubled: the prices in roubles are shown — paid by SBP and crypto, now or soon
 func (s sale) roubled() bool { return s.CardSoon || s.cards }
+
+// stars (m.mu held): Stars are taken — not switched off, and the bot that makes the invoices works
+func (m *Module) stars() bool { return !m.sale.NoStars && botOf() != "" }
 
 // defSale: 150 Stars a month, three months at most and no cheaper — some 300 ₽ to the buyer, about half of it to the
 // seller; some 27 users make twice a 2000 ₽ server
@@ -485,12 +489,20 @@ func (m *Module) newOrder(ctx context.Context, user string, days int) (order, st
 	return o, link, err
 }
 
+var errNoStars = errors.New("Звёзды Telegram сейчас не принимаются. Оплатить можно в KinoGo: Настройки → TorrServer.")
+
 func (m *Module) starOrder(ctx context.Context, user string, days int) (order, error) {
 	done, err := m.turn(ctx, user)
 	if err != nil {
 		return order{}, err
 	}
 	defer done()
+	m.mu.Lock()
+	off := m.sale.NoStars
+	m.mu.Unlock()
+	if off {
+		return order{}, errNoStars
+	}
 	p, err := m.mayBuy(ctx, user, days)
 	if err != nil {
 		return order{}, err
@@ -565,6 +577,9 @@ func (s seller) Check(ctx context.Context, pay string, stars int) string {
 	if !s.m.sale.On { // switched off since the invoice was opened
 		return "Аренда сейчас не продаётся."
 	}
+	if s.m.sale.NoStars {
+		return errNoStars.Error()
+	}
 	if why := s.m.room(o.User); why != "" {
 		return why
 	}
@@ -633,7 +648,7 @@ var moscow = time.FixedZone("MSK", 3*3600)
 
 func (m *Module) offers(user string) []telegram.Offer { // m.mu held
 	out := []telegram.Offer{}
-	if m.sale.On {
+	if m.sale.On && !m.sale.NoStars {
 		list, _ := m.plans(user)
 		for _, p := range list {
 			out = append(out, telegram.Offer{Text: period(p.Days) + " — " + strconv.Itoa(p.Stars) + " ⭐", Data: strconv.Itoa(p.Days)})
@@ -645,6 +660,13 @@ func (m *Module) offers(user string) []telegram.Offer { // m.mu held
 func (s seller) Offers(_ context.Context, user string) (string, []telegram.Offer) {
 	s.m.mu.Lock()
 	defer s.m.mu.Unlock()
+	if s.m.sale.On && s.m.sale.NoStars { // sold, but not here
+		text := "Оплатить аренду TorrServer можно в KinoGo: Настройки → TorrServer."
+		if t, ok := s.m.terms[user]; ok && t.active() {
+			text = "TorrServer работает до " + day(t.Until) + ". Продлить можно в KinoGo: Настройки → TorrServer."
+		}
+		return text, nil
+	}
 	if user == "" { // the plans are there to be seen; the bot says what to do first when one is chosen
 		if o := s.m.offers(""); len(o) > 0 {
 			return "Выберите срок:", o
@@ -877,6 +899,8 @@ func (m *Module) remind(ctx context.Context) error {
 			offers := m.offers(t.User)
 			if len(offers) > 0 {
 				text += " Продлить можно здесь или в KinoGo: Настройки → TorrServer."
+			} else if m.sale.On && m.sale.NoStars {
+				text += " Продлить можно в KinoGo: Настройки → TorrServer."
 			}
 			out = append(out, word{was, id, text, offers})
 		}
@@ -925,7 +949,7 @@ func (m *Module) handleOffer(w http.ResponseWriter, _ *http.Request) {
 		if m.sale.Word != "" {
 			out["word"] = m.sale.Word
 		}
-		if m.sale.TryDays > 0 {
+		if m.sale.TryDays > 0 && botOf() != "" { // the try asks for a Telegram: nobody links one while the bot is down
 			out["try"] = period(m.sale.TryDays)
 		}
 	}
@@ -947,8 +971,9 @@ func (m *Module) handleSale(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if s.On && !m.sale.On && !telegram.On() {
-		fail(w, http.StatusBadRequest, "сначала настройте бота: Администрирование → Telegram-бот")
+	// something has to take the money: SBP and crypto, or the bot its Stars
+	if s.On && !s.cards && (s.NoStars || !telegram.On()) && (!m.sale.On || s.NoStars && !m.sale.NoStars) {
+		fail(w, http.StatusBadRequest, "платить будет нечем: включите СБП и криптовалюту или звёзды Telegram (им нужен работающий бот)")
 		return
 	}
 	sort.Slice(s.Plans, func(i, j int) bool { return s.Plans[i].Days < s.Plans[j].Days })
@@ -957,7 +982,7 @@ func (m *Module) handleSale(w http.ResponseWriter, r *http.Request) {
 		broken(w, err)
 		return
 	}
-	if s.On != m.sale.On { // the bot's «Меню» names what is sold (asks Shop: once m.mu is free)
+	if s.On != m.sale.On || s.NoStars != m.sale.NoStars { // the bot's «Меню» names what is sold (asks Shop: once m.mu is free)
 		go func() {
 			ctx, stop := kept(r.Context())
 			defer stop()

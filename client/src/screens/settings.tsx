@@ -14,6 +14,7 @@ import { Devices } from './devices'
 import { Avatar, AvatarPicker, WhoWatches } from '../ui/avatar'
 import { homeIP, local, reset as torrReset, target, torr, tsFetch, withScheme, type TsStatus, httpsTwin, loginOf } from '../torr'
 import { defaults, deviceSaveError, deviceTS, downloadLimit, probeOn, settings, settle, trailerDelay, tvPlaylists, type DeviceTS, type Settings as S } from '../store'
+import { noLogin } from '../calls'
 import { samePlaylist, type TvPlaylist } from '../playlists'
 import { dropCopies, openAll, renameChannels } from '../tvlist'
 import { canOpenLinks, externals, openLink } from '../external'
@@ -383,7 +384,7 @@ const sectionHints: Record<SettingsSection, string> = {
   tuning: 'Ожидание трекеров и мастер-базы, кеш сервера, перезапуск сервера',
 }
 
-export function Settings({ section, active = true }: { section?: SettingsSection; active?: boolean }) {
+export function Settings({ section, tracker, active = true }: { section?: SettingsSection; tracker?: string; active?: boolean }) {
   useAmbient(active, true) // the frame behind stays (the screen it was opened from); none — the ground
   const [s, setS] = useState<S>(settings.get())
   const health = useHealth()
@@ -423,6 +424,14 @@ export function Settings({ section, active = true }: { section?: SettingsSection
     return () => window.removeEventListener('kg-device-error', on)
   }, [])
   const [accounts, setAccounts] = useState<TrackerAccount[] | null>(null)
+  // opened for one tracker (the releases' screen): its window, once
+  const asked = useRef(false)
+  useEffect(() => {
+    const a = !asked.current && tracker && accounts && accounts.find((x) => x.id === tracker)
+    if (!a) return
+    asked.current = true
+    setAsk({ kind: 'tracker', account: a })
+  }, [accounts])
   useEffect(() => {
     api.accounts().then(setAccounts, () => setAccounts([]))
   }, [])
@@ -1055,7 +1064,7 @@ export function Settings({ section, active = true }: { section?: SettingsSection
             <div key={a.id} class="param-row">
               <Param name={a.name}
                 warn={a.enabled && a.captcha_now}
-                value={!a.enabled ? 'выключен' : a.captcha_now ? 'введите код' : a.private && !a.lent && !a.username && !a.cookie_set && !a.user_agent ? 'нужен вход' : a.healthy ? 'работает' : 'сбоит'}
+                value={!a.enabled ? 'выключен' : a.captcha_now ? 'введите код' : noLogin(a) ? 'нужен вход' : a.login_lost ? 'войдите снова' : a.healthy ? 'работает' : 'сбоит'}
                 descr={[a.adult ? '18+' : '', !a.private ? 'аккаунт не нужен' : a.lent ? 'аккаунт сервера' : a.username ? 'аккаунт ' + a.username : a.cookie_set ? 'вход по cookie из браузера' : a.user_agent ? 'вход через браузер сервера' : 'аккаунт не задан',
                   a.own ? 'свой: живой поиск, без общего кеша' : '',
                   a.enabled && a.captcha_now ? 'сайт просит код с картинки: нажмите, чтобы ввести' : a.enabled && !a.healthy && a.error ? a.error : ''].filter(Boolean).join(' · ')}

@@ -205,6 +205,9 @@ func TestSeats(t *testing.T) {
 
 func TestSaleSettings(t *testing.T) {
 	m, _ := shop(t)
+	was := botOf
+	t.Cleanup(func() { botOf = was })
+	botOf = func() string { return "1" }
 	boss := core.Viewer{Name: "boss", Admin: true}
 	call(t, m.handleSale, boss, nil, `{"plans":[]}`, "", 400)
 	call(t, m.handleSale, boss, nil, `{"plans":[{"days":30,"stars":0}]}`, "", 400)
@@ -635,5 +638,42 @@ func TestRemindAgain(t *testing.T) {
 	m.remind(bg)
 	if m.remind(bg); n != 3 {
 		t.Fatal("told again though refused", n)
+	}
+}
+
+// Sold by SBP alone: the sale goes on without the bot, and Stars are switched off on their own.
+func TestNoStars(t *testing.T) {
+	m, _ := shop(t)
+	boss, ann, bg := core.Viewer{Name: "boss", Admin: true}, core.Viewer{Name: "ann"}, context.Background()
+	wasBot, wasID, wasSet := botOf, idOf, setCommands
+	t.Cleanup(func() { botOf, idOf, setCommands = wasBot, wasID, wasSet })
+	setCommands = func(context.Context) {}
+	botOf = func() string { return "1" }
+	id := call(t, m.handleOrder, ann, nil, `{"days":30}`, "", 200)["id"].(string) // open while Stars are switched off
+
+	call(t, m.handleSale, boss, nil, `{"no_stars":true}`, "", 400) // nothing else takes the money
+	m.sale.cards = true
+	call(t, m.handleSale, boss, nil, `{"on":false}`, "", 200)
+	call(t, m.handleSale, boss, nil, `{"on":true,"no_stars":true}`, "", 200) // no bot in the tests: SBP is enough
+	if !m.sale.cards || !m.sale.On || !m.sale.NoStars {
+		t.Fatalf("%+v", m.sale)
+	}
+	if x := call(t, m.handleMe, ann, nil, "", "", 200); x["stars_off"] != true || x["card"] != true {
+		t.Fatal(x)
+	}
+	call(t, m.handleOrder, ann, nil, `{"days":30}`, "", 400)
+	if (seller{m}).Check(bg, payload+id, 150) == "" {
+		t.Fatal("an invoice opened before is still paid")
+	}
+	if text, o := (seller{m}).Offers(bg, "ann"); len(o) != 0 || !strings.Contains(text, "в KinoGo") {
+		t.Fatal(text, o)
+	}
+	if p := m.sale.price(Plan{Days: 30, Stars: 150, Roubles: 300}); p != "300 ₽" {
+		t.Fatal(p)
+	}
+	// the free try needs a Telegram: not offered where none can be linked
+	botOf, idOf = func() string { return "" }, func(string) int64 { return 0 }
+	if x := call(t, m.handleMe, ann, nil, "", "", 200)["sale"].(map[string]any); x["try_days"] != nil {
+		t.Fatal(x)
 	}
 }
