@@ -1,3 +1,4 @@
+import CoreImage
 import SwiftUI
 
 /// The focused title's frame, blurred and dimmed, behind the rows (client/src/main.tsx Ambient, ui/blurframe.ts). Each
@@ -39,15 +40,22 @@ final class Glow: ObservableObject {
         }
     }
 
-    /// Blurred by scaling: drawn tiny, then up; then black over it, as much as brings the mean light to 20% and the
-    /// brightest tenth to 30%.
+    /// As the file's own numbers: no colour space in between.
+    private nonisolated static let ci = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
+
+    /// Blurred for real, not by scaling as the web does: CoreGraphics draws a tiny picture up in squares. Then darkened,
+    /// as much as brings the mean light to 20% and the brightest tenth to 30%; grain hides the steps of a dark slope.
     private nonisolated static func blur(_ d: Data, _ dim: Double) -> UIImage? {
-        guard let i = UIImage(data: d)?.cgImage, let tiny = draw(i, 20, 11)?.makeImage(), let c = draw(tiny, 160, 90) else { return nil }
+        let w = 160, h = 90, k = CGFloat(1920 / w), size = CGRect(x: 0, y: 0, width: w, height: h)
+        guard let i = UIImage(data: d)?.cgImage, let small = draw(i, w, h)?.makeImage() else { return nil }
+        let soft = CIImage(cgImage: small, options: [.colorSpace: NSNull()]).clampedToExtent().applyingGaussianBlur(sigma: 8)
+        guard let seen = ci.createCGImage(soft, from: size), let c = draw(seen, w, h) else { return nil }
         let (mean, bright) = lights(c)
-        let keep = min(1, mean > 0 ? 0.2 / mean : 1, bright > 0 ? 0.3 / bright : 1)
-        c.setFillColor(CGColor(gray: 0, alpha: (1 - keep) * dim))
-        c.fill(CGRect(x: 0, y: 0, width: 160, height: 90))
-        return c.makeImage().flatMap { draw($0, 960, 540)?.makeImage() }.map { UIImage(cgImage: $0) }
+        let keep = 1 - (1 - min(1, mean > 0 ? 0.2 / mean : 1, bright > 0 ? 0.3 / bright : 1)) * dim
+        let whole = soft.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: keep, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: keep, z: 0, w: 0), "inputBVector": CIVector(x: 0, y: 0, z: keep, w: 0),
+        ]).transformed(by: CGAffineTransform(scaleX: k, y: k)).applyingFilter("CIDither", parameters: ["inputIntensity": 0.02])
+        return ci.createCGImage(whole, from: CGRect(x: 0, y: 0, width: 1920, height: 1080), format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB()).map { UIImage(cgImage: $0) }
     }
 
     /// How light a picture is on average, 0…1.
